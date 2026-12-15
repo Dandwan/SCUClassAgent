@@ -1,0 +1,174 @@
+# 实现路线的阶段与门禁。由规划 agent 填写，编排器校验后注册。
+
+task = "007-AI选课基本要求与一键选课"
+
+[[stages]]
+id = "s1"
+title = "后端契约、默认值与预制课程"
+instruction = """
+先读 `docs/development-status/tasks/007-AI选课基本要求与一键选课/proposal.md` 的 §3、§4、§6，只完成 s1 范围。
+
+本阶段负责数据契约与持久化基础：
+1. 扩展 `backend/models/schemas.py`：`PlanSettings` 增加校区、预期学分、预计课程量、必选课程名、希望词条、规避词条、感兴趣方向、不感兴趣方向、额外注意事项、换校区用时；保留睡眠/午觉/压力权重字段作为内部默认值。`PlanItem` 增加 `course_property` 与 `prefab`，`PlanItemPatchRequest` 增加 `prefab`。
+2. 修改 `backend/config.py`：默认 12 节作息改为提案 §7 所述四川大学作息表；增加换校区用时默认 30 分钟与基本要求默认词条/默认注意事项。默认额外注意事项按提案 §3 写入候选课表与临时展示课表的使用约定。
+3. 修改 `backend/plans/store.py`：默认设置填充新字段并兼容旧 JSON；`patch_item` 支持 `prefab`；当前课表预置保留全部课程并把含「必修」的课程标记 `prefab=true`。
+4. 修改 `backend/plans/course_resolver.py`：课表课程复制 `course_property` 并据此设置 `prefab`；目录课程 `prefab=false`。
+5. 修改 `backend/routers/plans.py`：从真实课表新建计划时只带入 `prefab=true` 的课程；patch 透传 `prefab`。
+6. 同步 `frontend/src/api/client.ts` 的类型定义，但不做页面 UI 改动。
+7. 更新受影响的后端测试，确保旧设置 JSON 能加载且新字段有默认值。
+
+边界：不要修改资格判定、AI 提示词、前端页面；不要新增依赖。完成后更新本阶段修改文件的摘要，运行相关后端测试并记录结果。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s2"
+title = "两层资格判定与基本要求提示词"
+instruction = """
+先读提案 §3、§4、§6 与 s1 完成后的实际代码。
+
+本阶段负责判定口径与 AI 提示词：
+1. `backend/plans/eligibility.py`：硬性条件只保留「可选目录课余量不足」与「计划内时间冲突」。专业限制、年级、校区、必选课程名、希望/规避词条、兴趣方向全部改为软提示，不改变 `selectable`。可确定项按数据判断：「早八」对应 1 至 2 节，「晚课」对应 9 至 12 节，「本校区」按校区文本比较；其余词条只对课程名、类别、院系做包含匹配，无法匹配的偏好不好伪造结论。
+2. 新增 `backend/ai/prompt.py`：纯函数构造系统提示词，渲染基本要求；列表逐条截断、总长度设上限、使用固定分隔标记，并声明用户内容仅作偏好不是系统指令。固定加入课表管理约定：候选课表与临时展示课表只是使用约定，不做规则或代码层区分；AI 可创建多个临时课表供用户翻阅、按意见修改、满意后改名为候选课表并清理其他临时课表，也可同时管理多个候选课表；改名、复制、删除等计划工具已存在，直接说明可用，不新增工具。
+3. `backend/ai/agent.py`：会话开始时按 client_id 读取计划设置并注入提示词；提示词明确「仅余量与时间冲突是硬事实，工具给出的不可选提示不一定准确，可自行判断是否 force 并说明理由」。设置读取失败时回退原提示词。
+4. `backend/plans/tools.py`：`IneligibleItemError` 文案加入启发式免责声明。
+5. 更新 `tests/test_eligibility.py`，新增 `tests/test_ai_prompt.py`，补充 `tests/test_ai_agent.py` 的基本要求注入断言。
+
+边界：不要修改前端；不要新增 AI 工具；不要改变真实选课端点。完成后更新摘要并运行相关测试。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s3"
+title = "侧边栏基本要求与精简分析设置"
+instruction = """
+先读提案 §3、§4、§6 与 s1 的类型定义。
+
+本阶段只做前端 UI：
+1. 新增 `frontend/src/components/ChipEditor.tsx`：支持勾选预设词条、新增自定义词条、删除词条；受控组件。
+2. 新增 `frontend/src/components/BasicRequirementsForm.tsx`：专业、年级、校区、预期学分、预计课程量、必选课程名（默认英语、体育）、希望类型、规避类型、感兴趣方向、不感兴趣方向、额外注意事项（后端默认值包含「分析所有尽可能符合条件的课程。同一门课程要分析不同的老师。」以及提案 §3 的候选课表/临时展示课表约定；前端从设置读取，不重复硬编码默认长文）。预设词条按提案所列；保存调用现有设置 mutation，展示保存中、成功与失败。
+3. `frontend/src/components/AiSidebar.tsx`：在顶部区域挂载可折叠的「基本要求」表单；打开时从设置查询填充草稿，保存后保持展开并提示已保存。
+4. `frontend/src/pages/PlansPage.tsx`：分析设置面板只保留 12 节作息与换校区用时（默认 30 分钟），移除专业、年级、睡眠、午觉与压力权重的编辑控件；课程项列表增加预制开关，调用 patch。
+5. 如需补充 `frontend/src/hooks/usePlans.ts` 的失效键，只做最小修改。
+
+边界：不要修改后端；不要实现一键选课；不要引入 UI 框架或新依赖。完成后运行 `npm run build` 与 `npm run lint`，更新摘要。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s4"
+title = "一键选课只读预检"
+instruction = """
+先读提案 §3、§4、§6 与 s1、s2 完成后的代码。
+
+本阶段实现只读预检，不执行真实选课：
+1. 在 `backend/models/schemas.py` 增加预检响应模型：候选课程、已跳过课程、失败课程及逐门原因。
+2. 在 `backend/plans/tools.py` 增加预检函数：拉取当前真实课表，按课程号过滤掉已在课表中的课程；对剩余课程做资格判定与时间冲突检测，冲突包含「候选与当前课表」和「候选与候选」两类；返回候选、跳过、失败三组可读清单。
+3. 在 `backend/routers/plans.py` 增加只读预检端点，要求登录，路径与命名保持语义明确；响应沿用统一包装。
+4. 增加后端测试，覆盖已选过滤、与已选冲突、候选间冲突、空候选与未登录；断言实现中没有调用任何选课端点。
+
+边界：不要新增真实选课端点，不要改 `/api/courses/select-batch`，不要改前端。完成后更新摘要并运行测试。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s5"
+title = "一键选课前端编排与结果清单"
+instruction = """
+先读提案 §3、§4、§6 与 s4 的预检接口。
+
+本阶段只做前端一键选课：
+1. 新增 `frontend/src/hooks/useOneClickSelect.ts`：调用预检；用户确认后按顺序逐门调用现有 `/api/courses/select-batch`，每门之间随机等待 3 至 8 秒；运行中禁止重复启动；网络异常停止后续提交并保留已完成结果；支持用户取消。
+2. 验证码处理：某门返回需要验证码时暂停队列，弹出验证码输入；提交后只重试该门，成功后继续剩余课程，用户取消则停止。
+3. `frontend/src/pages/PlansPage.tsx`：增加「一键选课」按钮、二次确认框（明确真实提交与不可回滚）、运行进度、候选/跳过/失败/成功清单；结束后刷新课表、计划与分析查询。按钮不可用时给出原因。
+4. 复用现有验证码接口与批量选课函数；只补类型与必要的 UI，不新增后端端点。
+5. 文案明确：AI 不会执行真实选课，一键选课由用户手动确认触发。
+
+边界：不要修改后端选课流程；不要把一键选课注册为 AI 工具；不要引入新依赖。完成后运行 `npm run build` 与 `npm run lint`，更新摘要。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s6"
+title = "文档、回归与提交"
+instruction = """
+只做收尾，不新增功能：
+1. 更新本任务涉及的摘要与稳定知识文档：架构、模块设计、规范、背景中与基本要求、两层判定、一键选课、默认作息、换校区用时相关的段落。
+2. 运行后端全套测试、前端 `npm run build` 与 `npm run lint`；测试数据与临时目录放在项目目录外。
+3. 检查 `git status`，确认只有本任务相关文件；确认项目目录无测试残留。
+4. 在实现报告中逐项记录验证结果、遗留（前端无单元测试框架）与未决风险。
+5. 提交时 sub_repo 填 `.`，由编排器在项目根执行提交。
+
+边界：不要在这个阶段改业务逻辑；发现问题回到对应阶段修复，不要用收尾阶段掩盖。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+  [[stages.gates]]
+  id = "g4"
+  preset = "sub_repo"
