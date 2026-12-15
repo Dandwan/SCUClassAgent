@@ -73,28 +73,30 @@ export default function ChipEditor({
   placeholder = '添加自定义词条',
 }: ChipEditorProps) {
   const [input, setInput] = useState('')
-  const selected = new Set(value)
-  const customs = value.filter((item) => !presets.includes(item))
+  // 兼容旧后端/旧缓存缺少新字段的情况：value 可能为 undefined，不能直接 new Set。
+  const items = Array.isArray(value) ? value : []
+  const selected = new Set(items)
+  const customs = items.filter((item) => !presets.includes(item))
 
   const togglePreset = (tag: string) => {
     if (disabled) return
     if (selected.has(tag)) {
-      onChange(value.filter((item) => item !== tag))
+      onChange(items.filter((item) => item !== tag))
     } else {
-      onChange([...value, tag])
+      onChange([...items, tag])
     }
   }
 
   const removeCustom = (tag: string) => {
     if (disabled) return
-    onChange(value.filter((item) => item !== tag))
+    onChange(items.filter((item) => item !== tag))
   }
 
   const addCustom = () => {
     if (disabled) return
     const tag = input.trim()
     if (!tag) return
-    if (!value.includes(tag)) onChange([...value, tag])
+    if (!items.includes(tag)) onChange([...items, tag])
     setInput('')
   }
 

@@ -165,7 +165,7 @@ export default function BasicRequirementsForm() {
         <label style={FIELD}>
           专业
           <input
-            value={draft.my_major}
+            value={draft.my_major ?? ''}
             onChange={(event) => update('my_major', event.target.value)}
             style={INPUT}
             placeholder="如：计算机科学与技术"
@@ -174,7 +174,7 @@ export default function BasicRequirementsForm() {
         <label style={{ ...FIELD, flex: '0 0 90px' }}>
           年级
           <input
-            value={draft.my_grade}
+            value={draft.my_grade ?? ''}
             onChange={(event) => update('my_grade', event.target.value)}
             style={INPUT}
             placeholder="如：2024"
@@ -186,7 +186,7 @@ export default function BasicRequirementsForm() {
         <label style={{ ...FIELD, flex: '1 1 160px' }}>
           校区
           <input
-            value={draft.campus}
+            value={draft.campus ?? ''}
             onChange={(event) => update('campus', event.target.value)}
             style={INPUT}
             placeholder="如：江安校区"
@@ -198,7 +198,7 @@ export default function BasicRequirementsForm() {
             type="number"
             min={0}
             step={0.5}
-            value={draft.expected_credits}
+            value={draft.expected_credits ?? 0}
             onChange={(event) => update('expected_credits', toNumber(event.target.value))}
             style={INPUT}
           />
@@ -209,7 +209,7 @@ export default function BasicRequirementsForm() {
             type="number"
             min={0}
             step={1}
-            value={draft.expected_course_count}
+            value={draft.expected_course_count ?? 0}
             onChange={(event) => update('expected_course_count', toNumber(event.target.value))}
             style={INPUT}
           />
@@ -220,7 +220,7 @@ export default function BasicRequirementsForm() {
         <span>必选课程名</span>
         <ChipEditor
           presets={REQUIRED_PRESETS}
-          value={draft.required_courses}
+          value={draft.required_courses ?? []}
           onChange={(next) => update('required_courses', next)}
           placeholder="如：大学物理"
         />
@@ -230,7 +230,7 @@ export default function BasicRequirementsForm() {
         <span>希望类型</span>
         <ChipEditor
           presets={PREFERRED_PRESETS}
-          value={draft.preferred_tags}
+          value={draft.preferred_tags ?? []}
           onChange={(next) => update('preferred_tags', next)}
           placeholder="如：小班教学"
         />
@@ -240,7 +240,7 @@ export default function BasicRequirementsForm() {
         <span>规避类型</span>
         <ChipEditor
           presets={AVOID_PRESETS}
-          value={draft.avoid_tags}
+          value={draft.avoid_tags ?? []}
           onChange={(next) => update('avoid_tags', next)}
           placeholder="如：连续四节"
         />
@@ -250,7 +250,7 @@ export default function BasicRequirementsForm() {
         <span>感兴趣方向</span>
         <ChipEditor
           presets={INTEREST_PRESETS}
-          value={draft.interest_directions}
+          value={draft.interest_directions ?? []}
           onChange={(next) => update('interest_directions', next)}
           placeholder="如：人工智能"
         />
@@ -260,7 +260,7 @@ export default function BasicRequirementsForm() {
         <span>不感兴趣方向</span>
         <ChipEditor
           presets={DISINTEREST_PRESETS}
-          value={draft.disinterest_directions}
+          value={draft.disinterest_directions ?? []}
           onChange={(next) => update('disinterest_directions', next)}
           placeholder="如：纯理论"
         />
@@ -269,7 +269,7 @@ export default function BasicRequirementsForm() {
       <label style={SECTION}>
         额外注意事项
         <textarea
-          value={draft.extra_notes}
+          value={draft.extra_notes ?? ''}
           onChange={(event) => update('extra_notes', event.target.value)}
           rows={4}
           style={{ ...INPUT, resize: 'vertical' }}
