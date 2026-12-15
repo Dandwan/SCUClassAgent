@@ -43,23 +43,30 @@ def _md5(text: str) -> str:
     return hashlib.md5(text.encode("utf-8")).hexdigest()
 
 
-def _hash_jw_password(raw_password: str) -> str:
+def _md5_with_ver(text: str, ver: str) -> str:
+    """模拟教务 md5.min.js 的 hex_md5(string, ver)。
+
+    ver 非空时在字符串末尾追加 "{ver}"；特殊值 "v6" 映射为教务盐值
+    "{Urp602019}"。ver 为空字符串时直接哈希原文。
     """
-    按教务系统前端 JS 公式对密码进行 MD5 哈希。
+    if ver:
+        text = f"{text}{{{'Urp602019' if ver == 'v6' else ver}}}"
+    return _md5(text)
 
-    等价于 JS:
-        hex_md5(hex_md5(pwd), '1.8') + '*' + hex_md5(hex_md5(pwd, '1.8'), '1.8')
 
-    教务 md5.min.js 中 hex_md5(str, ver) 的关键逻辑：
-        string = md5_Utf8Encode(string + (ver === "1.8" ? "" : "{Urp602019}"))
-    即 "1.8" 是版本标志（决定是否追加 "{Urp602019}" 后缀），不是加密盐值。
-
-    Part1: hex_md5(hex_md5(pwd), '1.8')  = MD5(MD5(pwd + "{Urp602019}"))
-    Part2: hex_md5(hex_md5(pwd, '1.8'), '1.8') = MD5(MD5(pwd))
+def _hash_jw_password(raw_password: str, token: str) -> str:
     """
-    p1 = _md5(_md5(raw_password + "{Urp602019}"))
-    p2 = _md5(_md5(raw_password))
-    return f"{p1}*{p2}"
+    按教务登录页当前 login.js 的 encodePass() 对密码做哈希：
+
+        hex_md5(hex_md5(pwd, 'v6'), token) + '*' + hex_md5(hex_md5(pwd, ''), token)
+
+    其中 hex_md5(s, ver) 会追加 "{" + (ver === 'v6' ? 'Urp602019' : ver) + "}"，
+    token 为登录表单 tokenValue 隐藏字段的值。缺少 token 时按空 ver 处理，
+    退化为两次加盐/明文 MD5。
+    """
+    part1 = _md5_with_ver(_md5_with_ver(raw_password, "v6"), token)
+    part2 = _md5_with_ver(_md5_with_ver(raw_password, ""), token)
+    return f"{part1}*{part2}"
 
 
 @router.get("/proxy/login-html")
@@ -160,10 +167,12 @@ async def proxy_submit(request: Request, data: dict[str, Any] = Body(...)):
     if password_field:
         raw_pwd = data[password_field]
         if raw_pwd:
-            data[password_field] = _hash_jw_password(raw_pwd)
+            token_value = str(data.get("tokenValue", "") or "")
+            data[password_field] = _hash_jw_password(raw_pwd, token_value)
             logger.debug(
-                "[login] session=%s hashed field=%s (len=%d)",
+                "[login] session=%s hashed field=%s (len=%d, token=%s)",
                 session_id[:8], password_field, len(raw_pwd),
+                "yes" if token_value else "no",
             )
 
     # ── 转发到教务系统登录端点 ──

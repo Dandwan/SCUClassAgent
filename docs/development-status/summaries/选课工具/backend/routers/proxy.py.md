@@ -6,7 +6,7 @@
 
 - `GET /api/proxy/login-html` — 获取教务登录页 HTML，以 JSON 包裹返回（用于前端内联渲染）
 - `GET /api/proxy/login` — 返回重写后的登录页面 HTML（兜底端点）
-- `POST /api/proxy/submit` — 提交登录表单并捕获 Cookie（统一返回 JSON，自动 MD5 哈希密码）
+- `POST /api/proxy/submit` — 提交登录表单并捕获 Cookie（统一返回 JSON；用表单 `tokenValue` 按教务 `encodePass()` 规则哈希密码）
 - `GET /api/proxy/content` — 通用代理资源，含 SSRF 域名白名单校验
 - `GET /api/proxy/status` — 登录状态查询
 - `GET /api/proxy/filter-options` — 返回筛选选项（院系/课程类别/二级类别/校区），从教务选课页面 <select> 元素动态解析，30 分钟全局缓存。解析失败时回退硬编码列表兜底。所有编号均实时获取，不硬编码。
@@ -35,10 +35,11 @@
 ### 函数
 
 - `_md5(text)` — 计算字符串 MD5 哈希
-- `_hash_jw_password(raw_password)` — 按教务前端 JS 公式对密码进行 MD5 加盐哈希
+- `_md5_with_ver(text, ver)` — 模拟教务 `md5.min.js` 的 `hex_md5(string, ver)`：`ver` 非空时追加 `"{ver}"`，`"v6"` 映射为 `"{Urp602019}"`
+- `_hash_jw_password(raw_password, token)` — 按登录页 `login.js` 的 `encodePass()` 计算 `hex_md5(hex_md5(pwd,'v6'), token) + '*' + hex_md5(hex_md5(pwd,''), token)`；`token` 取自表单 `tokenValue`
 - `proxy_login_html(request)` — GET /api/proxy/login-html（任务 002 新增）
 - `proxy_login(request)` — GET /api/proxy/login
-- `proxy_submit(request, data)` — POST /api/proxy/submit（任务 002 改为统一 JSON 响应）
+- `proxy_submit(request, data)` — POST /api/proxy/submit（统一 JSON 响应；提交前用表单 `tokenValue` 对密码做哈希）
 - `proxy_content(url, request)` — GET /api/proxy/content
 - `proxy_status(request)` — GET /api/proxy/status
 - `proxy_filter_options(request)` — GET /api/proxy/filter-options（新增端点）
