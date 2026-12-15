@@ -65,6 +65,35 @@
         }
       ],
       "title": "用户确认"
+    },
+    "P6": {
+      "at": 1797362554.723844,
+      "results": [
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "commit",
+          "passed": true,
+          "question": "规划提交是否已创建？",
+          "type": "judge"
+        },
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "isolation",
+          "passed": true,
+          "question": "提交是否仅含本次规划产出？",
+          "type": "judge"
+        }
+      ],
+      "title": "提交规划产出"
+    },
+    "P7": {
+      "at": 1797362568.3764665,
+      "results": [],
+      "title": "收尾"
     }
   }
 }
