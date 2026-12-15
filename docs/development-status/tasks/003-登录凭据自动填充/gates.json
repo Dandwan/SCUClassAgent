@@ -128,6 +128,45 @@
       "results": [],
       "title": "收尾"
     },
+    "S1": {
+      "at": 1797338111.111358,
+      "results": [
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "materials_read",
+          "passed": true,
+          "question": "是否已消化审查材料？",
+          "type": "judge"
+        }
+      ],
+      "title": "审查材料加载"
+    },
+    "S2": {
+      "at": 1797338127.5773826,
+      "results": [
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "matches",
+          "passed": true,
+          "question": "实现是否符合原始提案的预期？",
+          "type": "choice"
+        },
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "gates_ok",
+          "passed": true,
+          "question": "是否不存在未通过或被越过的门禁？",
+          "type": "choice"
+        }
+      ],
+      "title": "判定是否需要补充"
+    },
     "s1": {
       "at": 1797337689.0893075,
       "results": [
@@ -151,6 +190,48 @@
         }
       ],
       "title": "实现凭据存储与登录页自动填充"
+    },
+    "s2": {
+      "at": 1797338096.2116904,
+      "results": [
+        {
+          "answer": 8,
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        },
+        {
+          "answer": ".",
+          "auto": false,
+          "explain": ".: SHA 6be9a6ea7d57d315539b1c22e594c4631274fd5d，文件数 9",
+          "id": "sub_repo",
+          "passed": true,
+          "question": "在哪个子仓库提交？（相对项目根，多个用逗号分隔）",
+          "type": "text"
+        }
+      ],
+      "title": "验证、摘要核对与收尾提交"
     }
   }
 }
