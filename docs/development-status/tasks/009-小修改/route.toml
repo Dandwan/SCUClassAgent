@@ -1,0 +1,23 @@
+# 小修改任务 009 的路线占位；实际执行由 quickfix 路线的 Q1-Q3 驱动。
+
+task = "009-小修改"
+
+[[stages]]
+id = "s1"
+title = "移除 AI Agent 轮次与历史上限"
+
+instruction = """
+移除 AI 选课 agent 的最大工具轮次与会话历史条数上限：删除 config.py 中 ai_agent_max_rounds、ai_conversation_history_limit，并让 ai/agent.py 的循环与 payload 不再按轮次/条数截断；保留工具结果裁剪、上游超时与工具白名单。调整 test_ai_agent.py 覆盖「超过旧上限仍完成」与「历史完整保留」，运行 agent 测试与后端全量测试，并同步摘要、稳定知识与实现报告。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"

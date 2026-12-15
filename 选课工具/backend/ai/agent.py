@@ -11,7 +11,8 @@ AI Agent 循环（任务 006 s4）
   ``ask_user``；**不含任何真实选课/抢课能力**（模块加载时自检）。
 - ``ask_user`` 暂停：保存 pending tool_call 与会话，发出 ``ask_user`` 事件后结束
   本次流；answer 端点恢复循环。重复/并发回答抛 409。
-- 工具结果裁剪、历史截断、最大轮次均由配置约束。
+- 工具结果裁剪由常量约束；工具轮次与对话历史均不设人为上限，由上游模型
+  自身的上下文窗口自然约束。
 - 上游未配置/未启用/不支持 tools/401/429/超时 → 可读的 ``AgentError``；错误信息
   与日志不包含 API Key。
 
@@ -881,23 +882,8 @@ def _serialize_tool_result(result: Any) -> str:
     return text
 
 
-def _trim_history(messages: List[dict], limit: int) -> List[dict]:
-    """按条数截断历史，并尽量从 user 消息开始，避免孤立 tool 消息。"""
-    if limit <= 0 or len(messages) <= limit:
-        return list(messages)
-    start = len(messages) - limit
-    while start < len(messages) and messages[start].get("role") != "user":
-        start += 1
-    if start >= len(messages):
-        start = len(messages) - limit
-        while start < len(messages) and messages[start].get("role") == "tool":
-            start += 1
-    return list(messages[start:])
-
-
 def _finish_turn(conversation: Conversation) -> None:
-    limit = max(int(settings.ai_conversation_history_limit), 1)
-    conversation.messages = _trim_history(conversation.messages, limit)
+    """结束一轮对话：完整保留历史，只更新时间戳。"""
     conversation.updated_at = time.time()
 
 
@@ -923,12 +909,7 @@ def _build_payload(provider: ActiveProvider, conversation: Conversation) -> dict
             "content": conversation.system_prompt or settings.ai_system_prompt,
         }
     ]
-    messages.extend(
-        _trim_history(
-            conversation.messages,
-            int(settings.ai_conversation_history_limit),
-        )
-    )
+    messages.extend(list(conversation.messages))
     return {
         "model": provider.model,
         "messages": messages,
@@ -1124,23 +1105,8 @@ async def _run_loop(
     ctx: ToolContext, provider: ActiveProvider
 ) -> AsyncIterator[dict]:
     conversation = ctx.conversation
-    max_rounds = max(1, int(settings.ai_agent_max_rounds))
-    rounds = 0
 
     while True:
-        if rounds >= max_rounds:
-            yield _event(
-                "error",
-                {
-                    "message": (
-                        f"已达到最大工具轮次（{max_rounds}），"
-                        "请调整问题后重试"
-                    )
-                },
-            )
-            return
-        rounds += 1
-
         payload = _build_payload(provider, conversation)
         text_parts: List[str] = []
         tool_acc: Dict[int, dict] = {}

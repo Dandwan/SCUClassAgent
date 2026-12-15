@@ -15,11 +15,10 @@ AI Agent 循环（任务 006 s4）。以 OpenAI 兼容协议调用当前启用�
   `plans/course_resolver.py`；写操作统一带 `source="ai"` 与中文 label。
   `search_courses` / 加课 / 替换 / 优化需要登录教务客户端，缺失时返回可读
   工具错误，计划类工具仍可用。
-- 循环：`_run_loop` 累积流式 tool_calls、执行工具、把结果写回 tool 消息，
-  最多 `settings.ai_agent_max_rounds` 轮；超限发 `error`。
-- 上下文控制：工具结果序列化超过 8000 字符时改为截断说明；历史按
-  `settings.ai_conversation_history_limit` 截断并尽量从 user 消息开始，
-  避免孤立 tool 消息。
+- 循环：`_run_loop` 累积流式 tool_calls、执行工具、把结果写回 tool 消息；
+  不设最大轮次，按模型实际需要持续运行（任务 009 起）。
+- 上下文控制：工具结果序列化超过 8000 字符时改为截断说明；会话历史完整
+  保留、发送时不做条数截断（任务 009 起），由上游模型上下文窗口自然约束。
 - `ask_user`：保存 `PendingQuestion`（含同批未执行的 followups），发
   `ask_user` 事件后暂停；`prepare_answer` 原子消费 pending（重复/并发回答抛
   409）；`resume_chat` 把答案作为 tool 结果写回并继续循环；`discuss=true`
@@ -38,7 +37,7 @@ AI Agent 循环（任务 006 s4）。以 OpenAI 兼容协议调用当前启用�
 
 - `ai/providers.py` — `get_active_provider` 取启用上游与解密 Key
 - `ai/crypto.py` — `CryptoError`（解密失败可读报错）
-- `config.py` — 最大轮次、对话历史上限、系统提示词、分析迭代次数
+- `config.py` — 系统提示词、分析迭代次数
 - `models/schemas.py` — `CourseQuery`、`OptimizeRequest`、`PlanItem*Request`、`Plan`
 - `plans/tools.py` — 查询/计划/指标/分析/优化/版本服务
 - `plans/store.py` — 计划 CRUD、重命名/删除、版本、异常
@@ -81,7 +80,7 @@ AI Agent 循环（任务 006 s4）。以 OpenAI 兼容协议调用当前启用�
 - `_stream_chat` / `_normalize_stream_chunk` / `_classify_http_error`
 - `_resolve_system_prompt(client_id)` — 读取计划设置并构造提示词，失败回退默认
 - `_build_payload` — 使用 `Conversation.system_prompt`，空时回退配置默认
-- `_trim_history` / `_serialize_tool_result` / `_clip_for_event`
+- `_serialize_tool_result` / `_clip_for_event`
 - `_tool_*` — 各工具实现；`_execute_tool` — 统一异常转工具错误
 
 ## 任务 006 s4
@@ -98,3 +97,11 @@ AI Agent 循环（任务 006 s4）。以 OpenAI 兼容协议调用当前启用�
 - 提示词固定声明「仅余量与时间冲突是硬事实，工具提示不一定准确，可自行判断
   是否 force 并说明理由」，并包含候选/临时展示课表使用约定。
 - 设置读取异常只记录 warning 并回退原提示词，不阻塞对话。
+
+## 任务 009（移除轮次与历史上限）
+
+- 删除 `settings.ai_agent_max_rounds` 的轮次计数与超限 `error` 分支，工具循环
+  按模型需要持续运行。
+- `_build_payload` 直接发送完整 `conversation.messages`，删除 `_trim_history`；
+  `_finish_turn` 只更新 `updated_at`。
+- 工具结果裁剪、事件裁剪、检索条数、最近工具结果与上游超时保持不变。

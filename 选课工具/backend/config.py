@@ -239,15 +239,8 @@ class Settings:
     plan_version_limit: int = field(
         default_factory=lambda: int(os.getenv("PLAN_VERSION_LIMIT", "50"))
     )
-    # Agent 工具调用最大轮次。
-    ai_agent_max_rounds: int = field(
-        default_factory=lambda: int(os.getenv("AI_AGENT_MAX_ROUNDS", "12"))
-    )
-    # 对话历史保留条数上限。
-    ai_conversation_history_limit: int = field(
-        default_factory=lambda: int(os.getenv("AI_CONVERSATION_HISTORY_LIMIT", "40"))
-    )
     # 默认系统提示词（可整体覆盖）。
+    # 说明：Agent 工具轮次与对话历史均不设人为上限，由上游模型上下文窗口自然约束。
     ai_system_prompt: str = field(
         default_factory=lambda: os.getenv(
             "AI_SYSTEM_PROMPT", _DEFAULT_AI_SYSTEM_PROMPT

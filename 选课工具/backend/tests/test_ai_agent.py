@@ -1,6 +1,6 @@
 """AI Agent 循环测试（T6）。
 
-覆盖：普通回复、多工具调用、最大轮次、ask_user 暂停/回答/聊聊、无上游、
+覆盖：普通回复、多工具调用、无轮次上限、ask_user 暂停/回答/聊聊、无上游、
 上游不支持 tools、工具注册表白名单、optimize apply 接线，以及 SSE 端点状态码。
 
 所有上游均为脚本化假流；测试不联网、不使用真实 API Key。
@@ -136,8 +136,6 @@ class AgentBase(unittest.IsolatedAsyncioTestCase):
             "ai_master_key_path": settings.ai_master_key_path,
             "ai_providers_file": settings.ai_providers_file,
             "plan_store_dir": settings.plan_store_dir,
-            "ai_agent_max_rounds": settings.ai_agent_max_rounds,
-            "ai_conversation_history_limit": settings.ai_conversation_history_limit,
         }
         settings.ai_config_dir = str(self.ai_root)
         settings.ai_master_key_path = str(self.ai_root / "ai_master.key")
@@ -283,20 +281,18 @@ class TestAgentLoop(AgentBase):
         conversation = agent.get_conversation(CID, "conv-tools")
         self.assertEqual(conversation.active_plan_id, plans[0].id)
 
-    async def test_max_rounds_returns_error(self):
-        settings.ai_agent_max_rounds = 2
-        stream = ScriptedStream(
-            [_tool_round(("call_list", "plan_list", ["{}"]))] * 3
-        )
+    async def test_tool_rounds_are_not_capped(self):
+        # 超过旧配置上限（12 轮）仍应继续执行并正常结束。
+        rounds = [_tool_round(("call_list", "plan_list", ["{}"]))] * 13
+        stream = ScriptedStream(rounds + [_text_round("完成")])
         with mock.patch("ai.agent._stream_chat", new=stream):
             events = await _collect(
                 agent.start_chat(CID, "conv-rounds", "一直调用工具")
             )
 
-        self.assertEqual(_names(events)[-1], "error")
-        self.assertIn("最大工具轮次", events[-1]["data"]["message"])
-        self.assertNotIn("done", _names(events))
-        self.assertEqual(stream.calls, 2)
+        self.assertEqual(_names(events)[-1], "done")
+        self.assertEqual(_names(events).count("tool_call"), 13)
+        self.assertEqual(stream.calls, 14)
 
     async def test_ask_user_pauses_then_answer_resumes(self):
         stream = ScriptedStream([_ask_round("选择偏好？"), _text_round("明白")])
@@ -406,8 +402,7 @@ class TestAgentLoop(AgentBase):
         self.assertIn("不支持原生 tools", events[-1]["data"]["message"])
         self.assertNotIn(FAKE_KEY, json.dumps(events, ensure_ascii=False))
 
-    async def test_history_truncation_keeps_user_boundary(self):
-        settings.ai_conversation_history_limit = 4
+    async def test_history_is_preserved_without_truncation(self):
         conversation = agent.Conversation(client_id=CID, conversation_id="conv-trim")
         conversation.messages = [
             {"role": "user", "content": "u1"},
@@ -421,8 +416,10 @@ class TestAgentLoop(AgentBase):
         stream = ScriptedStream([_text_round("a4")])
         with mock.patch("ai.agent._stream_chat", new=stream):
             await _collect(agent.start_chat(CID, "conv-trim", "u4"))
-        self.assertEqual(conversation.messages[0]["role"], "user")
-        self.assertLessEqual(len(conversation.messages), 4)
+        self.assertEqual(conversation.messages[0]["content"], "u1")
+        self.assertEqual(conversation.messages[5]["content"], "a3")
+        self.assertEqual(conversation.messages[-1]["content"], "a4")
+        self.assertEqual(len(conversation.messages), 8)
 
     async def test_optimize_apply_writes_versioned_plan(self):
         plan = await store.create_plan(CID, "优化目标")

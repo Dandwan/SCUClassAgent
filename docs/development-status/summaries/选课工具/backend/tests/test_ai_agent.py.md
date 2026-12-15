@@ -6,7 +6,7 @@ AI Agent 循环测试（任务 006 s4，对应提案 T6）。全部上游为脚�
 不联网、不使用真实 API Key。
 
 - 循环与事件：普通回复（start/delta/done）、多工具调用（参数分片累积）、
-  最大轮次（超限 error）、历史截断从 user 边界开始。
+  工具轮次不设上限（任务 009 起 13 轮仍正常完成）、历史完整保留不截断。
 - ask_user 状态机：暂停后发 ask_user 且无 done；answer 恢复；重复回答、
   并发回答均只有一个成功（409 语义）；`discuss=true` 关闭问题并追加讨论消息。
 - 上游异常：无 active 上游、不支持原生 tools 均返回可读 error，序列化结果中
@@ -48,3 +48,11 @@ AI Agent 循环测试（任务 006 s4，对应提案 T6）。全部上游为脚�
 - 新增 `test_settings_read_failure_falls_back_to_default_prompt`：mock
   `store.get_settings` 抛错，断言会话回退到 `settings.ai_system_prompt`，对话
   仍正常完成。
+
+## 任务 009（移除轮次与历史上限）
+
+- 删除对 `ai_agent_max_rounds` / `ai_conversation_history_limit` 的覆盖与恢复。
+- `test_tool_rounds_are_not_capped`：连续 13 轮 `plan_list` 调用后仍发 `done`，
+  上游共被调用 14 次，断言旧 12 轮上限已被移除。
+- `test_history_is_preserved_without_truncation`：6 条既有消息完整保留，新增
+  用户与助手消息后共 8 条，首条仍为最早的 user 消息。

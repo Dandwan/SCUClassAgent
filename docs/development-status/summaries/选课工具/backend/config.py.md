@@ -6,7 +6,7 @@
 
 任务 005 追加模拟课表配置：计划持久化目录（默认 `~/.cache/scu-course-tool/plans`）、蒙特卡洛分析迭代次数、12 节默认作息、睡眠+洗漱时长、午觉充足阈值、压力公式默认权重、无法推导时的总周数。复杂结构（作息/权重）支持 JSON 格式环境变量覆盖；其余支持标量环境变量覆盖。
 
-任务 006 s3 追加 AI 配置：AI 配置目录（默认 `~/.config/scu-course-tool/`）、本机主密钥路径（`ai_master.key`）、上游存储文件（`ai_providers.json`）、计划版本上限（默认 50）、Agent 最大工具轮次（默认 12）、对话历史上限（默认 40）与默认系统提示词；全部支持环境变量覆盖。`ai_master_key_path` / `ai_providers_file` 的默认值随 `AI_CONFIG_DIR` 推导。
+任务 006 s3 追加 AI 配置：AI 配置目录（默认 `~/.config/scu-course-tool/`）、本机主密钥路径（`ai_master.key`）、上游存储文件（`ai_providers.json`）、计划版本上限（默认 50）与默认系统提示词；全部支持环境变量覆盖。`ai_master_key_path` / `ai_providers_file` 的默认值随 `AI_CONFIG_DIR` 推导。任务 009 移除 Agent 最大工具轮次与对话历史上限配置，二者不再人为限制。
 
 ## 关系
 
@@ -22,7 +22,7 @@
 - `plans/store.py` — 读取计划存储目录、默认作息/阈值/权重、`plan_version_limit`
 - `ai/crypto.py` — 读取 `ai_master_key_path`
 - `ai/providers.py` — 读取 `ai_providers_file`
-- `ai/agent.py`（s4 计划）— 读取 `ai_agent_max_rounds`、`ai_conversation_history_limit`、`ai_system_prompt`
+- `ai/agent.py` — 读取 `ai_system_prompt`（任务 009 起不再读取轮次/历史上限）
 
 ## 关键词
 
@@ -48,8 +48,6 @@
 - `ai_master_key_path` — 本机主密钥路径（`AI_MASTER_KEY_PATH`）
 - `ai_providers_file` — 多上游 JSON 路径（`AI_PROVIDERS_FILE`）
 - `plan_version_limit` — 每计划版本上限（`PLAN_VERSION_LIMIT`，默认 50）
-- `ai_agent_max_rounds` — Agent 最大工具轮次（`AI_AGENT_MAX_ROUNDS`，默认 12）
-- `ai_conversation_history_limit` — 对话历史条数上限（`AI_CONVERSATION_HISTORY_LIMIT`，默认 40）
 - `ai_system_prompt` — 默认系统提示词（`AI_SYSTEM_PROMPT`）
 - `_ai_config_dir()` — 读取 AI 配置目录环境变量
 
