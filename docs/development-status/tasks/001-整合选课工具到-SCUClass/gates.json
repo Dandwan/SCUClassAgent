@@ -1,0 +1,123 @@
+{
+  "stages": {
+    "P4": {
+      "at": 1797332002.4025507,
+      "results": [
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "proposal_sections",
+          "passed": true,
+          "question": "proposal.md 是否含全部必要部分？",
+          "type": "judge"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "route_schema",
+          "passed": true,
+          "question": "route.toml 是否符合 schema？",
+          "type": "judge"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "gate_complete",
+          "passed": true,
+          "question": "每个门禁是否都有 rule 与 explain？",
+          "type": "judge"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "preset_used",
+          "passed": true,
+          "question": "是否引用了三条预设门禁？",
+          "type": "judge"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "rubric_ok",
+          "passed": true,
+          "question": "打分门禁是否都有分数锚定的 rubric？",
+          "type": "judge"
+        }
+      ],
+      "title": "提案与路线注册"
+    },
+    "P5": {
+      "at": 1797333007.817372,
+      "results": [
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "user_approved",
+          "passed": true,
+          "question": "用户是否明确确认了方案？",
+          "type": "judge"
+        }
+      ],
+      "title": "用户确认"
+    },
+    "P6": {
+      "at": 1797333075.2085578,
+      "results": [
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "commit",
+          "passed": true,
+          "question": "规划提交是否已创建？",
+          "type": "judge"
+        },
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "isolation",
+          "passed": true,
+          "question": "提交是否仅含本次规划产出？",
+          "type": "judge"
+        }
+      ],
+      "title": "提交规划产出"
+    },
+    "P7": {
+      "at": 1797333084.9746864,
+      "results": [],
+      "title": "收尾"
+    },
+    "s1": {
+      "at": 1797333336.9659226,
+      "results": [
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": 10,
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        }
+      ],
+      "title": "复制源码与归档开发文档"
+    }
+  }
+}

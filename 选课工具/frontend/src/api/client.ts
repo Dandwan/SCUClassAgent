@@ -1,0 +1,438 @@
+/**
+ * API 客户端 — 封装所有后端 API 调用
+ *
+ * 每个函数返回 Promise，统一错误处理（401 → 跳转到登录页），请求超时 15s。
+ */
+
+const BASE = '/api'
+const TIMEOUT_MS = 15000
+
+class ApiError extends Error {
+  status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
+
+/**
+ * 合并两个 AbortSignal，任一触发则合并后的 signal 触发。
+ */
+function combineAbortSignals(...signals: AbortSignal[]): AbortSignal {
+  const controller = new AbortController()
+  for (const sig of signals) {
+    if (sig.aborted) {
+      controller.abort(sig.reason)
+      return controller.signal
+    }
+    sig.addEventListener('abort', () => controller.abort(sig.reason), { once: true })
+  }
+  return controller.signal
+}
+
+async function request<T>(
+  url: string,
+  options?: RequestInit,
+): Promise<T> {
+  const timeoutController = new AbortController()
+  const timeoutId = setTimeout(() => timeoutController.abort(), TIMEOUT_MS)
+
+  // 合并外部 signal 与超时 signal
+  const externalSignal = options?.signal
+  const combinedSignal = externalSignal
+    ? combineAbortSignals(timeoutController.signal, externalSignal)
+    : timeoutController.signal
+
+  try {
+    const res = await fetch(`${BASE}${url}`, {
+      ...options,
+      signal: combinedSignal,
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        ...options?.headers,
+      },
+    })
+
+    clearTimeout(timeoutId)
+
+    if (res.status === 401) {
+      // 未登录，跳转登录页
+      window.location.href = '/login'
+      throw new ApiError('未登录', 401)
+    }
+
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({ error: res.statusText }))
+      throw new ApiError(body.error || res.statusText, res.status)
+    }
+
+    // 判断响应类型
+    const contentType = res.headers.get('content-type') || ''
+    if (contentType.includes('application/json')) {
+      return res.json()
+    }
+    return res.text() as unknown as T
+  } catch (e) {
+    clearTimeout(timeoutId)
+    if (e instanceof ApiError) throw e
+    if (e instanceof DOMException && e.name === 'AbortError') {
+      throw new ApiError('请求超时', 408)
+    }
+    throw new ApiError('网络错误', 0)
+  }
+}
+
+// ── 认证 API ──────────────────────────────────────────────
+
+export interface LoginStatus {
+  logged_in: boolean
+}
+
+export interface LoginSubmitResult {
+  success: boolean
+  error?: string
+}
+
+export function fetchLoginPage(): Promise<string> {
+  return request<string>('/proxy/login')
+}
+
+/**
+ * 提交登录表单（通用字段对象版本）。
+ * 可透传教务原始表单的任意字段集合。
+ */
+export function submitLogin(fields: Record<string, string>): Promise<LoginSubmitResult>
+/**
+ * 提交登录表单（旧签名 convenience wrapper）。
+ * 内部转为字段对象透传。
+ */
+export function submitLogin(username: string, password: string): Promise<LoginSubmitResult>
+export function submitLogin(a: Record<string, string> | string, b?: string): Promise<LoginSubmitResult> {
+  const fields: Record<string, string> = typeof a === 'string'
+    ? { username: a, password: b ?? '' }
+    : a
+  return request<LoginSubmitResult>('/proxy/submit', {
+    method: 'POST',
+    body: JSON.stringify(fields),
+  })
+}
+
+export function checkLoginStatus(): Promise<LoginStatus> {
+  return request<LoginStatus>('/proxy/status')
+}
+
+// ── 数据 API ──────────────────────────────────────────────
+
+export interface TimeSlot {
+  weekday: number
+  start_period: number
+  duration: number
+}
+
+export interface CourseInfo {
+  course_code: string
+  seq_code: string
+  name: string
+  teachers: string[]
+  credit: number
+  exam_type: string
+  department: string
+  department_code: string
+  course_category: string
+  course_category_code: string
+  course_category2: string
+  course_category2_code: string
+  selection_mode: string
+  restriction: string
+  time_slots: TimeSlot[]
+  campus: string
+  classroom: string
+  capacity: number
+  enrolled: number
+  remaining: number
+  week_desc: string
+  selection_probability: number
+  matched_fields?: string[]
+}
+
+export interface ScheduleCourse {
+  course_code: string
+  seq_code: string
+  name: string
+  teachers: string[]
+  credit: number
+  course_property: string
+  course_category: string
+  status: string
+  time_slots: TimeSlot[]
+  campus: string
+  classroom: string
+  week_desc: string
+}
+
+export interface FilterOption {
+  code: string
+  name: string
+}
+
+export interface FilterOptions {
+  departments: FilterOption[]
+  categories: FilterOption[]
+  categories2: FilterOption[]
+  campuses: FilterOption[]
+}
+
+export interface PaginatedData<T> {
+  items: T[]
+  total: number
+  page: number
+  page_size: number
+}
+
+export interface ApiResponse<T> {
+  success: boolean
+  data?: T
+  error?: string
+}
+
+export interface CoursesQuery {
+  mode?: string
+  keyword?: string
+  campus?: string
+  teacher?: string
+  department?: string
+  course_category?: string
+  hide_conflict?: boolean
+  sort_by?: string
+  prob_min?: number
+  prob_max?: number
+  page?: number
+  page_size?: number
+  skip_enrollments?: boolean
+  my_major?: string
+}
+
+export function fetchSchedule(): Promise<ApiResponse<ScheduleCourse[]>> {
+  return request<ApiResponse<ScheduleCourse[]>>('/schedule')
+}
+
+export function fetchCourses(filter?: CoursesQuery): Promise<ApiResponse<PaginatedData<CourseInfo>>> {
+  const params = new URLSearchParams()
+  if (filter?.mode) params.set('mode', filter.mode)
+  if (filter?.keyword) params.set('keyword', filter.keyword)
+  if (filter?.campus) params.set('campus', filter.campus)
+  if (filter?.teacher) params.set('teacher', filter.teacher)
+  if (filter?.department) params.set('department', filter.department)
+  if (filter?.course_category) params.set('course_category', filter.course_category)
+  if (filter?.hide_conflict) params.set('hide_conflict', 'true')
+  if (filter?.sort_by) params.set('sort_by', filter.sort_by)
+  if (filter?.prob_min !== undefined) params.set('prob_min', String(filter.prob_min))
+  if (filter?.prob_max !== undefined) params.set('prob_max', String(filter.prob_max))
+  if (filter?.page) params.set('page', String(filter.page))
+  if (filter?.page_size) params.set('page_size', String(filter.page_size))
+  if (filter?.skip_enrollments) params.set('skip_enrollments', 'true')
+  if (filter?.my_major) params.set('my_major', filter.my_major)
+
+  const qs = params.toString()
+  return request<ApiResponse<PaginatedData<CourseInfo>>>(`/courses${qs ? `?${qs}` : ''}`)
+}
+
+export function fetchFilterOptions(): Promise<ApiResponse<FilterOptions>> {
+  return request<ApiResponse<FilterOptions>>('/proxy/filter-options')
+}
+
+export interface SelectCourseRequest {
+  course_code: string
+  seq_code: string
+  token_value?: string
+  input_code?: string
+  deal_type?: string
+  fajhh?: string
+}
+
+export interface SelectCourseResult {
+  success: boolean
+  error?: string
+  data?: { message: string }
+}
+
+export function submitSelectCourse(req: SelectCourseRequest): Promise<SelectCourseResult> {
+  return request<SelectCourseResult>('/courses/select', {
+    method: 'POST',
+    body: JSON.stringify(req),
+  })
+}
+
+/** 获取选课验证码图片（返回 Base64 DataURL） */
+export function fetchSelectCaptcha(): Promise<ApiResponse<{ captcha: string }>> {
+  return request<ApiResponse<{ captcha: string }>>('/courses/select/captcha')
+}
+
+// ── 批量选课 ──────────────────────────────────────────────
+
+export interface BatchSelectItem {
+  course_code: string
+  seq_code: string
+}
+
+export interface SingleSelectResult {
+  course_code: string
+  seq_code: string
+  success: boolean
+  message: string
+  need_captcha: boolean
+}
+
+export interface BatchSelectSummary {
+  total: number
+  success: number
+  need_captcha: number
+  failed: number
+}
+
+export interface BatchSelectData {
+  results: SingleSelectResult[]
+  summary: BatchSelectSummary
+}
+
+export function batchSelectCourses(
+  courses: BatchSelectItem[],
+  input_code?: string,
+): Promise<ApiResponse<BatchSelectData>> {
+  return request<ApiResponse<BatchSelectData>>('/courses/select-batch', {
+    method: 'POST',
+    body: JSON.stringify({ courses, input_code: input_code || '' }),
+  })
+}
+
+// ── 专业列表 ───────────────────────────────────────────
+
+export function fetchMajors(): Promise<ApiResponse<string[]>> {
+  return request<ApiResponse<string[]>>('/courses/majors')
+}
+
+// ── 课余量刷新 ──────────────────────────────────────────
+
+export interface EnrollmentUpdate {
+  course_code: string
+  seq_code: string
+  enrolled: number
+}
+
+export interface RefreshResult {
+  updates: EnrollmentUpdate[]
+}
+
+export function refreshEnrollments(
+  courses: Array<{ course_code: string; seq_code: string }>,
+  signal?: AbortSignal,
+): Promise<ApiResponse<RefreshResult>> {
+  return request<ApiResponse<RefreshResult>>('/courses/refresh-enrollments', {
+    method: 'POST',
+    body: JSON.stringify({ courses }),
+    signal,
+  })
+}
+
+// ── 抢课 API ──────────────────────────────────────────────
+
+export interface GrabCourseItem {
+  course_code: string
+  seq_code: string
+}
+
+export interface GrabCourseStatusItem {
+  course_code: string
+  seq_code: string
+  status: 'pending' | 'success' | 'failed' | 'blocked'
+  message: string
+  attempts: number
+}
+
+export interface GrabStatusData {
+  task_id: string
+  status: 'waiting' | 'running' | 'completed' | 'stopped' | 'captcha'
+  total: number
+  success: number
+  failed: number
+  blocked: number
+  pending: number
+  courses: GrabCourseStatusItem[]
+  start_time: string
+  max_frequency: number
+  created_at: string
+  captcha_image?: string
+}
+
+/**
+ * 开始抢课任务
+ *
+ * 将选中课程提交到后台抢课任务管理器。
+ * 任务按指定时间启动，按指定频率重试失败的课程。
+ */
+export function startGrab(
+  courses: GrabCourseItem[],
+  startTime: string,
+  maxFrequency: number,
+): Promise<ApiResponse<{ task_id: string; status: string; total: number }>> {
+  return request<ApiResponse<{ task_id: string; status: string; total: number }>>('/courses/grab/start', {
+    method: 'POST',
+    body: JSON.stringify({
+      courses,
+      start_time: startTime,
+      max_frequency: maxFrequency,
+    }),
+  })
+}
+
+/**
+ * 获取抢课任务状态
+ */
+export function getGrabStatus(taskId: string): Promise<ApiResponse<GrabStatusData>> {
+  return request<ApiResponse<GrabStatusData>>(`/courses/grab/status?task_id=${encodeURIComponent(taskId)}`)
+}
+
+/**
+ * 停止抢课任务
+ */
+export function stopGrab(taskId: string): Promise<ApiResponse<{ task_id: string; status: string }>> {
+  return request<ApiResponse<{ task_id: string; status: string }>>('/courses/grab/stop', {
+    method: 'POST',
+    body: JSON.stringify({ task_id: taskId }),
+  })
+}
+
+/**
+ * 提交抢课验证码
+ *
+ * 抢课遇到验证码时，用户输入验证码后通过此接口提交。
+ * 后台抢课循环收到验证码后会继续执行。
+ */
+export function submitGrabCaptcha(taskId: string, inputCode: string): Promise<ApiResponse<{ task_id: string; input_code: string }>> {
+  return request<ApiResponse<{ task_id: string; input_code: string }>>('/courses/grab/captcha', {
+    method: 'POST',
+    body: JSON.stringify({ task_id: taskId, input_code: inputCode }),
+  })
+}
+
+/**
+ * 获取当前用户的所有抢课任务列表
+ */
+export function listGrabTasks(): Promise<ApiResponse<{ tasks: GrabStatusData[] }>> {
+  return request<ApiResponse<{ tasks: GrabStatusData[] }>>('/courses/grab/list')
+}
+
+/**
+ * 追加课程到现有抢课任务
+ */
+export function addGrabCourses(
+  taskId: string,
+  courses: GrabCourseItem[],
+): Promise<ApiResponse<{ task_id: string; status: string; total: number; added: number }>> {
+  return request<ApiResponse<{ task_id: string; status: string; total: number; added: number }>>('/courses/grab/add', {
+    method: 'POST',
+    body: JSON.stringify({ task_id: taskId, courses }),
+  })
+}

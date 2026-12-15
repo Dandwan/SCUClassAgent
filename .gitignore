@@ -1,0 +1,5 @@
+# omd 运行时状态（会话、令牌、锁、草稿区）
+docs/development-status/.omd/
+
+# OS / 编辑器
+.DS_Store
