@@ -96,7 +96,7 @@
       "title": "收尾"
     },
     "S1": {
-      "at": 1797367267.2247221,
+      "at": 1797368255.0064983,
       "results": [
         {
           "answer": "是",
@@ -111,10 +111,10 @@
       "title": "审查材料加载"
     },
     "S2": {
-      "at": 1797367447.0956209,
+      "at": 1797368260.8677266,
       "results": [
         {
-          "answer": "否",
+          "answer": "是",
           "auto": false,
           "explain": "",
           "id": "matches",
@@ -481,6 +481,48 @@
         }
       ],
       "title": "设置保存合并，避免跨表单覆盖"
+    },
+    "s9": {
+      "at": 1797368228.8914955,
+      "results": [
+        {
+          "answer": "10",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "10",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        },
+        {
+          "answer": ".",
+          "auto": false,
+          "explain": ".: SHA ef8a6a82a4377a0398a03f455ef9f9ca04ff219d，文件数 14",
+          "id": "g4",
+          "passed": true,
+          "question": "在哪个子仓库提交？",
+          "type": "text"
+        }
+      ],
+      "title": "补充收尾、回归与提交"
     }
   }
 }
