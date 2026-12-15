@@ -154,17 +154,25 @@ instruction = """
 
 [[stages]]
 id = "s4"
-title = "课程列表页加入、全量验证与收尾提交"
+title = "资格判定、强制加入、课程列表页集成、全量验证与收尾提交"
 
 instruction = """
-先阅读提案 §3 P2、§4、§8、§9、§10。实现最后一块并做全量验证，不新增范围外功能。
+先阅读提案 §3 P2、§4、§8、§9、§10。实现最后一块（含选课资格与强制加入）并做全量验证。
 
 本阶段产出：
-  1. `frontend/src/components/CourseCard.tsx`：新增可选 onAddToPlan；
+  1. 后端新增 `backend/plans/eligibility.py`：硬性不可选（剩余≤0、计划内冲突）、
+     专业限制启发式（my_major 与 restriction 文本匹配；未填专业只提示未校验）、
+     志愿式软提示；`force=true` 只跳过资格判定，不跳过课程存在性校验。
+     在加课端点与 analyze_plan 中接入，返回每门课 selectable/reasons/forced 与
+     PlanAnalysis.items。
+  2. `frontend/src/components/CourseCard.tsx`：新增可选 onAddToPlan；
      有回调时显示「加入模拟课表」按钮。
-  2. `frontend/src/pages/CoursesPage.tsx`：工具栏加载计划列表并提供目标计划下拉
-     （默认最近计划），课程卡按钮调用 addPlanItem；成功/失败内联提示；无计划时提示先创建。
-  3. 全量验证并记录：
+  3. `frontend/src/pages/CoursesPage.tsx`：工具栏加载计划列表并提供目标计划下拉
+     （默认最近计划），课程卡按钮调用 addPlanItem；成功/失败内联提示；无计划时提示先创建；
+     返回不可选原因时确认后以 force=true 重试。
+  4. `frontend/src/pages/PlansPage.tsx`：设置面板增加专业/年级；课程项与分析展示
+     不可选原因与「强制加入」标签；搜索加课支持强制加入确认。
+  5. 全量验证并记录：
      · `cd 选课工具/backend && python -m unittest discover -s tests -v`
      · `cd 选课工具/frontend && npm run build`
      · `cd 选课工具/frontend && npm run lint`
@@ -172,12 +180,14 @@ instruction = """
        真实教务不可达或缺账号时记录遗留，不猜测凭据。
      · `git diff` 越界检查：未改真实选课/抢课/代理；无 LLM；无临时脚本入库。
      · `omd summary dump --sub 选课工具` 核对摘要可读出且与实现一致。
-  4. 经 omd edit 写 `tasks/005-模拟课表与分析/report.md`：变更文件与行数、与 §5 漂移、
-     T1–T9 实测结果、遗留项。
-  5. 提交前确认 git status 不含 .omd/、node_modules/、dist/、__pycache__/、运行缓存与临时文件。
+     · T10 资格与强选单测（remaining=0、专业匹配/不匹配、未设置专业、计划内冲突、
+       force 跳过资格、未知课程 force 仍 422）。
+  6. 经 omd edit 写 `tasks/005-模拟课表与分析/report.md`：变更文件与行数、与 §5 漂移、
+     T1–T10 实测结果、遗留项；T11 工具可用性实测在提交后由主控另派 subagent 执行并回填。
+  7. 提交前确认 git status 不含 .omd/、node_modules/、dist/、__pycache__/、运行缓存与临时文件。
      不手工 commit；由 sub_repo 门禁执行，答案提交 `.`（本仓库 git 根即项目根）。
 
-边界：只做列表页集成、验证与收尾；发现缺陷只做最小修正并记录。不 push/reset/checkout。
+边界：只做资格/强选、列表页集成、验证与收尾；发现缺陷只做最小修正并记录。不 push/reset/checkout。
 """
 
   [[stages.gates]]

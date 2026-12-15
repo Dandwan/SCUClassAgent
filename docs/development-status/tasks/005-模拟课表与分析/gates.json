@@ -65,6 +65,134 @@
         }
       ],
       "title": "用户确认"
+    },
+    "P6": {
+      "at": 1797344899.6497567,
+      "results": [
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "commit",
+          "passed": true,
+          "question": "规划提交是否已创建？",
+          "type": "judge"
+        },
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "isolation",
+          "passed": true,
+          "question": "提交是否仅含本次规划产出？",
+          "type": "judge"
+        }
+      ],
+      "title": "提交规划产出"
+    },
+    "P7": {
+      "at": 1797344912.359935,
+      "results": [],
+      "title": "收尾"
+    },
+    "s1": {
+      "at": 1797345736.634961,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "后端数据契约、持久化与计划 CRUD"
+    },
+    "s2": {
+      "at": 1797346239.113066,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "分析引擎与分析端点"
+    },
+    "s3": {
+      "at": 1797347113.2916272,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "8",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "前端模拟课表页面与数据展示"
     }
   }
 }

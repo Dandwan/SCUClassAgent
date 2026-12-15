@@ -6,7 +6,45 @@
 """
 
 from dataclasses import dataclass, field
+import json
 import os
+from pathlib import Path
+
+
+def _json_env(name: str, default):
+    """读取 JSON 格式的环境变量；缺失或非法时回退默认值。"""
+    raw = os.getenv(name)
+    if not raw:
+        return default
+    try:
+        return json.loads(raw)
+    except (TypeError, ValueError):
+        return default
+
+
+# 12 节默认作息（仅在用户未自定义时使用；可在页面或环境变量中覆盖）
+_DEFAULT_PERIOD_TIMES = [
+    {"period": 1, "start": "08:00", "end": "08:45"},
+    {"period": 2, "start": "08:55", "end": "09:40"},
+    {"period": 3, "start": "10:00", "end": "10:45"},
+    {"period": 4, "start": "10:55", "end": "11:40"},
+    {"period": 5, "start": "14:00", "end": "14:45"},
+    {"period": 6, "start": "14:55", "end": "15:40"},
+    {"period": 7, "start": "16:00", "end": "16:45"},
+    {"period": 8, "start": "16:55", "end": "17:40"},
+    {"period": 9, "start": "19:00", "end": "19:45"},
+    {"period": 10, "start": "19:55", "end": "20:40"},
+    {"period": 11, "start": "20:50", "end": "21:35"},
+    {"period": 12, "start": "21:45", "end": "22:30"},
+]
+
+_DEFAULT_STRESS_WEIGHTS = {
+    "per_period": 1.0,
+    "early_penalty": 1.0,
+    "late_penalty": 1.0,
+    "consecutive_penalty": 0.5,
+    "campus_transfer_penalty": 2.0,
+}
 
 
 @dataclass
@@ -67,6 +105,43 @@ class Settings:
     # 开发模式
     DEBUG: bool = field(
         default_factory=lambda: os.getenv("DEBUG", "false").lower() == "true"
+    )
+
+    # ── 模拟课表（计划）配置 ──────────────────────────────────
+    # 计划持久化目录：项目外的运行数据目录，可按环境变量覆盖。
+    plan_store_dir: str = field(
+        default_factory=lambda: os.getenv(
+            "PLAN_STORE_DIR",
+            str(Path.home() / ".cache" / "scu-course-tool" / "plans"),
+        )
+    )
+    # 蒙特卡洛分析迭代次数（有界，默认 1000）
+    plan_analysis_iterations: int = field(
+        default_factory=lambda: int(os.getenv("PLAN_ANALYSIS_ITERATIONS", "1000"))
+    )
+    # 12 节默认作息（JSON 环境变量可整体覆盖）
+    default_period_times: list = field(
+        default_factory=lambda: _json_env(
+            "DEFAULT_PERIOD_TIMES", _DEFAULT_PERIOD_TIMES
+        )
+    )
+    # 每日睡眠+洗漱总时长（分钟）
+    default_sleep_wash_minutes: int = field(
+        default_factory=lambda: int(os.getenv("DEFAULT_SLEEP_WASH_MINUTES", "540"))
+    )
+    # 午觉充足的午休阈值（分钟）
+    default_nap_sufficient_minutes: int = field(
+        default_factory=lambda: int(os.getenv("DEFAULT_NAP_SUFFICIENT_MINUTES", "60"))
+    )
+    # 压力公式默认权重（JSON 环境变量可整体覆盖）
+    default_stress_weights: dict = field(
+        default_factory=lambda: _json_env(
+            "DEFAULT_STRESS_WEIGHTS", _DEFAULT_STRESS_WEIGHTS
+        )
+    )
+    # 无法从数据推导周次时使用的总周数
+    default_total_weeks: int = field(
+        default_factory=lambda: int(os.getenv("DEFAULT_TOTAL_WEEKS", "16"))
     )
 
 

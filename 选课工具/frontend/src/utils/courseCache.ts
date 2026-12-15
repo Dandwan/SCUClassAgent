@@ -90,7 +90,7 @@ export async function getFullCache(mode: string): Promise<CourseInfo[] | null> {
  * 后端在每次 fetch_available_courses 成功后自动缓存，
  * 此方法仅在需要时作为补充。
  */
-export async function setFullCache(mode: string, _courses: CourseInfo[]): Promise<void> {
+export async function setFullCache(_mode: string, _courses: CourseInfo[]): Promise<void> {
   // 后端自动缓存，前端无需手动写入
   // 此函数保留以保持接口兼容，实际操作为空
 }

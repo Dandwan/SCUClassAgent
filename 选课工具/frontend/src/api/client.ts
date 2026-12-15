@@ -2,12 +2,15 @@
  * API 客户端 — 封装所有后端 API 调用
  *
  * 每个函数返回 Promise，统一错误处理（401 → 跳转到登录页），请求超时 15s。
+ * 所有请求统一附加 X-Client-Id，用于后端按浏览器隔离模拟课表数据。
  */
+
+import { getClientId } from '../utils/clientId'
 
 const BASE = '/api'
 const TIMEOUT_MS = 15000
 
-class ApiError extends Error {
+export class ApiError extends Error {
   status: number
   constructor(message: string, status: number) {
     super(message)
@@ -51,6 +54,7 @@ async function request<T>(
       credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
+        'X-Client-Id': getClientId(),
         ...options?.headers,
       },
     })
@@ -435,4 +439,227 @@ export function addGrabCourses(
     method: 'POST',
     body: JSON.stringify({ task_id: taskId, courses }),
   })
+}
+
+// ── 模拟课表（计划）API ────────────────────────────────────
+
+export interface PeriodTime {
+  period: number
+  start: string
+  end: string
+}
+
+export interface StressWeights {
+  per_period: number
+  early_penalty: number
+  late_penalty: number
+  consecutive_penalty: number
+  campus_transfer_penalty: number
+}
+
+export interface PlanSettings {
+  periods: PeriodTime[]
+  sleep_wash_minutes: number
+  nap_sufficient_minutes: number
+  stress_weights: StressWeights
+  my_major: string
+  my_grade: string
+}
+
+export type PlanItemSource = 'catalog' | 'schedule' | 'manual'
+
+export interface PlanItem {
+  course_code: string
+  seq_code: string
+  name: string
+  teachers: string[]
+  credit: number
+  time_slots: TimeSlot[]
+  campus: string
+  classroom: string
+  department: string
+  restriction: string
+  selection_mode: string
+  week_desc: string
+  weeks: number[]
+  capacity: number
+  enrolled: number
+  remaining: number
+  locked: boolean
+  required: boolean
+  source: PlanItemSource
+  snapshot_at: string
+  selectable: boolean
+  select_reasons: string[]
+  forced: boolean
+}
+
+export interface PlanItemEligibility {
+  course_code: string
+  seq_code: string
+  name: string
+  selectable: boolean
+  forced: boolean
+  reasons: string[]
+  probability: number
+}
+
+export interface Plan {
+  id: string
+  name: string
+  items: PlanItem[]
+  created_at: string
+  updated_at: string
+}
+
+export interface PlanSummary {
+  id: string
+  name: string
+  item_count: number
+  total_credit: number
+  updated_at: string
+}
+
+export interface DayAnalysis {
+  weekday: number
+  expected_periods: number
+  periods_p80: number
+  expected_stress: number
+  stress_p80: number
+  full_day_probability: number
+  lunch_window_minutes: number | null
+  dinner_window_minutes: number | null
+  overnight_free_minutes: number | null
+  nap_sufficient_probability: number | null
+}
+
+export interface WeekPoint {
+  week: number
+  daily_avg_stress: number
+  weekly_total_stress: number
+  expected_periods: number
+}
+
+export interface PlanConflict {
+  course_a: string
+  course_b: string
+  weekday: number
+  overlap_periods: number[]
+}
+
+export interface PlanAnalysis {
+  plan_id: string
+  generated_at: string
+  iterations: number
+  days: DayAnalysis[]
+  weeks: WeekPoint[]
+  conflicts: PlanConflict[]
+  items: PlanItemEligibility[]
+  notes: string[]
+}
+
+export interface EnsureDefaultResult {
+  created: boolean
+  plan: Plan | null
+}
+
+function planPath(planId: string): string {
+  return `/plans/${encodeURIComponent(planId)}`
+}
+
+function planItemPath(planId: string, courseCode: string, seqCode: string): string {
+  return `${planPath(planId)}/items/${encodeURIComponent(courseCode)}/${encodeURIComponent(seqCode)}`
+}
+
+export function fetchPlans(): Promise<ApiResponse<PlanSummary[]>> {
+  return request<ApiResponse<PlanSummary[]>>('/plans')
+}
+
+export function createPlan(name: string, fromSchedule = false): Promise<ApiResponse<Plan>> {
+  return request<ApiResponse<Plan>>('/plans', {
+    method: 'POST',
+    body: JSON.stringify({ name, from_schedule: fromSchedule }),
+  })
+}
+
+export function ensureDefaultPlan(): Promise<ApiResponse<EnsureDefaultResult>> {
+  return request<ApiResponse<EnsureDefaultResult>>('/plans/ensure-default', {
+    method: 'POST',
+  })
+}
+
+export function fetchPlan(planId: string): Promise<ApiResponse<Plan>> {
+  return request<ApiResponse<Plan>>(planPath(planId))
+}
+
+export function renamePlan(planId: string, name: string): Promise<ApiResponse<Plan>> {
+  return request<ApiResponse<Plan>>(planPath(planId), {
+    method: 'PATCH',
+    body: JSON.stringify({ name }),
+  })
+}
+
+export function deletePlan(planId: string): Promise<ApiResponse<{ deleted: boolean }>> {
+  return request<ApiResponse<{ deleted: boolean }>>(planPath(planId), {
+    method: 'DELETE',
+  })
+}
+
+export function duplicatePlan(planId: string): Promise<ApiResponse<Plan>> {
+  return request<ApiResponse<Plan>>(`${planPath(planId)}/duplicate`, {
+    method: 'POST',
+  })
+}
+
+export function addPlanItem(
+  planId: string,
+  courseCode: string,
+  seqCode: string,
+  force = false,
+): Promise<ApiResponse<Plan>> {
+  return request<ApiResponse<Plan>>(`${planPath(planId)}/items`, {
+    method: 'POST',
+    body: JSON.stringify({
+      course_code: courseCode,
+      seq_code: seqCode,
+      force,
+    }),
+  })
+}
+
+export function removePlanItem(
+  planId: string,
+  courseCode: string,
+  seqCode: string,
+): Promise<ApiResponse<Plan>> {
+  return request<ApiResponse<Plan>>(planItemPath(planId, courseCode, seqCode), {
+    method: 'DELETE',
+  })
+}
+
+export function patchPlanItem(
+  planId: string,
+  courseCode: string,
+  seqCode: string,
+  patch: { locked?: boolean; required?: boolean },
+): Promise<ApiResponse<Plan>> {
+  return request<ApiResponse<Plan>>(planItemPath(planId, courseCode, seqCode), {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  })
+}
+
+export function fetchPlanSettings(): Promise<ApiResponse<PlanSettings>> {
+  return request<ApiResponse<PlanSettings>>('/plans/settings')
+}
+
+export function updatePlanSettings(value: PlanSettings): Promise<ApiResponse<PlanSettings>> {
+  return request<ApiResponse<PlanSettings>>('/plans/settings', {
+    method: 'PUT',
+    body: JSON.stringify(value),
+  })
+}
+
+export function fetchPlanAnalysis(planId: string): Promise<ApiResponse<PlanAnalysis>> {
+  return request<ApiResponse<PlanAnalysis>>(`${planPath(planId)}/analysis`)
 }

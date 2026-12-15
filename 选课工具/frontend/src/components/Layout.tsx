@@ -44,6 +44,9 @@ export default function Layout() {
             <Link to="/schedule" style={{ color: '#fff', textDecoration: 'none' }}>
               我的课表
             </Link>
+            <Link to="/plans" style={{ color: '#fff', textDecoration: 'none' }}>
+              模拟课表
+            </Link>
           </div>
         )}
 

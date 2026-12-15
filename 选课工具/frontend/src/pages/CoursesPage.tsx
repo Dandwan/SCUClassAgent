@@ -22,8 +22,9 @@
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCourses, useSchedule, useFilterOptions, useFullCachedCourses } from '../hooks/useCourses'
-import { fetchCourses, refreshEnrollments, fetchMajors, type CourseInfo, type SingleSelectResult, type BatchSelectData } from '../api/client'
+import { fetchCourses, refreshEnrollments, fetchMajors, ApiError, type CourseInfo, type SingleSelectResult } from '../api/client'
 import { setFullCache, clearFullCache, clearPageCache, CACHE_TTL } from '../utils/courseCache'
+import { usePlans, useAddPlanItem } from '../hooks/usePlans'
 import CourseCard from '../components/CourseCard'
 import FilterBar, { type FilterValues } from '../components/FilterBar'
 import { submitSelectCourse, fetchSelectCaptcha, batchSelectCourses, startGrab, getGrabStatus, stopGrab, submitGrabCaptcha, listGrabTasks, addGrabCourses, type GrabStatusData } from '../api/client'
@@ -160,25 +161,6 @@ function calcProbability(c: CourseInfo): number {
   if (c.selection_mode?.includes('直选')) return c.remaining > 0 ? 1 : 0
   const ratio = c.remaining / c.capacity
   return Math.max(0, Math.min(1, ratio))
-}
-
-/** 从筛选条件构建页面缓存的 params 对象 */
-function buildPageParams(filter: FilterValues, page: number, pageSize: number, sortBy: string, probMin: number, probMax: number): Record<string, string> {
-  const params: Record<string, string> = {}
-  params.mode = filter.mode
-  if (filter.keyword) params.keyword = filter.keyword
-  if (filter.campus) params.campus = filter.campus
-  if (filter.department) params.department = filter.department
-  if (filter.course_category) params.course_category = filter.course_category
-  params.hideConflict = String(filter.hideConflict)
-  params.hideFull = String(filter.hideFull)
-  if (filter.myMajor) params.myMajor = filter.myMajor
-  params.sortBy = sortBy
-  params.page = String(page)
-  params.pageSize = String(pageSize)
-  params.probMin = String(probMin)
-  params.probMax = String(probMax)
-  return params
 }
 
 /** 将时间戳格式化为可读时间 */
@@ -375,6 +357,51 @@ export default function CoursesPage() {
   const [activeGrabTasks, setActiveGrabTasks] = useState<GrabStatusData[]>([])
   const [addingToGrab, setAddingToGrab] = useState(false)
 
+  // ── 模拟课表加入 ──
+  const [targetPlanId, setTargetPlanId] = useState('')
+  const [planNotice, setPlanNotice] = useState<string | null>(null)
+  const { data: planSummaries } = usePlans()
+  const addToPlanMutation = useAddPlanItem()
+  const plans = useMemo(() => planSummaries ?? [], [planSummaries])
+  useEffect(() => {
+    if (!targetPlanId && plans.length > 0) setTargetPlanId(plans[0].id)
+  }, [plans, targetPlanId])
+
+  const handleAddToPlan = useCallback(
+    async (course: CourseInfo) => {
+      if (!targetPlanId) {
+        setPlanNotice('暂无模拟课表，请先到「模拟课表」页创建')
+        return
+      }
+      const vars = {
+        planId: targetPlanId,
+        courseCode: course.course_code,
+        seqCode: course.seq_code,
+      }
+      try {
+        await addToPlanMutation.mutateAsync(vars)
+        setPlanNotice(`✅ 已加入模拟课表：${course.name}`)
+      } catch (err) {
+        const message = err instanceof Error ? err.message : '加入失败'
+        const canForce =
+          err instanceof ApiError && err.status === 422 && message.includes('不可选')
+        if (canForce && window.confirm(`${message}\n\n是否强制加入？`)) {
+          try {
+            await addToPlanMutation.mutateAsync({ ...vars, force: true })
+            setPlanNotice(`✅ 已强制加入模拟课表：${course.name}`)
+          } catch (forceErr) {
+            setPlanNotice(
+              `❌ ${forceErr instanceof Error ? forceErr.message : '强制加入失败'}`,
+            )
+          }
+        } else if (!canForce) {
+          setPlanNotice(`❌ ${message}`)
+        }
+      }
+    },
+    [addToPlanMutation, targetPlanId],
+  )
+
   const hasFilter = !!(filter.keyword || filter.campus || filter.department || filter.course_category || filter.myMajor)
 
   // ── 共享全量缓存（通过 React Query，与 DashboardPage 共用） ──
@@ -422,7 +449,7 @@ export default function CoursesPage() {
 
   // ── 旧流程：PAGE_FETCHING（有筛选时，且无全量缓存时使用） ──
   const hasFullCache = cacheSource === 'full'
-  const { data: coursesRes, isLoading, isFetching, error } = useCourses(
+  const { data: coursesRes, isFetching, error } = useCourses(
     !hasFullCache && hasFilter
       ? {
           mode: filter.mode,
@@ -1243,6 +1270,36 @@ export default function CoursesPage() {
         majors={majors}
       />
 
+      {/* 加入模拟课表的目标计划 */}
+      <div style={{
+        display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+        padding: '8px 12px', background: '#faf5ff', border: '1px solid #e1bee7',
+        borderRadius: 8, fontSize: 13,
+      }}>
+        <span style={{ color: '#6a1b9a', fontWeight: 600 }}>模拟课表</span>
+        {plans.length > 0 ? (
+          <select
+            value={targetPlanId}
+            onChange={e => { setTargetPlanId(e.target.value); setPlanNotice(null) }}
+            style={{ padding: '4px 8px', borderRadius: 4, border: '1px solid #ce93d8' }}
+          >
+            {plans.map(plan => (
+              <option key={plan.id} value={plan.id}>
+                {plan.name}（{plan.item_count} 门）
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span style={{ color: '#888' }}>暂无计划，请先到「模拟课表」页创建</span>
+        )}
+        <span style={{ color: '#888' }}>在课程卡点「＋模拟课表」加入；满员/限制课程会先提示，可强制加入。</span>
+        {planNotice && (
+          <span style={{ color: planNotice.startsWith('❌') ? '#c62828' : '#2e7d32' }}>
+            {planNotice}
+          </span>
+        )}
+      </div>
+
       {/* 选课成功提示 */}
       {selectSuccess && (
         <div style={{
@@ -1476,6 +1533,7 @@ export default function CoursesPage() {
                   keyword={filter.keyword}
                   checked={selectedKeys.has(courseKey)}
                   onToggle={() => toggleSelected(course)}
+                  onAddToPlan={() => handleAddToPlan(course)}
                 />
               )
             })}

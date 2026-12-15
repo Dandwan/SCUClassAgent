@@ -2,13 +2,36 @@
  * 课表时间网格组件
  *
  * 7 天 × 12 节网格，已有课程用色块标记。
- * 与现有 Excel 中黄色标记逻辑一致。
+ * 新增可选 props（冲突高亮、课程标记）供模拟课表页复用；
+ * 不传这些 props 时行为与既有调用完全一致。
  */
 
-import type { ScheduleCourse } from '../api/client'
+import type { CSSProperties, ReactNode } from 'react'
+import type { TimeSlot } from '../api/client'
+
+/** 网格渲染所需的最小课程字段；ScheduleCourse、PlanItem 均可直接传入。 */
+export interface GridCourse {
+  course_code: string
+  seq_code?: string
+  name: string
+  teachers: string[]
+  classroom: string
+  time_slots: TimeSlot[]
+}
+
+/** 单门课程的额外标记与配色（来源、锁定、必选等）。 */
+export interface CourseMeta {
+  tags?: string[]
+  background?: string
+  border?: string
+}
 
 interface ScheduleGridProps {
-  courses: ScheduleCourse[]
+  courses: GridCourse[]
+  /** 冲突课程键集合（`course_code/seq_code`），命中时红色描边。 */
+  conflictKeys?: Set<string>
+  /** 可选：按课程返回标签与配色。 */
+  courseMeta?: (course: GridCourse) => CourseMeta | undefined
 }
 
 const WEEKDAY_LABELS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
@@ -18,9 +41,24 @@ const COLORS = [
   '#f3e5f5', '#e0f2f1', '#fff8e1', '#fbe9e7',
 ]
 
-export default function ScheduleGrid({ courses }: ScheduleGridProps) {
+const TAG_STYLE: CSSProperties = {
+  display: 'inline-block',
+  padding: '0 4px',
+  marginRight: 2,
+  borderRadius: 3,
+  background: 'rgba(0,0,0,0.08)',
+  color: '#444',
+  fontSize: 10,
+  lineHeight: '14px',
+}
+
+function courseKey(course: GridCourse): string {
+  return `${course.course_code}/${course.seq_code ?? ''}`
+}
+
+export default function ScheduleGrid({ courses, conflictKeys, courseMeta }: ScheduleGridProps) {
   // 构建 (weekday) → course 映射（用于块级渲染）
-  type Block = { course: ScheduleCourse; startPeriod: number; duration: number }
+  type Block = { course: GridCourse; startPeriod: number; duration: number }
   const weekdayBlocks = new Map<number, Block[]>()
   for (let w = 1; w <= 7; w++) weekdayBlocks.set(w, [])
 
@@ -34,12 +72,11 @@ export default function ScheduleGrid({ courses }: ScheduleGridProps) {
     })
   })
 
-  // 为每天构建占用表
+  // 为每天构建占用表（每次渲染只建一次）
   function buildOccupancy(weekday: number): { occupied: Set<number>; blockMap: Map<number, Block> } {
     const occupied = new Set<number>()
     const blockMap = new Map<number, Block>()
     const blocks = weekdayBlocks.get(weekday) || []
-    // 按起始节次排序
     blocks.sort((a, b) => a.startPeriod - b.startPeriod)
     for (const block of blocks) {
       blockMap.set(block.startPeriod, block)
@@ -48,6 +85,11 @@ export default function ScheduleGrid({ courses }: ScheduleGridProps) {
       }
     }
     return { occupied, blockMap }
+  }
+
+  const occupancyByDay = new Map<number, ReturnType<typeof buildOccupancy>>()
+  for (let w = 1; w <= 7; w++) {
+    occupancyByDay.set(w, buildOccupancy(w))
   }
 
   return (
@@ -89,7 +131,7 @@ export default function ScheduleGrid({ courses }: ScheduleGridProps) {
                 {period}
               </td>
               {[1, 2, 3, 4, 5, 6, 7].map((weekday) => {
-                const { occupied, blockMap } = buildOccupancy(weekday)
+                const { occupied, blockMap } = occupancyByDay.get(weekday)!
                 // 如果该节次被占用但非起始行，跳过
                 const block = blockMap.get(period)
                 if (occupied.has(period) && !block) return null
@@ -97,6 +139,15 @@ export default function ScheduleGrid({ courses }: ScheduleGridProps) {
                 const colorIdx = block
                   ? (block.course.course_code.length + block.course.name.length) % COLORS.length
                   : 0
+                const meta = block ? courseMeta?.(block.course) : undefined
+                const conflict = block ? conflictKeys?.has(courseKey(block.course)) : false
+                const tags: ReactNode = meta?.tags && meta.tags.length > 0 ? (
+                  <div style={{ marginTop: 2 }}>
+                    {meta.tags.map((tag) => (
+                      <span key={tag} style={TAG_STYLE}>{tag}</span>
+                    ))}
+                  </div>
+                ) : null
 
                 return (
                   <td
@@ -104,11 +155,12 @@ export default function ScheduleGrid({ courses }: ScheduleGridProps) {
                     rowSpan={block ? block.duration : 1}
                     style={{
                       padding: block ? 4 : 0,
-                      border: '1px solid #e0e0e0',
+                      border: meta?.border ?? '1px solid #e0e0e0',
                       verticalAlign: 'top',
                       height: 48,
-                      background: block ? COLORS[colorIdx] : '#fff',
+                      background: block ? (meta?.background ?? COLORS[colorIdx]) : '#fff',
                       position: 'relative',
+                      boxShadow: conflict ? 'inset 0 0 0 2px #c62828' : undefined,
                     }}
                   >
                     {block ? (
@@ -120,6 +172,7 @@ export default function ScheduleGrid({ courses }: ScheduleGridProps) {
                         <div style={{ color: '#888' }}>
                           {block.course.classroom}
                         </div>
+                        {tags}
                       </div>
                     ) : null}
                   </td>

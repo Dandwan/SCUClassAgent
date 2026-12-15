@@ -2,7 +2,7 @@
 
 ## §1 概述
 
-新增「模拟课表与数据」能力：用户可维护多张命名的模拟课表，在独立页面以 7×12 周视图查看，并手动增删课程、标记锁定/必选；页面同时展示确定性统计与基于蒙特卡洛的期望/风险分析（选中概率、课时、满课概率、每日压力、午休/晚餐/过夜自由时间、午觉是否充足），并提供随周次变化的压力折线图。首次进入且无任何模拟课表时，自动用当前真实课表生成一张可编辑的「当前课表」。
+新增「模拟课表与数据」能力：用户可维护多张命名的模拟课表，在独立页面以 7×12 周视图查看，并手动增删课程、标记锁定/必选；系统按用户填写的专业/年级、课余量与时间冲突评估每门课是否可选，并提供显式「强制加入」跳过资格限制（仅用于方案对比，仍要求课程真实存在）；页面同时展示确定性统计与基于蒙特卡洛的期望/风险分析（选中概率、课时、满课概率、每日压力、午休/晚餐/过夜自由时间、午觉是否充足），并提供随周次变化的压力折线图。首次进入且无任何模拟课表时，自动用当前真实课表生成一张可编辑的「当前课表」。
 
 本任务是 AI 选课功能的地基阶段，**不接入任何 LLM/OpenAI API**；AI 工具层、API Key 配置、对话界面均留待后续任务。真实选课/抢课端点在本次范围内不可被调用或修改。
 
@@ -13,6 +13,8 @@
 - ⚠️ **压力与满课口径是自定义模型**：`1-8 节全占 = 满课`、可解释加权压力公式、午休阈值均为按用户确认定义的模型，参数必须可配置、界面可见，不能当成教务官方指标。
 - ⚠️ **范围红线**：不实现 LLM、不新增 `/select`/`/grab` 调用、不修改真实选课流程。任何「让 AI 自动选课」的代码都不得进入本任务。
 - ⚠️ **存储位置**：模拟课表落盘到项目外的运行数据目录（`~/.cache/scu-course-tool/plans/`），不得写入项目目录或提交历史。
+- ⚠️ **资格判定是启发式**：专业/年级限制只能从 `restriction` 自由文本与用户填写的专业做匹配；无法解析时只提示「限制说明，未校验」，不得谎称已判定。硬性不可选只看课余量 ≤ 0 与计划内时间冲突。
+- ⚠️ **强制加入的边界**：`force=true` 只绕过资格判定，不绕过「课程必须真实存在于可选目录或真实课表」；查不到课程仍拒绝，避免伪造时间与 bug。强制项必须在课表与分析中显著标注。
 
 ## §2 触发停下报告的红线
 
@@ -20,6 +22,7 @@
 - 需要引入 OpenAI/LLM SDK、API Key 表单、对话界面 → 停下报告，超出本任务范围。
 - 实现中发现 `week_desc` 的常见格式无法覆盖（如教务实际输出与预期差异大），且无法在不猜测的前提下解析 → 停下报告并附样本，不能静默按全学期。
 - 需要把 Plan 数据存进项目目录、`backend/cache/data/` 或浏览器 `localStorage` 作为唯一副本 → 停下报告，本任务要求后端持久化。
+- 为支持强制加入而允许「凭空手填课程」或伪造上课时间 → 停下报告；强选只跳过资格限制，课程必须能在现有目录/课表中解析。
 - 实际源码改动量偏离 §5 估计 ≥30% 且无法用注释/类型声明解释 → 逐文件核对并停下报告。
 - 分析结果依赖真实教务登录而无法离线验证时：该项声明为遗留，不视为红线；不得猜测账号或用他人数据。
 
@@ -33,15 +36,16 @@
 
 - `PeriodTime`：`period`(1-12)、`start`(HH:MM)、`end`(HH:MM)。
 - `StressWeights`：`per_period`、`early_penalty`、`late_penalty`、`consecutive_penalty`、`campus_transfer_penalty`，均有默认值。
-- `PlanSettings`：`periods: List[PeriodTime]`（12 节）、`sleep_wash_minutes: int`（默认 540）、`nap_sufficient_minutes: int`（默认 60）、`stress_weights: StressWeights`。
-- `PlanItem`：`course_code`、`seq_code`、`name`、`teachers`、`credit`、`time_slots: List[TimeSlot]`、`campus`、`classroom`、`week_desc`、`weeks: List[int]`、`capacity`、`enrolled`、`remaining`、`locked: bool`、`required: bool`、`source`（`catalog`/`schedule`/`manual`）、`snapshot_at`。
+- `PlanSettings`：`periods: List[PeriodTime]`（12 节）、`sleep_wash_minutes: int`（默认 540）、`nap_sufficient_minutes: int`（默认 60）、`stress_weights: StressWeights`、`my_major: str`（默认空）、`my_grade: str`（默认空）。
+- `PlanItem`：`course_code`、`seq_code`、`name`、`teachers`、`credit`、`time_slots: List[TimeSlot]`、`campus`、`classroom`、`week_desc`、`weeks: List[int]`、`capacity`、`enrolled`、`remaining`、`locked: bool`、`required: bool`、`source`（`catalog`/`schedule`/`manual`）、`snapshot_at`、`selectable: bool`（默认 True）、`select_reasons: List[str]`（默认空）、`forced: bool`（默认 False）。
+- 分析明细：`PlanItemEligibility`（`course_code`、`seq_code`、`selectable`、`forced`、`reasons`、`probability`），供 `PlanAnalysis.items` 返回逐门资格与概率。
 - `Plan`：`id`、`name`、`items: List[PlanItem]`、`created_at`、`updated_at`。
 - `PlanSummary`：`id`、`name`、`item_count`、`total_credit`、`updated_at`。
 - `DayAnalysis`：`weekday`、`expected_periods`、`periods_p80`、`expected_stress`、`stress_p80`、`full_day_probability`、`lunch_window_minutes`(Optional)、`dinner_window_minutes`(Optional)、`overnight_free_minutes`(Optional)、`nap_sufficient_probability`(Optional)。
 - `WeekPoint`：`week`、`daily_avg_stress`、`weekly_total_stress`、`expected_periods`。
 - `PlanConflict`：`course_a`、`course_b`、`weekday`、`overlap_periods`。
 - `PlanAnalysis`：`plan_id`、`generated_at`、`iterations`、`days`、`weeks`、`conflicts`、`notes: List[str]`。
-- 请求模型：`PlanCreateRequest`（`name`、`from_schedule: bool=false`）、`PlanRenameRequest`（`name`）、`PlanItemAddRequest`（`course_code`、`seq_code`）、`PlanItemPatchRequest`（`locked: Optional`、`required: Optional`）。
+- 请求模型：`PlanCreateRequest`（`name`、`from_schedule: bool=false`）、`PlanRenameRequest`（`name`）、`PlanItemAddRequest`（`course_code`、`seq_code`、`force: bool=false`）、`PlanItemPatchRequest`（`locked: Optional`、`required: Optional`）。
 
 **修改 `选课工具/backend/config.py`**：追加运行数据目录 `plan_store_dir`（默认 `~/.cache/scu-course-tool/plans`）、`plan_analysis_iterations`（默认 1000）、`default_period_times`（12 节默认钟点）、`default_sleep_wash_minutes`、`default_nap_sufficient_minutes`、`default_stress_weights`、`default_total_weeks`（默认 16，仅当无法从数据推导时使用）。所有值可由环境变量覆盖；禁止散落硬编码。
 
@@ -66,6 +70,14 @@
 - 真实课表来源的 item：`capacity/enrolled/remaining=0`，分析时视为必中（p=1）；可选目录来源的 item 分析时用 `remaining/capacity`。
 - 不新增网络请求方式，复用现有 scraper 与 `client_manager` 会话客户端。
 
+**新建 `选课工具/backend/plans/eligibility.py`**：
+- `evaluate_item(item, plan_items, settings) -> tuple[bool, List[str]]`，返回（是否可选，原因列表）。
+- 硬性不可选：`remaining <= 0`（课余量为 0）；与计划内其他课程在至少一周内同天节次重叠（计划内冲突）。
+- 专业限制：`settings.my_major` 非空且 `restriction` 含「限/仅限」语义、且既不含 `my_major` 也不含其院系关键词时，判不可选并附原因；`my_major` 为空且 `restriction` 非空时只提示「未设置专业，专业限制未校验」，不据此判不可选。
+- 软提示：`selection_mode == "志愿式"` 记录「志愿式，需抽签」；`restriction` 原文作为说明。软提示不改变 `selectable`。
+- 不解析年级为硬性条件；`my_grade` 仅在原因文本中用于展示，避免误判。
+- 加课时调用；分析时对所有 item 重新评估（设置可能变化）。
+
 **新建 `选课工具/backend/routers/plans.py`**：
 - `GET /api/plans` → `PlanSummary[]`。
 - `POST /api/plans` → `Plan`（可 `from_schedule` 预置）。
@@ -74,7 +86,7 @@
 - `PATCH /api/plans/{plan_id}` → `Plan`（重命名）。
 - `DELETE /api/plans/{plan_id}` → `{deleted: bool}`。
 - `POST /api/plans/{plan_id}/duplicate` → `Plan`。
-- `POST /api/plans/{plan_id}/items` → `Plan`；重复课程 409，课程不存在 422。
+- `POST /api/plans/{plan_id}/items`（`force: bool=false`）→ `Plan`；重复课程 409；课程不存在 422；资格不可选且 `force=false` 时 422，`error` 中列出原因并提示「可强制加入」；`force=true` 时跳过资格判定并记录 `forced/selectable/reasons`。
 - `DELETE /api/plans/{plan_id}/items/{course_code}/{seq_code}` → `Plan`。
 - `PATCH /api/plans/{plan_id}/items/{course_code}/{seq_code}` → `Plan`（locked/required）。
 - `GET /api/plans/settings` / `PUT /api/plans/settings` → `PlanSettings`。
@@ -132,9 +144,14 @@
 
 ### P2 · 课程列表页加入与收尾
 
-**修改 `选课工具/frontend/src/components/CourseCard.tsx`**：新增可选 `onAddToPlan` prop；有回调时显示「加入模拟课表」按钮。
+**修改 `选课工具/frontend/src/components/CourseCard.tsx`**：新增可选 `onAddToPlan` prop；有回调时显示「加入模拟课表」按钮（不受真实选课按钮的满员/冲突禁用影响，模拟层允许尝试）。
 
-**修改 `选课工具/frontend/src/pages/CoursesPage.tsx`**：工具栏增加目标计划下拉（加载 `fetchPlans`，默认最近计划），选中后课程卡的「加入模拟课表」调用 `addPlanItem`；成功/失败用内联提示。无计划时提示先到「模拟课表」页创建。
+**修改 `选课工具/frontend/src/pages/CoursesPage.tsx`**：工具栏增加目标计划下拉（加载 `fetchPlans`，默认最近计划），选中后课程卡的「加入模拟课表」调用 `addPlanItem`；成功/失败用内联提示。无计划时提示先到「模拟课表」页创建。加课返回「不可选」时，弹出确认框展示原因，用户确认后以 `force=true` 重试；取消则不加入。
+
+**修改 `选课工具/frontend/src/pages/PlansPage.tsx`**（在 s3 成果上补充）：
+- 设置面板新增「我的专业」「我的年级」输入；专业可用 `/api/courses/majors` 做 datalist 建议。
+- 课程项列表显示「不可选：原因」与「强制加入」标签；分析区展示逐门 `items` 的资格与概率。
+- 加课搜索加入失败且返回不可选原因时，提供「强制加入」确认。
 
 **更新摘要 / 报告**（经 omd）：为全部新增/修改文件建立或更新 `summaries/选课工具/...`；写 `tasks/005-模拟课表与分析/report.md`。
 
@@ -175,6 +192,8 @@
 ## §4 约束与注意事项
 
 - **AI 隔离**：不得调用 `/api/courses/select`、`/select-batch`、`/grab/*`；不得引入 LLM。AI 能力属于后续任务。
+- **资格与强选**：资格判定是启发式，硬性条件仅课余量与计划内冲突；专业限制靠 `restriction` 文本与 `my_major` 匹配，无法解析时明确提示未校验。`force=true` 只跳过资格判定，不跳过课程存在性校验；强制项在 UI 与分析中必须标注。
+- **分析口径**：确定性课表/压力/自由时间按计划全部课程计算；概率类指标中 `forced` 与 `schedule` 来源视为必中（p=1），普通可选课按余量比例，`selectable=false` 且未强制的按 p=0 并标注。
 - **契约**：保留既有模型与端点不变；新增字段只追加。所有响应沿用 `{success, data, error}`。
 - **存储安全**：Plan 落盘到 `~/.cache/scu-course-tool/plans/`，文件名只含哈希；不记录课程以外个人信息；不写项目目录。
 - **会话与隔离**：以 `X-Client-Id`（缺失时回退会话 id）隔离不同浏览器；同一 client_id 的写操作串行化。清除浏览器存储会失去旧计划，需在 UI 说明。
@@ -196,19 +215,20 @@
 | `backend/plans/store.py` | 0 | +170 ~ +220 | 170 ~ 220 |
 | `backend/plans/course_resolver.py` | 0 | +70 ~ +100 | 70 ~ 100 |
 | `backend/plans/analysis.py` | 0 | +230 ~ +300 | 230 ~ 300 |
-| `backend/routers/plans.py` | 0 | +260 ~ +330 | 260 ~ 330 |
+| `backend/plans/eligibility.py` | 0 | +60 ~ +90 | 60 ~ 90 |
+| `backend/routers/plans.py` | 0 | +280 ~ +360 | 280 ~ 360 |
 | `backend/main.py` | ~120 | +2 | ~122 |
 | `backend/tests/*.py` | 0 | +280 ~ +360 | 280 ~ 360 |
 | `frontend/src/utils/clientId.ts` | 0 | +25 ~ +40 | 25 ~ 40 |
 | `frontend/src/api/client.ts` | ~330 | +140 ~ +180 | 470 ~ 510 |
 | `frontend/src/hooks/usePlans.ts` | 0 | +130 ~ +170 | 130 ~ 170 |
-| `frontend/src/pages/PlansPage.tsx` | 0 | +430 ~ +560 | 430 ~ 560 |
+| `frontend/src/pages/PlansPage.tsx` | 0 | +470 ~ +620 | 470 ~ 620 |
 | `frontend/src/components/ScheduleGrid.tsx` | ~180 | +25 ~ +45 | 205 ~ 225 |
 | `frontend/src/components/CourseCard.tsx` | ~180 | +15 ~ +30 | 195 ~ 210 |
-| `frontend/src/pages/CoursesPage.tsx` | ~420 | +50 ~ +80 | 470 ~ 500 |
+| `frontend/src/pages/CoursesPage.tsx` | ~420 | +70 ~ +110 | 490 ~ 530 |
 | `frontend/src/App.tsx` / `Layout.tsx` | ~180 | +8 | ~188 |
 
-合计源码净增约 **2000 ~ 2600 行**（不含摘要/报告）。**代码量漂移警报**：实际偏离估算 ≥30% 必须逐文件核对并停下报告。
+合计源码净增约 **2200 ~ 2900 行**（不含摘要/报告）。**代码量漂移警报**：实际偏离估算 ≥30% 必须逐文件核对并停下报告。
 
 ## §6 关键质量要求
 
@@ -217,6 +237,7 @@
 - **幂等**：`ensure-default` 多次调用只生成一次；同一计划重复添加同一课程返回 409。
 - **隔离**：不同 `client_id` 的数据互不影响；同一 client 并发写不丢数据。
 - **降级**：存储损坏、周次解析失败、课程快照缺失均不导致 500，必须有明确提示。
+- **资格可解释**：每门课的 `selectable` 与 `reasons` 必须来自可复述的规则（余量、冲突、专业文本匹配、选课方式），不能是无来源的黑盒判断。
 - **类型严格**：前端满足现有 `tsconfig` 约束；后端 Pydantic 校验范围（节次 1-12、阈值非负、迭代次数有界）。
 - **无越界**：不触碰真实选课、抢课、登录与代理逻辑。
 
@@ -233,6 +254,9 @@
 - 作息：两个课间窗口（午休、晚餐）+ 当天末节→次日首节的过夜窗口，扣除睡眠+洗漱（用户说明）。
 - 周次折线：解析 `week_desc` 得到周次，横轴按数据推导（用户选择）。
 - 压力：可解释加权公式，权重页面可配（用户选择）。
+- 资格与专业：模拟工具需考虑不可选情况，并让用户在设置中填写专业/年级（用户在实现中追加）。
+- 强制加入：支持 `force` 无视资格限制强选，用于避免误判与方案对比；课程必须真实存在（用户在实现中追加）。
+- 工具可用性实测：实现完成后由独立 subagent 实际操作，尝试构造「晚上没课」「最少早八」「最有趣课程」等目标；「最有趣」缺评分数据时按代理指标并报告数据缺口（用户在实现中追加）。
 - 实现层默认决策（不改语义）：12 节默认作息、睡眠+洗漱 540 分钟、午觉阈值 60 分钟、蒙特卡洛 1000 次、种子 42；均可在页面或配置调整。
 
 ## §8 测试流程
@@ -250,6 +274,8 @@
 | T7 页面联调（可离线） | 启动 `./start.sh`；无真实登录时用 mock/last-known 数据或仅验证空状态 | 计划 CRUD、加减课、设置、图表渲染无控制台报错；登录不可达时记录遗留 |
 | T8 越界检查 | `git diff` + `grep -rn "select\\|grab\\|openai" 新增文件` | 未新增真实选课/LLM 调用；未改动既有选课/抢课逻辑 |
 | T9 摘要同步 | `omd summary dump --sub 选课工具` | 新增/修改文件摘要可读出且与实现一致 |
+| T10 资格与强选 | 单元测试覆盖 remaining=0、专业限制匹配/不匹配、未设置专业、计划内冲突、`force=true` 跳过资格、未知课程即使 force 仍 422 | 判定与原因符合 §3；强选不伪造课程 |
+| T11 工具可用性实测 | 全新上下文 subagent 通过 API/UI 构造「晚上没课」「最少早八」「最有趣课程」与强选不可选课程 | 输出可用性报告：目标是否达成、缺口与歧义；不改代码 |
 
 ### 进入下一阶段的强制前置条件
 
@@ -275,6 +301,8 @@
 - [ ] §3 P1 PlansPage 展示课表、课程项、设置、每日数据与 SVG 周次折线
 - [ ] §3 P1 课表页内搜索加课；课程列表页可加入目标计划
 - [ ] §3 P1 冲突课程有高亮；概率/压力有「估算/自定义模型」标注
+- [ ] §3 eligibility.py 实现硬性不可选、专业启发式与软提示，force 只跳过资格
+- [ ] §3 设置面板可填专业/年级，课程项与分析展示不可选原因与强制标签
 - [ ] §4 未新增真实选课/LLM 调用，未改既有选课/抢课流程
-- [ ] §8 T1–T9 已执行并记录，T7 有结果或遗留说明
+- [ ] §8 T1–T11 已执行并记录，T7 有结果或遗留说明，T11 有可用性报告
 - [ ] §9 报告完成，提交由 sub_repo 门禁触发

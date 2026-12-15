@@ -6,6 +6,7 @@
  * - / — DashboardPage
  * - /courses — CoursesPage
  * - /schedule — SchedulePage
+ * - /plans — PlansPage
  *
  * 未登录时所有路由重定向到 /login。
  */
@@ -17,6 +18,7 @@ import LoginPage from './pages/LoginPage'
 import DashboardPage from './pages/DashboardPage'
 import CoursesPage from './pages/CoursesPage'
 import SchedulePage from './pages/SchedulePage'
+import PlansPage from './pages/PlansPage'
 import { useAuth } from './hooks/useAuth'
 
 const queryClient = new QueryClient({
@@ -69,6 +71,7 @@ export default function App() {
             <Route path="/" element={<DashboardPage />} />
             <Route path="/courses" element={<CoursesPage />} />
             <Route path="/schedule" element={<SchedulePage />} />
+            <Route path="/plans" element={<PlansPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

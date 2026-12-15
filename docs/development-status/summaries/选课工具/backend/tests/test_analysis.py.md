@@ -1,0 +1,40 @@
+# tests/test_analysis.py
+
+## 功能
+
+标准库 `unittest` 覆盖分析引擎与分析端点：
+
+- 概率口径：`schedule`/锁定/必选 p=1，`capacity`/`remaining` 边界（0/正、capacity=0），p=0.5 的期望课时。
+- 满课判定（1-8 节全占）、压力权重（连续段、校区变化）、三类时间窗口（含过夜跨午夜与 0 下限）。
+- 周次折线过滤、解析失败按全学期、冲突（共享周/不相交周/未解析周）。
+- `notes`、空计划、迭代次数校验、固定种子可复现（比较时排除 `generated_at`）。
+- API：`GET /api/plans/{id}/analysis` 的 200/404 与连续两次调用结果一致。
+
+## 关系
+
+### 调用 / 引用
+
+- `plans.analysis.analyze_plan`
+- `plans.store`、`routers.plans`
+- `config.settings`、`models.schemas`
+
+### 被导入
+
+- 无；由 `python -m unittest discover -s tests` 发现。
+
+## 关键词
+
+### 测试类
+
+- `TestSelectionProbability` — 概率口径
+- `TestFullDay` — 满课判定
+- `TestStressWeights` — 压力公式与校区变化
+- `TestTimeWindows` — 午休/晚餐/过夜与午觉概率
+- `TestWeekFiltering` — 周次折线与降级
+- `TestConflicts` — 冲突检测
+- `TestNotesAndReproducibility` — notes、空计划、迭代校验、固定种子
+- `TestAnalysisApi` — 分析端点
+
+### 辅助
+
+- `make_settings` / `make_item` / `make_plan`

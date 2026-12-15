@@ -19,6 +19,8 @@ interface CourseCardProps {
   checked?: boolean
   /** 勾选/取消勾选回调 */
   onToggle?: () => void
+  /** 加入模拟课表回调（模拟层不受满员/冲突限制） */
+  onAddToPlan?: () => void
 }
 
 /**
@@ -226,7 +228,7 @@ function TimetableMini({
   )
 }
 
-export default function CourseCard({ course, isConflict = false, onSelect, schedule, keyword = '', checked = false, onToggle }: CourseCardProps) {
+export default function CourseCard({ course, isConflict = false, onSelect, schedule, keyword = '', checked = false, onToggle, onAddToPlan }: CourseCardProps) {
   const remainingRate = course.capacity > 0
     ? Math.round((course.remaining / course.capacity) * 100)
     : 0
@@ -283,10 +285,10 @@ export default function CourseCard({ course, isConflict = false, onSelect, sched
         )}
         <div style={{ flex: 1, minWidth: 0 }}>
           <h3 style={{ margin: 0, fontSize: 16, fontWeight: 600, color: isFull ? '#999' : undefined }}>
-            {highlightText(course.name, keyword, course.matched_fields?.includes('name'))}
+            {highlightText(course.name, keyword, course.matched_fields?.includes('name') ?? false)}
           </h3>
           <span style={{ fontSize: 12, color: isFull ? '#bbb' : '#666' }}>
-            {highlightText(course.course_code, keyword, course.matched_fields?.includes('course_code'))} · {course.seq_code}
+            {highlightText(course.course_code, keyword, course.matched_fields?.includes('course_code') ?? false)} · {course.seq_code}
           </span>
         </div>
         {isFull ? (
@@ -321,7 +323,7 @@ export default function CourseCard({ course, isConflict = false, onSelect, sched
           <div>👨‍🏫 {course.teachers.map((t, i) => (
             <span key={i}>
               {i > 0 && '、'}
-              {highlightText(t, keyword, course.matched_fields?.includes('teachers'))}
+              {highlightText(t, keyword, course.matched_fields?.includes('teachers') ?? false)}
             </span>
           ))}</div>
         )}
@@ -414,6 +416,25 @@ export default function CourseCard({ course, isConflict = false, onSelect, sched
             }}
           >
             {checked ? '✓ 已勾选' : '勾选'}
+          </button>
+        )}
+        {onAddToPlan && (
+          <button
+            title="加入模拟课表（模拟层可无视满员/冲突）"
+            onClick={onAddToPlan}
+            style={{
+              padding: '5px 12px',
+              border: '1px solid #ce93d8',
+              borderRadius: 4,
+              fontSize: 12,
+              cursor: 'pointer',
+              background: '#f3e5f5',
+              color: '#6a1b9a',
+              fontWeight: 500,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            ＋模拟课表
           </button>
         )}
         <button

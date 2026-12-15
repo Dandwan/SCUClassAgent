@@ -1,0 +1,43 @@
+# frontend/src/hooks/usePlans.ts
+
+## 功能
+
+模拟课表（计划）数据 Hook（任务 005 新增）。封装 `@tanstack/react-query` 的计划列表、详情、分析与设置查询，以及计划 CRUD、课程项增删改、设置保存等 mutation；风格沿用 `useCourses.ts`。
+
+查询函数统一解包后端 `{success, data, error}`，失败时抛出带后端错误信息的异常。所有 mutation 成功后统一失效 `plans`、`plan`、`planAnalysis`、`planSettings` 相关 query，保证列表、课表、分析数值与设置同步刷新。
+
+## 关系
+
+### 调用 / 引用
+
+- `api/client.ts` — 调用 `fetchPlans`、`fetchPlan`、`fetchPlanAnalysis`、`fetchPlanSettings`、`createPlan`、`ensureDefaultPlan`、`renamePlan`、`deletePlan`、`duplicatePlan`、`addPlanItem`、`removePlanItem`、`patchPlanItem`、`updatePlanSettings`
+- `@tanstack/react-query` — `useQuery`、`useMutation`、`useQueryClient`
+
+### 被导入
+
+- `pages/PlansPage.tsx` — 提供页面全部数据与操作
+
+## 关键词
+
+### 查询 Hook
+
+- `usePlans()` — 计划摘要列表（queryKey `['plans']`）
+- `usePlan(planId)` — 计划详情（`['plan', planId]`，无 id 时不启用）
+- `usePlanAnalysis(planId)` — 计划分析（`['planAnalysis', planId]`）
+- `usePlanSettings()` — 计划设置（`['planSettings']`）
+
+### Mutation Hook
+
+- `useEnsureDefaultPlan()` — 首次进入幂等预置「当前课表」
+- `useCreatePlan()` / `useRenamePlan()` / `useDeletePlan()` / `useDuplicatePlan()`
+- `useAddPlanItem()` / `useRemovePlanItem()` / `usePatchPlanItem()`
+- `useUpdatePlanSettings()`
+
+### 内部函数
+
+- `unwrap<T>()` — 解包 `{success, data, error}` 并在失败时抛错
+- `useInvalidatePlanQueries()` — 统一失效计划相关 query
+
+## 任务 005 追加（资格/强选）
+
+- `useAddPlanItem` 的变量支持 `force`，透传到 `addPlanItem`。

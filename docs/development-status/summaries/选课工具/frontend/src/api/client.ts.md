@@ -2,11 +2,15 @@
 
 ## 功能
 
-API 客户端模块。封装所有后端 API 调用：`fetchLoginPage()`、`submitLogin()`、`checkLoginStatus()`、`fetchSchedule()`、`fetchCourses()`、`selectCourse()`、`fetchFilterOptions()`、`submitSelectCourse()`。每个函数返回 Promise，统一错误处理（401 → 跳转到登录页），请求超时 15s。
+API 客户端模块。封装所有后端 API 调用：登录/代理、课表、课程查询、选课/抢课，以及任务 005 追加的模拟课表（计划）接口。每个函数返回 Promise，统一错误处理（401 → 跳转到登录页），请求超时 15s。
+
+`request()` 统一附加 `X-Client-Id` 请求头（由 `utils/clientId.ts` 生成），后端据此隔离模拟课表数据；头值仅前端生成，不含敏感信息。
 
 `submitLogin()` 支持两种签名：新签名接受 `Record<string, string>` 字段对象（透传教务原始表单的任意字段集合），旧签名 `(username, password)` 作为 convenience wrapper 保留。
 
 `fetchCourses()` 返回分页数据 `ApiResponse<PaginatedData<CourseInfo>>`。
+
+模拟课表接口覆盖计划 CRUD、课程项增删改、设置读写与 `ensure-default`；静态路径 `/plans/settings`、`/plans/ensure-default` 与后端声明顺序一致。
 
 ## 关系
 
@@ -14,7 +18,13 @@ API 客户端模块。封装所有后端 API 调用：`fetchLoginPage()`、`subm
 
 - `hooks/useAuth.ts` — 调用 `checkLoginStatus()`、`submitLogin()`
 - `hooks/useCourses.ts` — 调用 `fetchCourses()`、`fetchSchedule()`、`fetchFilterOptions()`、`submitSelectCourse()`
-- `pages/LoginPage.tsx` — 调用 `checkLoginStatus()`、`submitLogin()`（任务 002 新增）
+- `hooks/usePlans.ts` — 调用全部计划查询与 mutation 函数
+- `pages/LoginPage.tsx` — 调用 `checkLoginStatus()`、`submitLogin()`
+- `pages/PlansPage.tsx` — 通过 hooks 间接使用计划接口
+
+### 依赖
+
+- `utils/clientId.ts` — `getClientId()` 提供 `X-Client-Id`
 
 ## 关键词
 
@@ -23,24 +33,33 @@ API 客户端模块。封装所有后端 API 调用：`fetchLoginPage()`、`subm
 - `LoginStatus` — `{logged_in: boolean}`
 - `LoginSubmitResult` — `{success: boolean, error?: string}`
 - `FilterOption` — `{code: string, name: string}` 筛选选项
-- `FilterOptions` — `{departments: FilterOption[], categories: FilterOption[], categories2: FilterOption[], campuses: FilterOption[]}` 筛选选项集合
-- `PaginatedData<T>` — `{items: T[], total: number, page: number, page_size: number}` 分页数据
-- `CoursesQuery` — `{keyword?, campus?, teacher?, hide_conflict?, mode?, department?, course_category?, page?, page_size?}`
+- `FilterOptions` — `{departments, categories, categories2, campuses}` 筛选选项集合
+- `PaginatedData<T>` — `{items, total, page, page_size}` 分页数据
+- `CoursesQuery` — 课程查询参数（mode/keyword/campus/teacher/department/course_category/hide_conflict/sort_by/prob_min/prob_max/page/page_size 等）
 - `TimeSlot` — `{weekday, start_period, duration}`
-- `CourseInfo` — 完整课程信息（含 `department_code`, `course_category`, `course_category_code`, `course_category2`, `course_category2_code`, `selection_mode`, `restriction`, `week_desc`）
-- `ScheduleCourse` — 课表课程信息（含 `course_property`, `course_category`, `status`, `week_desc`）
-- `SelectCourseRequest` — 选课请求体
-- `SelectCourseResult` — 选课结果
+- `CourseInfo` — 完整可选课程信息
+- `ScheduleCourse` — 课表课程信息
+- `PeriodTime` / `StressWeights` / `PlanSettings` — 12 节作息、压力权重与计划设置
+- `PlanItem` / `Plan` / `PlanSummary` — 模拟课表课程项、计划详情与列表摘要
+- `DayAnalysis` / `WeekPoint` / `PlanConflict` / `PlanAnalysis` — 分析结果模型
+- `EnsureDefaultResult` — `{created: boolean, plan: Plan | null}`
+- `PlanItemSource` — `'catalog' | 'schedule' | 'manual'`
 - `ApiResponse[T]` — 通用响应
 
 ### 函数
 
-- `request[T](url, options)` — 基础请求封装（超时、错误处理）
-- `fetchLoginPage()` — GET /api/proxy/login
-- `submitLogin(fields)` / `submitLogin(username, password)` — POST /api/proxy/submit（任务 002 新增重载签名）
-- `checkLoginStatus()` — GET /api/proxy/status
+- `request[T](url, options)` — 基础请求封装（超时、错误处理、X-Client-Id）
+- `fetchLoginPage()` / `submitLogin()` / `checkLoginStatus()` — 登录与代理
 - `fetchSchedule()` — GET /api/schedule
-- `fetchCourses(filter?)` — GET /api/courses，返回 `ApiResponse<PaginatedData<CourseInfo>>`
-- `selectCourse(courseCode)` — POST /api/courses/:code/select
-- `fetchFilterOptions()` — GET /api/filter-options，获取部门/课程类别等筛选选项
-- `submitSelectCourse(data)` — POST /api/courses/select，提交选课请求
+- `fetchCourses(filter?)` — GET /api/courses
+- `fetchFilterOptions()` — GET /api/proxy/filter-options
+- `submitSelectCourse()` / `batchSelectCourses()` / 抢课系列函数 — 真实选课与抢课（本任务不新增调用）
+- `fetchPlans()` / `createPlan()` / `ensureDefaultPlan()` / `fetchPlan()` / `renamePlan()` / `deletePlan()` / `duplicatePlan()` — 计划 CRUD
+- `addPlanItem()` / `removePlanItem()` / `patchPlanItem()` — 课程项增删与锁定/必选
+- `fetchPlanSettings()` / `updatePlanSettings()` — 计划设置读写
+- `fetchPlanAnalysis()` — GET /api/plans/{id}/analysis
+
+## 任务 005 追加（资格/强选）
+
+- `PlanSettings` 增加 `my_major`、`my_grade`；`PlanItem` 增加 `department`、`restriction`、`selection_mode`、`selectable`、`select_reasons`、`forced`。
+- 新增 `PlanItemEligibility`；`PlanAnalysis` 增加 `items`；`addPlanItem` 增加 `force`；导出 `ApiError` 供 UI 识别 422。
