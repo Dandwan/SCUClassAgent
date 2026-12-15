@@ -45,6 +45,16 @@ _FULL_DAY_PERIODS = range(1, 9)
 
 _MINUTES_PER_DAY = 24 * 60
 
+_WEEKDAY_NAMES = {
+    1: "周一",
+    2: "周二",
+    3: "周三",
+    4: "周四",
+    5: "周五",
+    6: "周六",
+    7: "周日",
+}
+
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -407,6 +417,75 @@ def _detect_conflicts(items: Sequence[PlanItem]) -> List[PlanConflict]:
     return conflicts
 
 
+def _period_label(start: int, end: int) -> str:
+    """节次区间可读标签：单节为「第 3 节」，多节为「第 3-4 节」。"""
+    if start == end:
+        return f"第 {start} 节"
+    return f"第 {start}-{end} 节"
+
+
+def _campus_transfer_notes(
+    items: Sequence[PlanItem],
+    plan_settings: PlanSettings,
+    times: Dict[int, Tuple[int, int]],
+) -> List[str]:
+    """
+    跨校区换课用时不足的确定性提示。
+
+    按星期收集课程时间段并按开始节次排序；对相邻且周次重叠、校区不同且
+    校区均非空的课程，用设置中的作息计算前一段结束到后一段开始的分钟间隔。
+    间隔小于 ``campus_transfer_minutes`` 时追加可读 notes。时间段重叠的课程
+    由 ``conflicts`` 单独报告，这里只检查不重叠的相邻课程。
+    """
+    transfer_minutes = plan_settings.campus_transfer_minutes
+    notes: List[str] = []
+
+    for weekday in range(1, 8):
+        segments: List[Tuple[int, int, str, str, Optional[set]]] = []
+        for item in items:
+            week_set = set(item.weeks) if item.weeks else None
+            for slot in item.time_slots:
+                if slot.weekday != weekday:
+                    continue
+                end_period = min(slot.start_period + slot.duration - 1, 12)
+                segments.append(
+                    (
+                        slot.start_period,
+                        end_period,
+                        item.campus.strip(),
+                        _item_ident(item),
+                        week_set,
+                    )
+                )
+        segments.sort(key=lambda seg: (seg[0], seg[1]))
+
+        for prev, current in zip(segments, segments[1:]):
+            prev_start, prev_end, prev_campus, prev_ident, prev_weeks = prev
+            next_start, next_end, next_campus, next_ident, next_weeks = current
+            if not prev_campus or not next_campus:
+                continue
+            if prev_campus == next_campus:
+                continue
+            if not _weeks_overlap(prev_weeks, next_weeks):
+                continue
+            if next_start <= prev_end:
+                # 节次重叠属于时间冲突，由 conflicts 报告。
+                continue
+            if prev_end not in times or next_start not in times:
+                continue
+            gap = times[next_start][0] - times[prev_end][1]
+            if gap >= transfer_minutes:
+                continue
+            notes.append(
+                f"{_WEEKDAY_NAMES[weekday]} {_period_label(prev_start, prev_end)}"
+                f"（{prev_ident}，{prev_campus}）与 "
+                f"{_period_label(next_start, next_end)}"
+                f"（{next_ident}，{next_campus}）换校区用时不足："
+                f"实际间隔 {gap} 分钟，至少需要 {transfer_minutes} 分钟"
+            )
+    return notes
+
+
 def _build_notes(items: Sequence[PlanItem]) -> List[str]:
     """记录周次解析失败、缺少时间/课程名的课程项。"""
     notes: List[str] = []
@@ -497,5 +576,6 @@ def analyze_plan(
         weeks=weeks,
         conflicts=_detect_conflicts(items),
         items=build_eligibility(items, plan_settings, probability_by_ident),
-        notes=_build_notes(items),
+        notes=_build_notes(items)
+        + _campus_transfer_notes(items, plan_settings, times),
     )

@@ -29,12 +29,14 @@ def make_settings(
     stress_weights=None,
     sleep_wash_minutes=540,
     nap_sufficient_minutes=60,
+    campus_transfer_minutes=30,
 ):
     return PlanSettings(
         periods=[PeriodTime(**p) for p in settings.default_period_times],
         sleep_wash_minutes=sleep_wash_minutes,
         nap_sufficient_minutes=nap_sufficient_minutes,
         stress_weights=stress_weights or StressWeights(),
+        campus_transfer_minutes=campus_transfer_minutes,
     )
 
 
@@ -214,6 +216,102 @@ class TestStressWeights(unittest.TestCase):
         )
         # 2 节 + 早课 1 + 校区变化 1*2 = 5.0
         self.assertEqual(result.days[0].expected_stress, 5.0)
+
+
+class TestCampusTransfer(unittest.TestCase):
+    def _analyze(self, first, second, transfer=30):
+        return analyze_plan(
+            make_plan([first, second]),
+            make_settings(campus_transfer_minutes=transfer),
+            10,
+        )
+
+    def test_insufficient_gap_produces_note(self):
+        # 1 节 09:00 结束，2 节 09:10 开始 → 间隔 10 分钟 < 30。
+        first = make_item(
+            "A",
+            [TimeSlot(weekday=1, start_period=1, duration=1)],
+            weeks=[1],
+            source="schedule",
+            campus="东区",
+        )
+        second = make_item(
+            "B",
+            [TimeSlot(weekday=1, start_period=2, duration=1)],
+            weeks=[1],
+            source="schedule",
+            campus="西区",
+        )
+        result = self._analyze(first, second)
+        notes = [n for n in result.notes if "换校区用时不足" in n]
+        self.assertEqual(len(notes), 1)
+        note = notes[0]
+        self.assertIn("周一", note)
+        self.assertIn("第 1 节", note)
+        self.assertIn("第 2 节", note)
+        self.assertIn("实际间隔 10 分钟", note)
+        self.assertIn("至少需要 30 分钟", note)
+
+    def test_sufficient_gap_produces_no_note(self):
+        # 1 节 09:00 结束，3 节 10:15 开始 → 间隔 75 分钟 ≥ 30。
+        first = make_item(
+            "A",
+            [TimeSlot(weekday=1, start_period=1, duration=1)],
+            weeks=[1],
+            source="schedule",
+            campus="东区",
+        )
+        second = make_item(
+            "B",
+            [TimeSlot(weekday=1, start_period=3, duration=1)],
+            weeks=[1],
+            source="schedule",
+            campus="西区",
+        )
+        result = self._analyze(first, second)
+        self.assertFalse(
+            any("换校区用时不足" in n for n in result.notes)
+        )
+
+    def test_same_campus_produces_no_note(self):
+        first = make_item(
+            "A",
+            [TimeSlot(weekday=1, start_period=1, duration=1)],
+            weeks=[1],
+            source="schedule",
+            campus="东区",
+        )
+        second = make_item(
+            "B",
+            [TimeSlot(weekday=1, start_period=2, duration=1)],
+            weeks=[1],
+            source="schedule",
+            campus="东区",
+        )
+        result = self._analyze(first, second)
+        self.assertFalse(
+            any("换校区用时不足" in n for n in result.notes)
+        )
+
+    def test_non_overlapping_weeks_produce_no_note(self):
+        first = make_item(
+            "A",
+            [TimeSlot(weekday=1, start_period=1, duration=1)],
+            weeks=[1],
+            source="schedule",
+            campus="东区",
+        )
+        second = make_item(
+            "B",
+            [TimeSlot(weekday=1, start_period=2, duration=1)],
+            weeks=[2],
+            source="schedule",
+            campus="西区",
+        )
+        result = self._analyze(first, second)
+        self.assertFalse(
+            any("换校区用时不足" in n for n in result.notes)
+        )
 
 
 class TestTimeWindows(unittest.TestCase):

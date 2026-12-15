@@ -12,7 +12,8 @@
 - 时间窗口：午休（上午末节结束→下午首节开始）、晚餐（下午末节结束→晚上首节开始）、过夜（当天末节结束→次日首节开始，跨午夜计算并减 `sleep_wash_minutes`，不小于 0）；任一端无课为 `None`。午觉充足概率只统计午休窗口可得的迭代。
 - 周次折线：`weeks=1..max_week(items)`，按课程 `weeks` 过滤；`weeks=[]`（解析失败）按全学期计入。
 - 冲突：任意两门课在至少一周存在同天节次重叠时返回 `PlanConflict`；`weeks=[]` 视为与任何周次重叠。
-- `notes`：记录周次未解析、缺少上课时间、缺少课程名、空计划。
+- 跨校区用时（任务 007 s7）：按星期收集课程时间段并按开始节次排序；对相邻且周次重叠、校区不同且校区均非空的课程，用设置作息（缺失回退默认）计算前一段结束到后一段开始的分钟间隔；小于 `campus_transfer_minutes` 时在 `notes` 追加提示（星期、前后节次与课程、实际间隔、所需用时）。节次重叠的相邻课程由冲突检测负责，这里跳过；不改变压力公式与概率语义。
+- `notes`：记录周次未解析、缺少上课时间、缺少课程名、空计划，以及换校区用时不足。
 - 设置未带 `periods` 时回退 `config.settings.default_period_times`。
 
 ## 关系
@@ -43,6 +44,8 @@
 - `_windows(today, tomorrow, times, sleep_wash_minutes)` — 午休/晚餐/过夜窗口
 - `_build_days(...)` / `_build_weeks(...)` — 每日与周次聚合
 - `_detect_conflicts(items)` / `_weeks_overlap(...)` — 冲突检测
+- `_campus_transfer_notes(items, plan_settings, times)` — 相邻跨校区课程用时不足提示
+- `_period_label(start, end)` — 节次区间可读标签
 - `_build_notes(items)` — 降级与缺失说明
 - `_p80(values)` — nearest-rank 80 分位
 - `_mean_int(values)` — 可选窗口均值

@@ -624,7 +624,15 @@ export default function PlansPage() {
 
   const handleSaveSettings = () => {
     if (!settingsDraft) return
-    updateSettingsMutation.mutate(settingsDraft, {
+    // 以最新服务端设置为底，只覆盖本面板维护的 periods 与 campus_transfer_minutes，
+    // 不把旧草稿中的基本要求字段写回；服务端设置尚未加载时回退为保存当前草稿。
+    const base = settings ?? settingsDraft
+    const payload: PlanSettings = {
+      ...base,
+      periods: settingsDraft.periods,
+      campus_transfer_minutes: settingsDraft.campus_transfer_minutes,
+    }
+    updateSettingsMutation.mutate(payload, {
       onSuccess: (saved) => {
         setSettingsDraft(saved)
         setSettingsDirty(false)

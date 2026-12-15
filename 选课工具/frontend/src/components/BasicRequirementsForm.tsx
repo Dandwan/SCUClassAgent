@@ -76,6 +76,28 @@ function toNumber(value: string): number {
 
 type Feedback = { kind: 'success' | 'error'; text: string } | null
 
+/**
+ * 以最新服务端设置为底，仅覆盖本表单负责的字段。
+ * 作息、换校区用时、睡眠/午觉/压力权重等由其他面板维护，保持服务端最新值，
+ * 避免一份未保存的旧草稿把另一边刚保存的结果覆盖掉。
+ */
+function mergeOwnedSettings(base: PlanSettings, draft: PlanSettings): PlanSettings {
+  return {
+    ...base,
+    my_major: draft.my_major,
+    my_grade: draft.my_grade,
+    campus: draft.campus,
+    expected_credits: draft.expected_credits,
+    expected_course_count: draft.expected_course_count,
+    required_courses: draft.required_courses,
+    preferred_tags: draft.preferred_tags,
+    avoid_tags: draft.avoid_tags,
+    interest_directions: draft.interest_directions,
+    disinterest_directions: draft.disinterest_directions,
+    extra_notes: draft.extra_notes,
+  }
+}
+
 export default function BasicRequirementsForm() {
   const settingsQuery = usePlanSettings()
   const updateMutation = useUpdatePlanSettings()
@@ -102,7 +124,10 @@ export default function BasicRequirementsForm() {
 
   const handleSave = () => {
     if (!draft) return
-    updateMutation.mutate(draft, {
+    // 以最新服务端设置为底合并，避免用旧草稿回写作息、换校区用时等非本表单字段。
+    // 服务端设置尚未加载时没有可信底稿，回退为保存当前草稿（现有行为）。
+    const payload = settingsQuery.data ? mergeOwnedSettings(settingsQuery.data, draft) : draft
+    updateMutation.mutate(payload, {
       onSuccess: (saved) => {
         setDraft(saved)
         setDirty(false)

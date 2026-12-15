@@ -172,3 +172,88 @@ instruction = """
   [[stages.gates]]
   id = "g4"
   preset = "sub_repo"
+
+[[stages]]
+id = "s7"
+title = "换校区用时接入分析"
+instruction = """
+审查补充项：`PlanSettings.campus_transfer_minutes` 目前只保存与展示，分析引擎没有使用，属于「分析设置」名不副实。
+
+本阶段只改后端分析与测试：
+1. 在 `backend/plans/analysis.py` 增加确定性的跨校区用时检查：按星期收集计划课程的时间段，按开始节次排序；对相邻且周次重叠、校区不同且校区均非空的课程，用 `PlanSettings.periods` 计算前一段结束到后一段开始的分钟间隔；若间隔小于 `campus_transfer_minutes`，在 `PlanAnalysis.notes` 追加可读提示，包含星期、前后节次、实际间隔与所需用时。
+2. 不改变现有压力公式与概率语义，避免影响既有分析数值；只在 notes 里暴露「换校区用时不足」。
+3. 补齐 `tests/test_analysis.py`：覆盖间隔不足产生提示、间隔充足不产生提示、同校区不产生提示、周次不重叠不产生提示。
+4. 更新 analysis 与 test_analysis 的摘要，必要时更新知识库中分析口径说明。
+
+边界：不改前端，不改选课/预检，不新增接口与依赖。完成后运行相关后端测试。门禁：实现质量、不过度设计、文档摘要同步。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s8"
+title = "设置保存合并，避免跨表单覆盖"
+instruction = """
+审查补充项：`BasicRequirementsForm` 与 `PlansPage` 都保存整份 `PlanSettings`。若一边有未保存草稿，另一边先保存，随后前者保存会用旧字段覆盖对方刚保存的值。
+
+本阶段只改前端保存逻辑：
+1. `frontend/src/components/BasicRequirementsForm.tsx`：保存时以 `settingsQuery.data` 的最新服务端值为底，只覆盖本表单负责的字段（专业、年级、校区、预期学分、预计课程量、必选课程名、希望/规避词条、兴趣/不感兴趣方向、额外注意事项）；作息、换校区用时、睡眠/午觉/压力权重等非本表单字段保持最新服务端值。
+2. `frontend/src/pages/PlansPage.tsx`：`handleSaveSettings` 同样以最新 `settings` 查询为底，只覆盖本面板负责的 `periods` 与 `campus_transfer_minutes`，不把旧的基本要求字段写回。
+3. 服务端设置查询尚未加载时，回退为现有行为（保存当前草稿），并在代码注释中说明。
+4. 不改后端契约，不新增接口；更新对应摘要。
+5. 运行 `npm run build` 与 `npm run lint`。
+
+边界：只改保存合并逻辑，不改表单字段与样式，不改一键选课。门禁：实现质量、不过度设计、文档摘要同步。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s9"
+title = "补充收尾、回归与提交"
+instruction = """
+只做补充收尾，不新增功能：
+1. 更新本补充涉及的分析口径、设置保存策略相关摘要与知识库。
+2. 在 `report.md` 追加「补充实现」小节，记录两处补充的原因、改动、验证与残留风险。
+3. 运行后端全套测试、前端 `npm run build` 与 `npm run lint`；测试临时目录放在项目外。
+4. 检查 `git status`，确认只有本任务相关文件；确认项目目录无测试残留。
+5. 提交时 sub_repo 填 `.`，由编排器在项目根执行提交。
+
+边界：不要在本阶段改业务逻辑；发现问题回到 s7/s8 修复。门禁：实现质量、不过度设计、文档摘要同步、子仓库提交。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+  [[stages.gates]]
+  id = "g4"
+  preset = "sub_repo"
