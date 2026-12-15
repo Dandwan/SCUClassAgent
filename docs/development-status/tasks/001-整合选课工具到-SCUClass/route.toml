@@ -1,0 +1,109 @@
+# 实现路线的阶段与门禁。由规划 agent 填写，编排器校验后注册。
+# 引用 preset 即可，编排器会展开成完整定义（可再覆盖任意字段）：
+#   stage_quality        打分 — 该阶段的实现情况
+#   no_over_engineering  打分 — 不过度设计，按提案范围开发
+#   docs_up_to_date      判断 — 已更新代码摘要与稳定知识文档
+#   sub_repo             文本 — 子仓库相对路径，由编排器在最后阶段提交
+
+task = "001-整合选课工具到-SCUClass"
+
+[[stages]]
+id = "s1"
+title = "复制源码与归档开发文档"
+
+instruction = """
+把临时目录中的选课工具复制到 `/home/dandwan/Projects/SCUClass/选课工具/`，并归档历史开发文档。只做文件搬迁，不改任何业务逻辑。
+
+产出：
+  1. 用 rsync 从 `~/Localsend/选课/选课工具/` 复制到 `~/Projects/SCUClass/选课工具/`，
+     排除：`frontend/node_modules/`、`frontend/dist/`、`__pycache__/`、`*.pyc`、
+     `backend/.pytest_cache/`、`backend/.benchmarks/`、`backend/cache/data/`、
+     `选课工具.zip`、`.captcha_preview.png`、`.claude/scheduled_tasks.lock`。
+     复制后确认 `start.sh` 与 `scripts/alert.sh` 仍是可执行文件（`chmod +x` 兜底）。
+  2. 创建目标 `.gitignore`，内容覆盖：`__pycache__/`、`*.py[cod]`、`.pytest_cache/`、
+     `.benchmarks/`、`node_modules/`、`dist/`、`docs/development-status/.omd/`、
+     `backend/cache/data/`、`选课工具.zip`、`.captcha_preview.png`、
+     `.claude/scheduled_tasks.lock`、`.DS_Store`。保留 `backend/cache/cache_manager.py`。
+  3. 把 `~/Localsend/选课/docs/development-status/` 下的 `00-index.md`、
+     `10-project-overview.md`、`handoff-updates/`、`tasks/`、`summaries/` 复制到
+     `~/Projects/SCUClass/选课工具/docs/development-status/archive/`，保持原相对结构。
+     这是历史归档，不要写入 `summaries/` 影子目录，也不要直接写 `tasks/` 影子。
+  4. 对归档里的 `00-index.md` 与 `10-project-overview.md` 做最小路径修正：
+     项目根改为 `SCUClass/选课工具/`；把 `排重/`、`每日更新/` 等旧脚本标注为
+     “源仓库中的参考脚本，未随本任务迁入”。不改历史交接记录的事实内容。
+
+边界：
+  · 不修改 `~/Localsend/选课` 下的任何文件（只读源）。
+  · 不执行 npm install / pip install。
+  · 不改端口、conda 环境名、教务地址或任何源码逻辑。
+  · 不手工 git init / git commit；Git 收尾在 s2。
+
+验收：提案 §8 的 T1、T2、T4、T5、T8、T9 全部通过；目标目录不含任何排除项。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+[[stages]]
+id = "s2"
+title = "摘要入库、Git 初始化与收尾"
+
+instruction = """
+把归档摘要迁入 omd 权威摘要库，初始化新 Git 仓库并完成单一初始提交。
+
+产出：
+  1. 摘要导入：读取 `docs/development-status/archive/summaries/选课工具/**/*.md`，
+     对每个摘要执行 `omd edit begin --token <当前实现会话令牌>
+     --files summaries/选课工具/<原相对路径>`，把源摘要内容写入草稿后
+     `omd edit commit --token <当前实现会话令牌>`。摘要路径保持
+     `summaries/选课工具/backend/...`、`summaries/选课工具/frontend/...` 前缀，
+     与目标源码路径 `选课工具/backend/...` 对应。至少覆盖 `backend/main.py`、
+     `backend/config.py`、`backend/scraper/courses.py`、`backend/routers/courses.py`、
+     `frontend/src/pages/CoursesPage.tsx` 等全部归档摘要。
+  2. 目标 Git 仓库已由规划收尾创建并含任务提案提交。若 `.git` 不存在则执行
+     `git init`；已存在则沿用，不重建、不改写已有提交。确认 `.gitignore` 生效：
+     `git status --porcelain --ignored` 中排除项均被忽略。
+  3. 写实现报告 `report.md`（经 omd edit 通道）：迁移文件清单与数量、排除项、
+     T1–T9 实测结果、默认决策说明（布局保留子目录、文档归档迁移）、遗留问题
+     （依赖需重装、缓存需重新同步、源副本保留）。
+  4. 不手工 git commit：提交由本阶段 `sub_repo` 门禁触发，答案里 `sub_repo` 填 `.`。
+     提交前确认 `git ls-files` 不含 `node_modules`、`dist`、`__pycache__`、
+     `backend/cache/data`、`选课工具.zip`、`.captcha_preview.png`、`.omd/`。
+  5. 更新交接记录：在归档目录或 `report.md` 中记录源路径、目标路径、排除项，
+     以及恢复运行所需命令（`cd frontend && npm install`、重新登录同步课程）。
+
+边界：
+  · 不修改任何业务源码。
+  · 不提交 `.omd/` 运行时态与课程缓存。
+  · 不删除源目录。
+  · 不执行 push、reset、checkout。
+
+验收：提案 §8 的 T3（可选）、T6、T7 通过；摘要可经 `omd summary dump` 读出；
+工作区在提交前仅含应迁移内容，提交由编排器完成并回报 SHA。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+  [[stages.gates]]
+  id = "sub_repo"
+  type = "text"
+  question = "在哪个子仓库提交？（相对项目根，多个用逗号分隔）"
+  rule = "^[^\\s,]+(,[^\\s,]+)*$"
+  explain = "子仓库必须存在且为 git 根；通过后由编排器执行 add -A 与 commit"
+  hint = "相对路径，多个用逗号分隔"
+  veto = true
