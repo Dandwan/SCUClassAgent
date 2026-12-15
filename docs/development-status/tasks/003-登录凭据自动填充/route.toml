@@ -1,0 +1,132 @@
+# 实现路线的阶段与门禁。由规划 agent 填写，编排器校验后注册。
+# 引用 preset 即可，编排器会展开成完整定义（可再覆盖任意字段）：
+#   stage_quality        打分 — 该阶段的实现情况
+#   no_over_engineering  打分 — 不过度设计，按提案范围开发
+#   docs_up_to_date      判断 — 已更新代码摘要与稳定知识文档
+#   sub_repo             文本 — 子仓库相对路径，由编排器在最后阶段提交
+
+task = "003-登录凭据自动填充"
+
+[[stages]]
+id = "s1"
+title = "实现凭据存储与登录页自动填充"
+
+instruction = """
+在 `选课工具/frontend/` 中实现登录凭据保存与自动填充，严格按提案 §3（P0/P1）与 §4 执行。
+
+背景（必读）：
+  · 登录页 `src/pages/LoginPage.tsx` 从 `/api/proxy/login-html` 拉取教务登录 HTML，
+    挂到 Shadow DOM；表单提交由事件委托拦截，集合 FormData 后调用
+    `submitLogin(fields)`（`src/api/client.ts`），后端 `/api/proxy/submit` 负责哈希密码。
+  · 表单字段为 `j_username`、`j_password`、`j_captcha`、`tokenValue`。
+  · 项目要求：前端 TypeScript、内联样式、不引入新 UI 框架/依赖；密码不得进日志或 state。
+
+产出 1 — 新建 `src/utils/credentialStore.ts`：
+  · localStorage 键 `scuclass.login.credentials.v1`，值为 JSON 数组
+    `[{username, password, lastUsedAt}]`，按 lastUsedAt 降序。
+  · 导出 `SavedCredentialMeta`（username + lastUsedAt，不含密码）、
+    `SavedCredential`、`listCredentialMetas()`、`getCredential(username)`、
+    `upsertCredential(username, password)`、`removeCredential(username)`、`clearCredentials()`。
+  · JSON 损坏/字段非法时过滤并降级为空列表；localStorage 读写异常不抛出；
+    不打印任何凭据值。
+
+产出 2 — 修改 `src/pages/LoginPage.tsx`：
+  · 用 state 保存账号元信息列表与 selectedUsername（默认最近使用），密码不进 state。
+  · `status === 'ready'` 且 shadowRoot 存在时，自动填充 selectedUsername 对应凭据：
+    用户名优先 `input[name="j_username"]`，密码优先 `input[name="j_password"]`；
+    兜底分别为文本输入框与 `input[type="password"]`。使用原生 value setter 写入，
+    并派发冒泡的 `input`、`change` 事件。字段找不到时静默返回，不中断页面。
+  · Shadow DOM 容器上方增加工具栏（内联样式）：
+      - 无账号：提示“登录成功后会自动保存账号密码到本机浏览器”。
+      - 有账号：下拉框（只显示用户名）+「一键填充」+「删除该账号」+「清除全部」。
+      - 切换下拉框即填充该账号；删除后若还有账号则选中最近使用项并填充，
+        否则清空表单字段；「清除全部」先 `window.confirm` 再清空 localStorage 与表单。
+      - 常驻浅色提示：“账号密码仅保存在本机浏览器，请勿在公用设备上使用。”
+  · 在 submitLogin 返回 `success: true` 时，从 FormData 字段中提取键名含
+    username / password 的值，调用 upsertCredential；不保存验证码/tokenValue。
+    登录失败、异常、兜底新窗口登录都不保存。轮询与跳转逻辑保持不变。
+
+产出 3 — 经 omd 通道更新摘要：
+  · `omd edit begin --token <当前实现令牌> --files summaries/选课工具/frontend/src/pages/LoginPage.tsx.md summaries/选课工具/frontend/src/utils/credentialStore.ts.md`
+  · 更新 LoginPage 摘要；新建 credentialStore 摘要（职责、导出、存储键与结构、降级策略）。
+  · `omd edit commit --token <当前实现令牌>`。
+
+验证（本阶段必须执行并记录）：
+  · `cd 选课工具/frontend && npm run build` 通过。
+  · `cd 选课工具/frontend && npm run lint` 0 error。
+  · 用 Node 22 `--experimental-strip-types` 在 `/tmp` 写临时脚本，注入 localStorage mock，
+    验证新增/更新/排序/单删/清空/损坏 JSON/写异常；跑完删除临时脚本，不留在仓库。
+  · 人工确认源码中没有凭据日志，密码未进入 React state。
+
+边界：
+  · 不改后端、API 契约、教务代理、密码哈希、验证码流程。
+  · 不新增依赖、不改 tsconfig、不改其他页面。
+  · 不手工 git commit；提交由 s2 的 sub_repo 门禁完成。
+  · 不直接写 `docs/development-status/summaries/` 影子文件，摘要只走 omd。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+[[stages]]
+id = "s2"
+title = "验证、摘要核对与收尾提交"
+
+instruction = """
+对 s1 的实现做完整验证与收尾，不新增功能。
+
+1. 复跑并记录：
+   · `cd 选课工具/frontend && npm run build`（tsc + vite）
+   · `cd 选课工具/frontend && npm run lint`
+   · 若环境可启动前端（`./start.sh` 或仅 Vite），验证登录页：
+       - 无已保存账号时不报错；
+       - 在 localStorage 预置测试凭据后刷新，用户名/密码被自动填充；
+       - 切换下拉框后填充对应账号；删除该账号与清除全部后不再填充。
+     真实教务不可达或缺少真实账号密码时，记录为遗留，不阻塞；不得尝试猜测凭据。
+   · 检查 `git diff`：只包含 `frontend/src/utils/credentialStore.ts`、
+     `frontend/src/pages/LoginPage.tsx` 与摘要/报告，无越界改动。
+
+2. 补充摘要（若 s1 有遗漏）：经 `omd edit begin/commit` 更新
+   `summaries/选课工具/frontend/src/pages/LoginPage.tsx.md` 与
+   `summaries/选课工具/frontend/src/utils/credentialStore.ts.md`，
+   确保 `omd summary dump --sub 选课工具` 能读出且内容与实现一致。
+
+3. 写实现报告 `tasks/003-登录凭据自动填充/report.md`（经 omd edit 通道）：
+   变更文件与行数、与提案 §5 的漂移、T1–T7 实测结果、遗留问题
+   （真实登录端到端是否验证、localStorage 明文风险提示已落地）。
+
+4. 提交：不手工 git commit。向 `sub_repo` 门禁提交答案 `选课工具` 或 `.`
+   （实际以 `git rev-parse --show-toplevel` 结果为准，本仓库根为项目根）。
+   提交前确认 `git status` 不含 node_modules/dist/.omd 与临时脚本。
+
+边界：
+  · 不修改业务逻辑，只修 s1 发现的实现缺陷或摘要遗漏。
+  · 不执行 push/reset/checkout，不改写历史提交。
+  · 不删除用户已保存的真实浏览器凭据。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+  [[stages.gates]]
+  id = "sub_repo"
+  type = "text"
+  question = "在哪个子仓库提交？（相对项目根，多个用逗号分隔）"
+  rule = "^[^\\s,]+(,[^\\s,]+)*$"
+  explain = "子仓库必须存在且为 git 根；通过后由编排器执行 add -A 与 commit"
+  hint = "相对路径，多个用逗号分隔"
+  veto = true
