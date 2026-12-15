@@ -98,6 +98,59 @@
         }
       ],
       "title": "用户确认"
+    },
+    "P6": {
+      "at": 1797337043.3526711,
+      "results": [
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "commit",
+          "passed": true,
+          "question": "规划提交是否已创建？",
+          "type": "judge"
+        },
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "isolation",
+          "passed": true,
+          "question": "提交是否仅含本次规划产出？",
+          "type": "judge"
+        }
+      ],
+      "title": "提交规划产出"
+    },
+    "P7": {
+      "at": 1797337067.1877055,
+      "results": [],
+      "title": "收尾"
+    },
+    "s1": {
+      "at": 1797337689.0893075,
+      "results": [
+        {
+          "answer": "8",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        }
+      ],
+      "title": "实现凭据存储与登录页自动填充"
     }
   }
 }
