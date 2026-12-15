@@ -3,3 +3,6 @@ docs/development-status/.omd/
 
 # OS / 编辑器
 .DS_Store
+
+# 独立小工具（在子目录自建仓库，不纳入主仓库）
+teacher-rating/
