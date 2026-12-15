@@ -24,3 +24,8 @@
 - `_parse_schedule_item_from_api(item)` — 解析 dateList[].selectCourseList[] 单条 JSON → ScheduleCourse。关键映射：id.coureNumber→course_code, courseName→name, attendClassTeacher→teachers, unit→credit, timeAndPlaceList[]→TimeSlot, coursePropertiesName→course_property, courseCategoryName→course_category, selectCourseStatusName→status
 - `_parse_teaching_time(raw)` — 兜底：解析教学时间文本（"星期一[1-2节]"格式）为 TimeSlot 列表
 - `_parse_teacher(text)` — 解析教师字符串，去除末尾 * 并按分隔符拆分
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

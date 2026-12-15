@@ -30,3 +30,8 @@
 
 - `GridCourse` — 网格渲染所需最小课程字段
 - `CourseMeta` — `{tags?, background?, border?}` 额外标记与配色
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

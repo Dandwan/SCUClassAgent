@@ -22,3 +22,8 @@
 ### 函数
 
 - `useAuth()` — 返回 `{isLoggedIn, login, logout, loading, checking, error}`
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

@@ -17,3 +17,8 @@
 
 - `DashboardPage` — 首页仪表盘
 - `Card({title, value, unit, color})` — 统计卡片子组件
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

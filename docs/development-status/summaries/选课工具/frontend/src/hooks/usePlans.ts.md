@@ -10,7 +10,7 @@
 
 ### 调用 / 引用
 
-- `api/client.ts` — 调用 `fetchPlans`、`fetchPlan`、`fetchPlanAnalysis`、`fetchPlanSettings`、`createPlan`、`ensureDefaultPlan`、`renamePlan`、`deletePlan`、`duplicatePlan`、`addPlanItem`、`removePlanItem`、`patchPlanItem`、`updatePlanSettings`
+- `api/client.ts` — 调用 `fetchPlans`、`fetchPlan`、`fetchPlanAnalysis`、`fetchPlanSettings`、`fetchPlanVersions`、`createPlan`、`ensureDefaultPlan`、`renamePlan`、`deletePlan`、`duplicatePlan`、`addPlanItem`、`removePlanItem`、`patchPlanItem`、`updatePlanSettings`、`restorePlanVersion`
 - `@tanstack/react-query` — `useQuery`、`useMutation`、`useQueryClient`
 
 ### 被导入
@@ -25,6 +25,7 @@
 - `usePlan(planId)` — 计划详情（`['plan', planId]`，无 id 时不启用）
 - `usePlanAnalysis(planId)` — 计划分析（`['planAnalysis', planId]`）
 - `usePlanSettings()` — 计划设置（`['planSettings']`）
+- `usePlanVersions(planId)` — 版本历史摘要列表（`['planVersions', planId]`，无 id 时不启用）
 
 ### Mutation Hook
 
@@ -32,11 +33,12 @@
 - `useCreatePlan()` / `useRenamePlan()` / `useDeletePlan()` / `useDuplicatePlan()`
 - `useAddPlanItem()` / `useRemovePlanItem()` / `usePatchPlanItem()`
 - `useUpdatePlanSettings()`
+- `useRestorePlanVersion()` — 回滚到指定版本（成功后失效计划与版本 query）
 
 ### 内部函数
 
 - `unwrap<T>()` — 解包 `{success, data, error}` 并在失败时抛错
-- `useInvalidatePlanQueries()` — 统一失效计划相关 query
+- `useInvalidatePlanQueries()` — 统一失效 plans/plan/planAnalysis/planSettings/planVersions 相关 query
 
 ## 任务 005 追加（资格/强选）
 
@@ -45,3 +47,8 @@
 ## 审查修复（s5）
 
 - `usePatchPlanItem` 的 patch 类型增加 `forced`。
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

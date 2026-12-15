@@ -16,6 +16,14 @@
 - `DELETE /plans/{plan_id}/items/{course_code}/{seq_code}` — 删课
 - `PATCH /plans/{plan_id}/items/{course_code}/{seq_code}` — 更新 locked/required
 - `GET /plans/{plan_id}/analysis` — 计划分析（确定性蒙特卡洛，线程池执行）
+- `POST /plans/{plan_id}/preview` — 只读预览加课影响（任务 006 s1）
+- `POST /plans/{plan_id}/items/batch` — 批量加课 / `replace` 全量替换
+- `POST /plans/{plan_id}/items/remove-batch` — 批量删课
+- `POST /plans/{plan_id}/items/replace` — 用一门课程替换另一门
+- `GET /plans/{plan_id}/metrics` — 派生指标（可选 `week` 过滤）
+- `GET /plans/{plan_id}/versions` — 版本摘要列表（最新在前，不含完整快照），任务 006 s2
+- `POST /plans/{plan_id}/versions/{version_id}/restore` — 回滚到指定版本并返回重算资格后的计划
+- `POST /plans/{plan_id}/optimize` — 通用约束优化（`apply` 写回依赖 s2）
 
 静态路径 `/plans/settings`、`/plans/ensure-default` 声明在 `/plans/{plan_id}` 之前，避免被动态段吞掉。错误码：400 无更新字段/迭代次数越界，401 需登录（涉及教务数据），404 计划/课程项不存在，409 重复课程，422 未知课程，502 教务获取失败。分析端点只读计划与设置，不访问教务。
 
@@ -23,8 +31,9 @@
 
 ### 调用 / 引用
 
-- `models/schemas.py` — 使用 `PlanCreateRequest`、`PlanRenameRequest`、`PlanItemAddRequest`、`PlanItemPatchRequest`、`PlanSettings`
+- `models/schemas.py` — 使用 `PlanCreateRequest`、`PlanRenameRequest`、`PlanItemAddRequest`、`PlanItemPatchRequest`、`PlanSettings`，以及 s1 的预览/批量/替换/优化请求
 - `plans/store.py` — 全部计划 CRUD/设置/预置与客户端标识
+- `plans/tools.py` — 预览、批量增删改、指标与优化端点调用服务层
 - `plans/analysis.py` — 分析端点调用 `analyze_plan`
 - `plans/course_resolver.py` — 调用 `resolve_plan_item`、`schedule_items`
 - `config.py` — 读取 `plan_analysis_iterations`
@@ -34,7 +43,7 @@
 ### 被导入
 
 - `main.py` — 挂载 `plans.router`（prefix="/api"）
-- `tests/test_plans_api.py`、`tests/test_analysis.py` — 直接挂载 router 做端点测试
+- `tests/test_plans_api.py`、`tests/test_analysis.py`、`tests/test_plan_tools.py`、`tests/test_plan_versions.py` — 直接挂载 router 做端点测试
 
 ## 关键词
 
@@ -59,3 +68,22 @@
 
 - 新增 `_with_current_eligibility(plan, client_id)`：所有返回 Plan 的端点按当前设置重算资格，保证计划详情与分析一致。
 - PATCH 课程项支持 `forced`，可撤销强制；校验至少一个可更新字段。
+
+## 任务 006 追加（通用工具层，s1）
+
+- 新增端点全部经 `plans.tools` 服务层实现，仅操作模拟计划与只读教务数据，不存在真实选课/抢课入口。
+- 预览解析课程后调用 `tools.preview_add`；批量/替换沿用资格校验，返回的 Plan 继续 `_with_current_eligibility` 重算资格。
+- 批量与优化端点需要登录（解析/获取候选）；离线指标端点不需要登录。
+- 优化 `apply=true` 不写回计划，结果 `applied=false` 并在 `notes` 说明依赖 s2 版本历史。
+- 新增函数：`preview_plan_item`、`batch_plan_items`、`batch_remove_plan_items`、`replace_plan_item`、`get_plan_metrics`、`optimize_plan`。
+
+## 任务 006 追加（计划版本历史，s2）
+
+- 新增 `list_plan_versions`：计划不存在 404，否则返回 `PlanVersionSummary` 列表。
+- 新增 `restore_plan_version`：计划/版本不存在均 404；回滚后调用 `_with_current_eligibility` 返回计划，响应不含 history。
+- 版本端点不访问教务；计划详情仍不含 history。
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

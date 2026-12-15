@@ -30,3 +30,8 @@
 - `is_logged_in(session_id)` — 判断会话是否已登录
 - `set_logged_in(session_id, logged_in)` — 设置登录状态
 - `get_client(session_id)` — 获取现有客户端（不创建新会话）
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

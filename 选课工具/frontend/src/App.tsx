@@ -19,6 +19,7 @@ import DashboardPage from './pages/DashboardPage'
 import CoursesPage from './pages/CoursesPage'
 import SchedulePage from './pages/SchedulePage'
 import PlansPage from './pages/PlansPage'
+import SettingsPage from './pages/SettingsPage'
 import { useAuth } from './hooks/useAuth'
 
 const queryClient = new QueryClient({
@@ -72,6 +73,7 @@ export default function App() {
             <Route path="/courses" element={<CoursesPage />} />
             <Route path="/schedule" element={<SchedulePage />} />
             <Route path="/plans" element={<PlansPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

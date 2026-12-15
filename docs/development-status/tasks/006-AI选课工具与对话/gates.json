@@ -65,6 +65,200 @@
         }
       ],
       "title": "用户确认"
+    },
+    "P6": {
+      "at": 1797352255.4205072,
+      "results": [
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "commit",
+          "passed": true,
+          "question": "规划提交是否已创建？",
+          "type": "judge"
+        },
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "isolation",
+          "passed": true,
+          "question": "提交是否仅含本次规划产出？",
+          "type": "judge"
+        }
+      ],
+      "title": "提交规划产出"
+    },
+    "P7": {
+      "at": 1797352255.6207528,
+      "results": [],
+      "title": "收尾"
+    },
+    "s1": {
+      "at": 1797353937.1303933,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "通用工具层：约束查询、派生指标、只读预览、批量操作与优化器"
+    },
+    "s2": {
+      "at": 1797354699.1413622,
+      "results": [
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "计划版本历史：全量快照、上限裁剪与回滚"
+    },
+    "s3": {
+      "at": 1797355628.0064828,
+      "results": [
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "AI 上游设置：多上游管理、Fernet 加密与本机主密钥"
+    },
+    "s4": {
+      "at": 1797356706.4303749,
+      "results": [
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "后端 Agent 循环：原生 tools、SSE 流式与 askUser 暂停恢复"
+    },
+    "s5": {
+      "at": 1797357752.1329982,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "前端：全局 AI 侧边栏、askUser 卡片、设置页与版本历史面板"
     }
   }
 }

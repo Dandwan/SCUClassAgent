@@ -52,3 +52,8 @@
 - 分析前调用 `plans.eligibility.apply_eligibility`，逐门写入 `selectable` / `select_reasons`。
 - `_selection_probability`：`forced` / `schedule` / `locked` / `required` → 1.0；不可选且未强制 → 0.0。
 - `PlanAnalysis.items` 返回逐门资格与概率（`PlanItemEligibility`）。
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

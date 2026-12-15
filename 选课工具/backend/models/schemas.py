@@ -7,7 +7,7 @@ Pydantic 数据模型定义
 
 from __future__ import annotations
 
-from typing import Generic, List, Optional, TypeVar
+from typing import Dict, Generic, List, Optional, TypeVar
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -266,6 +266,8 @@ class PlanItem(BaseModel):
     campus: str = Field("", description="校区")
     classroom: str = Field("", description="教室")
     department: str = Field("", description="开课院系")
+    course_category: str = Field("", description="课程类别名称")
+    course_category2: str = Field("", description="二级课程类别名称")
     restriction: str = Field("", description="选课限制说明")
     selection_mode: str = Field("", description="选课方式（直选式/志愿式）")
     week_desc: str = Field("", description="原始周次描述")
@@ -414,3 +416,197 @@ class PlanItemPatchRequest(BaseModel):
     locked: Optional[bool] = Field(None, description="是否锁定")
     required: Optional[bool] = Field(None, description="是否必选")
     forced: Optional[bool] = Field(None, description="是否强制加入（可撤销）")
+
+
+# ── 通用工具层（任务 006 s1）─────────────────────────────────
+# 追加课程查询、派生指标、只读预览、批量操作与通用优化器契约；
+# 不改变以上既有模型的字段语义。
+
+
+class CourseQuery(BaseModel):
+    """可选课程查询（通用过滤，不作为任何单一场景的专用接口）"""
+
+    keyword: Optional[str] = Field(None, description="关键词（课程名/课程号/教师）")
+    mode: str = Field("free", description="选课模式（free/plan/depart/school）")
+    campus: Optional[str] = Field(None, description="校区")
+    department: Optional[str] = Field(None, description="开课院系")
+    course_category: Optional[str] = Field(None, description="课程类别")
+    teacher: Optional[str] = Field(None, description="教师")
+    weekdays: List[int] = Field(
+        default_factory=list, description="限定星期（1-7）；为空表示不限"
+    )
+    period_from: Optional[int] = Field(
+        None, ge=1, le=12, description="节次范围下限（含）"
+    )
+    period_to: Optional[int] = Field(
+        None, ge=1, le=12, description="节次范围上限（含）"
+    )
+    min_credit: Optional[float] = Field(None, ge=0, description="最小学分")
+    max_credit: Optional[float] = Field(None, ge=0, description="最大学分")
+    only_available: bool = Field(
+        False, description="仅返回余量大于 0 的课程"
+    )
+    limit: int = Field(50, ge=1, le=200, description="返回条数上限")
+    offset: int = Field(0, ge=0, description="偏移量（分页）")
+
+
+class DayMetrics(BaseModel):
+    """单日派生指标（按已解析周次过滤后的占用）"""
+
+    weekday: int = Field(..., ge=1, le=7, description="星期几（1-7）")
+    occupied_periods: List[int] = Field(
+        default_factory=list, description="当天被占用的节次（升序）"
+    )
+    early_count: int = Field(0, description="早课节数（1-2 节占用数）")
+    late_count: int = Field(0, description="晚课节数（9-12 节占用数）")
+    earliest_period: Optional[int] = Field(None, description="当天最早节次")
+    latest_period: Optional[int] = Field(None, description="当天最晚节次")
+    evening_free: bool = Field(True, description="当晚 9-12 节是否无课")
+    free_day: bool = Field(True, description="当天是否无课")
+
+
+class PlanMetrics(BaseModel):
+    """整张计划的派生指标汇总"""
+
+    days: List[DayMetrics] = Field(
+        default_factory=list, description="周一至周日的逐日指标"
+    )
+    evening_free_weekdays: List[int] = Field(
+        default_factory=list, description="晚上无课的星期列表"
+    )
+    free_weekdays: List[int] = Field(
+        default_factory=list, description="全天无课的星期列表"
+    )
+    total_early: int = Field(0, description="全周早课节数合计")
+    total_late: int = Field(0, description="全周晚课节数合计")
+    total_credit: float = Field(0.0, description="计划总学分")
+
+
+class PlanPreviewRequest(BaseModel):
+    """只读预览：把某门课程加入计划前的影响"""
+
+    course_code: str = Field(..., min_length=1, description="课程号")
+    seq_code: str = Field("", description="课序号")
+
+
+class PlanPreviewResult(BaseModel):
+    """只读预览结果（不会写入计划）"""
+
+    selectable: bool = Field(True, description="按当前设置与余量是否可选")
+    reasons: List[str] = Field(default_factory=list, description="不可选/软提示原因")
+    conflicts: List[PlanConflict] = Field(
+        default_factory=list, description="该课程与计划内课程的时间冲突"
+    )
+    would_add: Optional[PlanItem] = Field(None, description="将被加入的课程项快照")
+    plan_metrics_after: PlanMetrics = Field(
+        default_factory=PlanMetrics, description="加入后的计划指标"
+    )
+
+
+class PlanItemsBatchRequest(BaseModel):
+    """批量加课/删课请求"""
+
+    items: List[PlanItemAddRequest] = Field(
+        default_factory=list, description="课程项列表"
+    )
+    replace: bool = Field(
+        False, description="为 true 时用该列表替换计划内全部课程"
+    )
+
+
+class PlanItemReplaceRequest(BaseModel):
+    """用一门课程替换计划内的另一门课程"""
+
+    old_course_code: str = Field(..., min_length=1, description="被替换的课程号")
+    old_seq_code: str = Field("", description="被替换的课序号")
+    new_course_code: str = Field(..., min_length=1, description="新课程号")
+    new_seq_code: str = Field("", description="新课序号")
+    force: bool = Field(
+        False, description="强制加入：跳过资格判定（不跳过课程存在性校验）"
+    )
+
+
+class OptimizeConstraints(BaseModel):
+    """通用优化约束（调用方传入，不内置任何场景语义）"""
+
+    forbidden_periods: Dict[int, List[int]] = Field(
+        default_factory=dict, description="禁用时段：星期 → 禁用节次列表"
+    )
+    max_early: Optional[int] = Field(
+        None, ge=0, description="早课节数上限（1-2 节合计）"
+    )
+    max_late: Optional[int] = Field(
+        None, ge=0, description="晚课节数上限（9-12 节合计）"
+    )
+    min_credit: Optional[float] = Field(None, ge=0, description="最小学分")
+    max_credit: Optional[float] = Field(None, ge=0, description="最大学分")
+    preferred_categories: List[str] = Field(
+        default_factory=list, description="偏好课程类别"
+    )
+    preferred_keywords: List[str] = Field(
+        default_factory=list, description="偏好关键词（匹配课程名）"
+    )
+    weights: Dict[str, float] = Field(
+        default_factory=dict,
+        description="打分权重：category/keyword/popularity，缺省用内置默认",
+    )
+
+
+class OptimizeRequest(BaseModel):
+    """通用优化请求"""
+
+    candidate_limit: int = Field(
+        60, ge=1, le=500, description="参与优化的候选课程上限"
+    )
+    constraints: OptimizeConstraints = Field(
+        default_factory=OptimizeConstraints, description="硬约束与偏好"
+    )
+    apply: bool = Field(
+        False,
+        description="是否写回计划（版本化、可回滚；保留锁定/必选/强制课程）",
+    )
+
+
+class OptimizeResult(BaseModel):
+    """通用优化结果（贪心 + 剪枝的启发式结果，不保证全局最优）"""
+
+    candidates_considered: int = Field(0, description="参与优化的候选课程数")
+    selected: List[PlanItem] = Field(
+        default_factory=list, description="选中的课程组合"
+    )
+    metrics: PlanMetrics = Field(
+        default_factory=PlanMetrics, description="选中组合的派生指标"
+    )
+    score: float = Field(0.0, description="选中组合的偏好得分合计")
+    feasible: bool = Field(True, description="是否满足全部硬约束")
+    applied: bool = Field(False, description="是否已写回计划")
+    notes: List[str] = Field(default_factory=list, description="剪枝与不可行说明")
+
+
+# ── 计划版本历史（任务 006 s2）────────────────────────────────
+# 每次计划变更在 store 层生成一条快照；计划详情（Plan）本身不包含 history。
+
+
+class PlanVersionSummary(BaseModel):
+    """版本历史列表项（不含完整计划快照）"""
+
+    version_id: str = Field(..., description="版本 ID")
+    created_at: str = Field(..., description="生成时间（ISO 8601）")
+    source: str = Field(
+        "manual",
+        pattern=r"^(manual|ai)$",
+        description="来源：manual=用户操作，ai=AI 工具",
+    )
+    label: str = Field("", description="变更说明")
+    item_count: int = Field(0, description="该版本课程项数量")
+    total_credit: float = Field(0.0, description="该版本总学分")
+
+
+class PlanVersionDetail(PlanVersionSummary):
+    """单个版本的完整快照（恢复依据）"""
+
+    plan: Plan = Field(..., description="变更后的计划完整快照")
+
+
+# 内部存储别名：与提案中的 ``PlanVersion`` 同义。
+PlanVersion = PlanVersionDetail

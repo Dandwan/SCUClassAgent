@@ -22,3 +22,8 @@
 - `TestPlanStorage` — 文件/原子写/损坏恢复/隔离/并发
 - `TestPlanSettings` — 设置默认值与往返
 - `TestEnsureDefaultPlan` — 首次预置幂等与降级
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

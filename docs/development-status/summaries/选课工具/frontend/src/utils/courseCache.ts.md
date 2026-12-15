@@ -31,3 +31,8 @@
 - `clearAllCache()` — 清空全部缓存
 - `getCacheInfo()` — 返回全量模式、过期状态、页面数与总体积
 - `isExpired(cachedAt)` — 按 TTL 判断过期
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

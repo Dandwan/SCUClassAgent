@@ -41,3 +41,8 @@
 - `extractCredentialFields(fields)` — 从提交字段提取含 username/password 键的值
 - `saveCredentialFromFields` — 登录成功后 upsert 并同步 accounts / selectedUsername
 - `handleRemoveAccount` / `handleClearAll` / `fillSelected` — 工具栏交互
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

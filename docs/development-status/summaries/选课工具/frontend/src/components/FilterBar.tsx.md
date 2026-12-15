@@ -20,3 +20,8 @@
 
 - `FilterBar({onFilterChange, departments, categories, categories2})` — 筛选栏
 - `FilterValues` — `{mode?: string, department?: string, course_category?: string, keyword?: string, campus?: string, hideConflict?: boolean}`
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

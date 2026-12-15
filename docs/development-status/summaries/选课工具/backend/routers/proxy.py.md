@@ -45,3 +45,8 @@
 - `proxy_filter_options(request)` — GET /api/proxy/filter-options（新增端点）
 - `_get_filter_options(request)` — 从教务 freeCourse/index 页面解析 <select>，提取院系/类别/校区选项，全局缓存 30 分钟。返回格式 `{departments, categories, categories2, campuses}`，每项为 `[{code, name}]`
 - `_hardcoded_filter_options()` — 硬编码兜底筛选选项（仅在页面解析失败且无缓存时使用）
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

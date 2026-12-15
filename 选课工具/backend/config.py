@@ -22,6 +22,11 @@ def _json_env(name: str, default):
         return default
 
 
+def _ai_config_dir() -> str:
+    """AI 配置目录：默认放在项目外的用户配置目录。"""
+    return os.getenv("AI_CONFIG_DIR", str(Path.home() / ".config" / "scu-course-tool"))
+
+
 # 12 节默认作息（仅在用户未自定义时使用；可在页面或环境变量中覆盖）
 _DEFAULT_PERIOD_TIMES = [
     {"period": 1, "start": "08:00", "end": "08:45"},
@@ -45,6 +50,16 @@ _DEFAULT_STRESS_WEIGHTS = {
     "consecutive_penalty": 0.5,
     "campus_transfer_penalty": 2.0,
 }
+
+# AI Agent 默认系统提示词（可在环境变量 AI_SYSTEM_PROMPT 中整体覆盖）。
+# 仅描述模拟课表操作边界；真实选课由工具白名单在代码层禁止，不依赖提示词。
+_DEFAULT_AI_SYSTEM_PROMPT = (
+    "你是四川大学选课辅助助手。你只能操作本地的模拟课表，"
+    "绝不能执行真实选课、退课或抢课。"
+    "需要课程、计划、指标或优化信息时，优先调用提供的工具，不要臆测。"
+    "信息不足或需要在多个方案之间取舍时，先调用 ask_user 向用户提问。"
+    "所有计划修改都可以通过版本历史回滚；回答简洁、准确，使用中文。"
+)
 
 
 @dataclass
@@ -142,6 +157,42 @@ class Settings:
     # 无法从数据推导周次时使用的总周数
     default_total_weeks: int = field(
         default_factory=lambda: int(os.getenv("DEFAULT_TOTAL_WEEKS", "16"))
+    )
+
+    # ── AI 上游设置（任务 006 s3）─────────────────────────────
+    # AI 配置目录（项目外），默认 ~/.config/scu-course-tool/。
+    ai_config_dir: str = field(default_factory=_ai_config_dir)
+    # 本机主密钥文件路径（Fernet key，文件 0600、目录 0700）。
+    ai_master_key_path: str = field(
+        default_factory=lambda: os.getenv(
+            "AI_MASTER_KEY_PATH",
+            str(Path(_ai_config_dir()) / "ai_master.key"),
+        )
+    )
+    # 多上游配置文件路径（JSON，项目外，按 client_id 哈希隔离）。
+    ai_providers_file: str = field(
+        default_factory=lambda: os.getenv(
+            "AI_PROVIDERS_FILE",
+            str(Path(_ai_config_dir()) / "ai_providers.json"),
+        )
+    )
+    # 每个计划保留的版本上限（任务 006 s2 的版本历史）。
+    plan_version_limit: int = field(
+        default_factory=lambda: int(os.getenv("PLAN_VERSION_LIMIT", "50"))
+    )
+    # Agent 工具调用最大轮次。
+    ai_agent_max_rounds: int = field(
+        default_factory=lambda: int(os.getenv("AI_AGENT_MAX_ROUNDS", "12"))
+    )
+    # 对话历史保留条数上限。
+    ai_conversation_history_limit: int = field(
+        default_factory=lambda: int(os.getenv("AI_CONVERSATION_HISTORY_LIMIT", "40"))
+    )
+    # 默认系统提示词（可整体覆盖）。
+    ai_system_prompt: str = field(
+        default_factory=lambda: os.getenv(
+            "AI_SYSTEM_PROMPT", _DEFAULT_AI_SYSTEM_PROMPT
+        )
     )
 
 

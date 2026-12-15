@@ -31,3 +31,8 @@
 - `max_week(items)` — 取所有项已解析周次最大值；无可用数据时返回配置的默认总周数
 - `_normalize(week_desc)` — 全角转半角
 - `_item_weeks(item)` — 兼容 `PlanItem` 与 dict 读取 weeks
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

@@ -27,3 +27,8 @@
 - `fetch_and_rewrite(client, url)` — 异步获取教务页面并返回重写后 HTML
 - `forward_request(client, method, url, data, headers)` — 转发请求，跟随重定向，捕获 Cookie
 - `detect_login_success(response, cookies)` — 多策略检测登录是否成功
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

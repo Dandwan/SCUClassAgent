@@ -6,6 +6,8 @@ FastAPI 应用入口。创建 FastAPI 实例，注册 CORS 中间件（开发/�
 
 任务 005 在此挂载 `plans.router`（`prefix="/api"`），暴露模拟课表相关端点。
 
+任务 006 s3 在此挂载 `ai.router`（`prefix="/api"`），暴露 AI 上游设置端点（`/api/ai/providers*`）。
+
 ## 关系
 
 ### 调用 / 引用
@@ -15,6 +17,7 @@ FastAPI 应用入口。创建 FastAPI 实例，注册 CORS 中间件（开发/�
 - `routers/schedule.py` — 挂载课表路由
 - `routers/courses.py` — 挂载课程路由
 - `routers/plans.py` — 挂载模拟课表路由
+- `routers/ai.py` — 挂载 AI 上游设置路由
 - `routers/grab.py` / `routers/debug_select.py` — 挂载抢课与调试路由
 - `proxy/session.py` — 启动时 Cookie 预验证、后台会话清理
 
@@ -31,3 +34,8 @@ FastAPI 应用入口。创建 FastAPI 实例，注册 CORS 中间件（开发/�
 - `_cleanup_loop()` — 定期清理过期会话
 - `_jw_proxy(path, request, method)` — 透明代理到教务系统并重写 HTML
 - `jw_transparent_proxy(path, request)` — 非 API 路径的 catch-all
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

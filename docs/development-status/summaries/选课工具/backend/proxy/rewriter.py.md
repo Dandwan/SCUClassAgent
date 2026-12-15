@@ -24,3 +24,8 @@ URL 重写器。负责将教务系统 HTML 中的 URL（action/href/src）重写
 - `is_domain_allowed(url)` — 检查 URL 是否在白名单域名内
 - `rewrite_url(raw_url, page_url, proxy_prefix)` — 将单个 URL 重写为代理路径
 - `rewrite_html(html, base_url)` — 重写整个 HTML 文档中的所有 URL
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

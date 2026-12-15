@@ -27,3 +27,8 @@
 - `useCourses(filter?)` — React Query hook 获取课程列表，queryKey 包含完整 filter 对象
 - `useSchedule()` — React Query hook 获取课表数据
 - `useFilterOptions()` — React Query hook 获取筛选选项（部门、类别等），staleTime 30 分钟
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

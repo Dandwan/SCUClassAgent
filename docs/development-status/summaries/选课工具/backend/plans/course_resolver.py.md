@@ -18,6 +18,7 @@
 ### 被导入
 
 - `plans/store.py` — 使用 `schedule_course_to_item` 预置「当前课表」
+- `plans/tools.py` — 使用 `resolve_plan_item`、`course_to_item`
 - `routers/plans.py` — 使用 `resolve_plan_item`、`schedule_items`
 
 ## 关键词
@@ -34,3 +35,12 @@
 ## 任务 005 追加（资格/强选）
 
 - `course_to_item` 额外填充 `department`、`restriction`、`selection_mode`；schedule 来源对应字段留空。
+
+## 任务 006 追加（通用工具层，s1）
+
+- `course_to_item` 额外填充 `course_category`、`course_category2`，供优化器类别偏好与查询摘要使用；schedule 来源对应字段留空。
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

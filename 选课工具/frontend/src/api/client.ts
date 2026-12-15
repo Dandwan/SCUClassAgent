@@ -663,3 +663,288 @@ export function updatePlanSettings(value: PlanSettings): Promise<ApiResponse<Pla
 export function fetchPlanAnalysis(planId: string): Promise<ApiResponse<PlanAnalysis>> {
   return request<ApiResponse<PlanAnalysis>>(`${planPath(planId)}/analysis`)
 }
+
+// ── 计划版本历史（任务 006 s2）────────────────────────────────
+
+export interface PlanVersionSummary {
+  version_id: string
+  created_at: string
+  source: 'manual' | 'ai'
+  label: string
+  item_count: number
+  total_credit: number
+}
+
+export function fetchPlanVersions(planId: string): Promise<ApiResponse<PlanVersionSummary[]>> {
+  return request<ApiResponse<PlanVersionSummary[]>>(`${planPath(planId)}/versions`)
+}
+
+export function restorePlanVersion(
+  planId: string,
+  versionId: string,
+): Promise<ApiResponse<Plan>> {
+  return request<ApiResponse<Plan>>(
+    `${planPath(planId)}/versions/${encodeURIComponent(versionId)}/restore`,
+    { method: 'POST' },
+  )
+}
+
+// ── AI 上游设置（任务 006 s3）─────────────────────────────────
+
+export interface AiProvider {
+  id: string
+  name: string
+  base_url: string
+  model: string
+  enabled: boolean
+  has_api_key: boolean
+  created_at: string
+}
+
+export interface AiProviderCreate {
+  name: string
+  base_url: string
+  model: string
+  api_key?: string
+}
+
+export interface AiProviderUpdate {
+  name?: string
+  base_url?: string
+  model?: string
+  api_key?: string
+}
+
+export interface AiProviderTestRequest {
+  provider_id?: string
+  base_url?: string
+  model?: string
+  api_key?: string
+}
+
+export interface AiProviderTestResult {
+  ok: boolean
+  supports_tools: boolean
+  status_code?: number | null
+  message: string
+  latency_ms: number
+}
+
+export function fetchAiProviders(): Promise<ApiResponse<AiProvider[]>> {
+  return request<ApiResponse<AiProvider[]>>('/ai/providers')
+}
+
+export function createAiProvider(body: AiProviderCreate): Promise<ApiResponse<AiProvider>> {
+  return request<ApiResponse<AiProvider>>('/ai/providers', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+export function updateAiProvider(
+  providerId: string,
+  body: AiProviderUpdate,
+): Promise<ApiResponse<AiProvider>> {
+  return request<ApiResponse<AiProvider>>(`/ai/providers/${encodeURIComponent(providerId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  })
+}
+
+export function deleteAiProvider(providerId: string): Promise<ApiResponse<{ deleted: boolean }>> {
+  return request<ApiResponse<{ deleted: boolean }>>(`/ai/providers/${encodeURIComponent(providerId)}`, {
+    method: 'DELETE',
+  })
+}
+
+export function activateAiProvider(providerId: string): Promise<ApiResponse<AiProvider>> {
+  return request<ApiResponse<AiProvider>>(`/ai/providers/${encodeURIComponent(providerId)}/activate`, {
+    method: 'POST',
+  })
+}
+
+export function testAiProvider(body: AiProviderTestRequest): Promise<ApiResponse<AiProviderTestResult>> {
+  return request<ApiResponse<AiProviderTestResult>>('/ai/providers/test', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+// ── AI 对话（SSE，任务 006 s4）────────────────────────────────
+// 手写 text/event-stream 解析，支持 POST body 与 AbortSignal，不引入依赖。
+
+export type AiChatEventName =
+  | 'start'
+  | 'delta'
+  | 'tool_call'
+  | 'tool_result'
+  | 'ask_user'
+  | 'done'
+  | 'error'
+
+export interface AiStartData {
+  conversation_id: string
+  provider: string
+  model: string
+  active_plan_id: string | null
+  resumed?: boolean
+}
+
+export interface AiDeltaData {
+  content: string
+}
+
+export interface AiToolCallData {
+  id: string
+  name: string
+  arguments: unknown
+}
+
+export interface AiToolResultData {
+  id: string
+  name: string
+  result: unknown
+}
+
+export interface AiAskUserOption {
+  id: string
+  label: string
+  description: string
+}
+
+export interface AiAskUserData {
+  tool_call_id: string
+  question: string
+  options: AiAskUserOption[]
+  allow_multiple: boolean
+  context: string
+}
+
+export interface AiDoneData {
+  finish_reason: string
+}
+
+export interface AiErrorData {
+  message: string
+}
+
+export interface AskUserAnswer {
+  option_ids: string[]
+  text: string
+  discuss: boolean
+}
+
+const SSE_SEPARATOR = /\r?\n\r?\n/
+
+function dispatchSseBlock(
+  raw: string,
+  onEvent: (name: string, data: unknown) => void,
+): void {
+  let eventName = 'message'
+  const dataLines: string[] = []
+  for (const line of raw.split(/\r?\n/)) {
+    if (!line || line.startsWith(':')) continue
+    if (line.startsWith('event:')) {
+      eventName = line.slice(6).trim()
+    } else if (line.startsWith('data:')) {
+      dataLines.push(line.slice(5).replace(/^ /, ''))
+    }
+  }
+  if (dataLines.length === 0) return
+  const text = dataLines.join('\n')
+  let data: unknown = text
+  try {
+    data = JSON.parse(text)
+  } catch {
+    // 保留原始文本，交由上层按字符串处理
+  }
+  onEvent(eventName, data)
+}
+
+/**
+ * 发起一次 SSE POST 请求，逐事件回调。
+ * 与 `request()` 不同，聊天流可能持续较久，不施加 15s 超时。
+ */
+async function streamSse(
+  path: string,
+  body: unknown,
+  onEvent: (name: string, data: unknown) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const res = await fetch(`${BASE}${path}`, {
+    method: 'POST',
+    credentials: 'include',
+    signal,
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+      'X-Client-Id': getClientId(),
+    },
+    body: JSON.stringify(body),
+  })
+
+  if (res.status === 401) {
+    window.location.href = '/login'
+    throw new ApiError('未登录', 401)
+  }
+  if (!res.ok) {
+    const payload = await res.json().catch(() => ({ error: res.statusText }))
+    throw new ApiError(payload.error || res.statusText, res.status)
+  }
+  if (!res.body) {
+    throw new ApiError('浏览器不支持流式响应', 0)
+  }
+
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      let match = SSE_SEPARATOR.exec(buffer)
+      while (match && match.index !== undefined) {
+        const raw = buffer.slice(0, match.index)
+        buffer = buffer.slice(match.index + match[0].length)
+        if (raw.trim()) dispatchSseBlock(raw, onEvent)
+        match = SSE_SEPARATOR.exec(buffer)
+      }
+    }
+    buffer += decoder.decode()
+    if (buffer.trim()) dispatchSseBlock(buffer, onEvent)
+  } finally {
+    reader.releaseLock()
+  }
+}
+
+export function streamAiChat(
+  payload: { conversation_id?: string; message: string },
+  onEvent: (name: string, data: unknown) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  return streamSse('/ai/chat', payload, onEvent, signal)
+}
+
+export function answerAiQuestion(
+  conversationId: string,
+  answer: AskUserAnswer,
+  onEvent: (name: string, data: unknown) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  return streamSse(
+    `/ai/conversations/${encodeURIComponent(conversationId)}/answer`,
+    answer,
+    onEvent,
+    signal,
+  )
+}
+
+export function resetAiConversation(
+  conversationId: string,
+): Promise<ApiResponse<{ deleted: boolean; conversation_id: string }>> {
+  return request<ApiResponse<{ deleted: boolean; conversation_id: string }>>(
+    `/ai/conversations/${encodeURIComponent(conversationId)}`,
+    { method: 'DELETE' },
+  )
+}

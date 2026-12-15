@@ -42,6 +42,8 @@ def course_to_item(course: CourseInfo) -> PlanItem:
         campus=course.campus,
         classroom=course.classroom,
         department=course.department,
+        course_category=course.course_category,
+        course_category2=course.course_category2,
         restriction=course.restriction,
         selection_mode=course.selection_mode,
         week_desc=course.week_desc,

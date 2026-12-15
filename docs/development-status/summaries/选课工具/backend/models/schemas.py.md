@@ -15,7 +15,10 @@ Pydantic 数据模型定义。为所有 API 响应提供结构化数据模型。
 - `routers/courses.py` — 使用 `SelectCourseRequest`
 - `plans/course_resolver.py` — 使用 `CourseInfo`、`ScheduleCourse`、`PlanItem`
 - `plans/store.py` — 使用 `Plan`、`PlanItem`、`PlanSettings`、`PlanSummary`、`PeriodTime`、`StressWeights`
-- `routers/plans.py` — 使用计划设置与请求模型
+- `plans/metrics.py` — 使用 `PlanItem`、`DayMetrics`、`PlanMetrics`
+- `plans/optimizer.py` — 使用 `OptimizeConstraints`、`OptimizeResult`、`PlanConflict`、`PlanItem`
+- `plans/tools.py` — 使用查询、预览、批量、指标与优化契约
+- `routers/plans.py` — 使用计划设置、批量、预览、指标与优化请求模型
 
 ## 关键词
 
@@ -44,6 +47,8 @@ Pydantic 数据模型定义。为所有 API 响应提供结构化数据模型。
 - `PlanRenameRequest` — 重命名请求（name）
 - `PlanItemAddRequest` — 加课请求（course_code, seq_code）
 - `PlanItemPatchRequest` — 课程项更新请求（locked/required 可空）
+- `PlanVersionSummary` — 版本列表项（version_id、created_at、source=manual/ai、label、item_count、total_credit）
+- `PlanVersionDetail` — 版本完整快照（在摘要基础上增加 `plan`）；内部别名 `PlanVersion`
 
 ### 函数
 
@@ -59,3 +64,28 @@ Pydantic 数据模型定义。为所有 API 响应提供结构化数据模型。
 ## 审查修复（s5）
 
 - `PlanItemPatchRequest` 增加 `forced: Optional[bool]`，支持撤销强制加入。
+
+## 任务 006 追加（通用工具层，s1）
+
+- `PlanItem` 追加 `course_category`、`course_category2`，用于优化器类别偏好与查询展示；旧数据缺省为空字符串，兼容既有计划 JSON。
+- 新增查询契约 `CourseQuery`（keyword/mode/campus/department/course_category/teacher、weekdays、period_from/to、min/max_credit、only_available、limit/offset）。
+- 新增派生指标 `DayMetrics`（occupied_periods、early_count、late_count、earliest/latest_period、evening_free、free_day）与 `PlanMetrics`（days、evening_free_weekdays、free_weekdays、total_early、total_late、total_credit）。
+- 新增只读预览 `PlanPreviewRequest` / `PlanPreviewResult`（selectable、reasons、conflicts、would_add、plan_metrics_after）。
+- 新增批量 `PlanItemsBatchRequest`（items、replace）与替换 `PlanItemReplaceRequest`。
+- 新增优化 `OptimizeConstraints`（forbidden_periods、max_early、max_late、min/max_credit、preferred_categories、preferred_keywords、weights）、`OptimizeRequest`（candidate_limit、constraints、apply）与 `OptimizeResult`（selected、metrics、score、feasible、applied、notes）。
+- 以上均为追加，不改变既有字段语义。
+
+## 任务 006 追加（计划版本历史，s2）
+
+- 新增 `PlanVersionSummary` 与 `PlanVersionDetail`（后者含完整 `plan` 快照）；`PlanVersion` 为 `PlanVersionDetail` 的别名。
+- `source` 限定为 `manual`/`ai`，用于区分用户操作与 AI 工具触发的变更。
+- 计划详情模型 `Plan` 保持不含 history，版本历史只经独立端点返回摘要。
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+
+
+## 审查收尾（s6）
+
+- `OptimizeRequest.apply` 描述更新为「版本化、可回滚；保留锁定/必选/强制课程」。

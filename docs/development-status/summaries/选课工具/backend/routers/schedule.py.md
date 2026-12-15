@@ -16,3 +16,8 @@
 ### 函数
 
 - `get_schedule(request)` — GET /api/schedule 端点
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

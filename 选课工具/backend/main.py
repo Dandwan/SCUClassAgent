@@ -18,7 +18,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from config import settings
 from routers import proxy, schedule, courses, grab
-from routers import plans
+from routers import plans, ai
 
 # ── 日志配置 ──────────────────────────────────────────────────
 logging.basicConfig(
@@ -94,6 +94,7 @@ app.include_router(proxy.router, prefix="/api")
 app.include_router(schedule.router, prefix="/api")
 app.include_router(courses.router, prefix="/api")
 app.include_router(plans.router, prefix="/api")
+app.include_router(ai.router, prefix="/api")
 # ── 调试路由 ──────────────────────────────────────────────
 from routers import debug_select
 app.include_router(debug_select.router, prefix="/api")

@@ -22,3 +22,8 @@
 
 - `STORAGE_KEY` — `scuclass.client_id.v1`
 - `CLIENT_ID_RE` — 后端一致的客户端标识格式校验
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

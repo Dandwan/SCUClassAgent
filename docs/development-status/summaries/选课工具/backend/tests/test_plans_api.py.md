@@ -33,3 +33,8 @@
 
 - 新增 `test_settings_change_updates_plan_detail_eligibility`：改专业后 GET 计划详情资格同步更新。
 - 新增 `test_forced_can_be_revoked`：PATCH `forced=false` 清除强制，分析概率回到 0。
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

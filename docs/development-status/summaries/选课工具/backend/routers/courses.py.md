@@ -25,3 +25,8 @@
 - `get_course_filters(request)` — GET /api/courses/filters（代理到 proxy 的筛选选项）
 - `select_course(request, body)` — POST /api/courses/select（两步提交：验证→提交）
 - `get_course_detail(course_code, request)` — GET /api/courses/{course_code}
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

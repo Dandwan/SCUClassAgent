@@ -21,9 +21,11 @@ import {
   usePlan,
   usePlanAnalysis,
   usePlanSettings,
+  usePlanVersions,
   usePlans,
   useRemovePlanItem,
   useRenamePlan,
+  useRestorePlanVersion,
   useUpdatePlanSettings,
 } from '../hooks/usePlans'
 import { useCourses } from '../hooks/useCourses'
@@ -34,6 +36,7 @@ import type {
   DayAnalysis,
   PlanItem,
   PlanSettings,
+  PlanVersionSummary,
   StressWeights,
   WeekPoint,
 } from '../api/client'
@@ -283,6 +286,8 @@ export default function PlansPage() {
   const plan = planQuery.data
   const analysisQuery = usePlanAnalysis(selectedPlanId)
   const analysis = analysisQuery.data
+  const versionsQuery = usePlanVersions(selectedPlanId)
+  const versions = useMemo(() => versionsQuery.data ?? [], [versionsQuery.data])
   const settingsQuery = usePlanSettings()
   const settings = settingsQuery.data
 
@@ -295,6 +300,7 @@ export default function PlansPage() {
   const removeItemMutation = useRemovePlanItem()
   const patchItemMutation = usePatchPlanItem()
   const updateSettingsMutation = useUpdatePlanSettings()
+  const restoreVersionMutation = useRestorePlanVersion()
 
   const showError = (error: unknown, fallback: string) => {
     setMessage({ kind: 'error', text: error instanceof Error ? error.message : fallback })
@@ -521,6 +527,23 @@ export default function PlansPage() {
       },
       onError: (error) => showError(error, '保存设置失败'),
     })
+  }
+
+  // ── 版本历史 ──
+
+  const handleRestoreVersion = (version: PlanVersionSummary) => {
+    if (!selectedPlanId) return
+    const when = new Date(version.created_at).toLocaleString()
+    if (!window.confirm(`回滚到 ${when} 的版本？当前计划会被替换，回滚本身也会生成一条新版本。`)) {
+      return
+    }
+    restoreVersionMutation.mutate(
+      { planId: selectedPlanId, versionId: version.version_id },
+      {
+        onSuccess: () => setMessage({ kind: 'info', text: `已回滚到 ${when} 的版本` }),
+        onError: (error) => showError(error, '回滚版本失败'),
+      },
+    )
   }
 
   // ── 渲染 ──
@@ -885,6 +908,62 @@ export default function PlansPage() {
             </>
           )}
         </div>
+      </div>
+
+      {/* 版本历史 */}
+      <div style={CARD}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+          <h3 style={SECTION_TITLE}>版本历史</h3>
+          <span style={MUTED}>每次计划变更自动生成版本，最多保留最近 50 版；回滚也会生成新版本。</span>
+        </div>
+        {!selectedPlanId && <div style={MUTED}>选择计划后显示版本历史。</div>}
+        {selectedPlanId && versionsQuery.isLoading && <div style={MUTED}>加载版本历史中...</div>}
+        {versionsQuery.error && (
+          <div style={{ color: '#c62828', fontSize: 13 }}>
+            {versionsQuery.error instanceof Error ? versionsQuery.error.message : '版本历史加载失败'}
+          </div>
+        )}
+        {selectedPlanId && !versionsQuery.isLoading && !versionsQuery.error && versions.length === 0 && (
+          <div style={MUTED}>暂无版本记录。</div>
+        )}
+        {versions.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2, maxHeight: 320, overflowY: 'auto' }}>
+            {versions.map((version) => (
+              <div
+                key={version.version_id}
+                style={{
+                  display: 'flex',
+                  gap: 10,
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  padding: '7px 0',
+                  borderBottom: '1px solid #f2f2f2',
+                  fontSize: 12,
+                }}
+              >
+                <span style={{
+                  fontSize: 11,
+                  borderRadius: 3,
+                  padding: '1px 6px',
+                  background: version.source === 'ai' ? '#ede7f6' : '#e3f2fd',
+                  color: version.source === 'ai' ? '#5e35b1' : '#0d47a1',
+                }}>
+                  {version.source === 'ai' ? 'AI' : '手动'}
+                </span>
+                <span style={{ color: '#333' }}>{new Date(version.created_at).toLocaleString()}</span>
+                <span style={{ ...MUTED, flex: 1, minWidth: 120 }}>{version.label || '计划变更'}</span>
+                <span style={MUTED}>{version.item_count} 门 / {version.total_credit} 分</span>
+                <button
+                  style={BUTTON_GHOST}
+                  onClick={() => handleRestoreVersion(version)}
+                  disabled={restoreVersionMutation.isPending}
+                >
+                  回滚
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* 分析数据 */}

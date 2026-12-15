@@ -14,6 +14,7 @@
 """
 
 import logging
+from typing import Optional
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
@@ -21,14 +22,18 @@ from starlette.concurrency import run_in_threadpool
 
 from config import settings
 from models.schemas import (
+    OptimizeRequest,
     Plan,
     PlanCreateRequest,
     PlanItemAddRequest,
     PlanItemPatchRequest,
+    PlanItemReplaceRequest,
+    PlanItemsBatchRequest,
+    PlanPreviewRequest,
     PlanRenameRequest,
     PlanSettings,
 )
-from plans import store
+from plans import store, tools
 from plans.analysis import analyze_plan
 from plans.course_resolver import resolve_plan_item, schedule_items
 from plans.eligibility import apply_eligibility, evaluate_item
@@ -284,3 +289,187 @@ async def patch_plan_item(
     except store.ItemNotFoundError:
         return _error(404, "课程不在计划中")
     return _ok(await _with_current_eligibility(plan, client_id))
+
+
+# ── 通用工具层端点（任务 006 s1）─────────────────────────────
+# 只读预览、批量增删/替换、派生指标与通用优化。均不触碰真实选课。
+
+
+@router.post("/plans/{plan_id}/preview")
+async def preview_plan_item(
+    request: Request, plan_id: str, body: PlanPreviewRequest
+):
+    """只读预览把课程加入计划的影响，不写存储。"""
+    client_id = store.get_client_id(request)
+    plan = await store.get_plan(client_id, plan_id)
+    if plan is None:
+        return _error(404, "计划不存在")
+
+    client = await _get_logged_in_client(request)
+    if client is None:
+        return _error(401, "未登录，无法解析课程")
+
+    try:
+        item = await resolve_plan_item(
+            client, body.course_code, body.seq_code
+        )
+    except Exception as exc:
+        logger.warning(
+            "Failed to resolve course for preview %s_%s: %s",
+            body.course_code, body.seq_code, exc,
+        )
+        return _error(502, "课程数据获取失败，教务系统暂时无法访问")
+    if item is None:
+        return _error(422, "未知课程或课序号")
+
+    plan_settings = await store.get_settings(client_id)
+    return _ok(tools.preview_add(plan, item, plan_settings))
+
+
+@router.post("/plans/{plan_id}/items/batch")
+async def batch_plan_items(
+    request: Request, plan_id: str, body: PlanItemsBatchRequest
+):
+    """批量加课；replace=true 时用该列表替换计划内全部课程。"""
+    client_id = store.get_client_id(request)
+    client = await _get_logged_in_client(request)
+    if client is None:
+        return _error(401, "未登录，无法解析课程")
+
+    try:
+        plan = await tools.add_items(
+            client_id,
+            plan_id,
+            body.items,
+            replace=body.replace,
+            client=client,
+        )
+    except store.PlanNotFoundError:
+        return _error(404, "计划不存在")
+    except store.DuplicateItemError:
+        return _error(409, "课程已在计划中")
+    except tools.CourseResolutionError:
+        return _error(422, "未知课程或课序号")
+    except tools.IneligibleItemError as exc:
+        return _error(422, str(exc))
+    except Exception as exc:
+        logger.warning("Batch add items failed: %s", exc)
+        return _error(502, "课程数据获取失败，教务系统暂时无法访问")
+    return _ok(await _with_current_eligibility(plan, client_id))
+
+
+@router.post("/plans/{plan_id}/items/remove-batch")
+async def batch_remove_plan_items(
+    request: Request, plan_id: str, body: PlanItemsBatchRequest
+):
+    """批量移除计划内课程。"""
+    client_id = store.get_client_id(request)
+    identifiers = [(item.course_code, item.seq_code) for item in body.items]
+    try:
+        plan = await tools.remove_items(client_id, plan_id, identifiers)
+    except store.PlanNotFoundError:
+        return _error(404, "计划不存在")
+    except store.ItemNotFoundError:
+        return _error(404, "课程不在计划中")
+    return _ok(await _with_current_eligibility(plan, client_id))
+
+
+@router.post("/plans/{plan_id}/items/replace")
+async def replace_plan_item(
+    request: Request, plan_id: str, body: PlanItemReplaceRequest
+):
+    """用一门新课程替换计划内的指定课程。"""
+    client_id = store.get_client_id(request)
+    client = await _get_logged_in_client(request)
+    if client is None:
+        return _error(401, "未登录，无法解析课程")
+
+    try:
+        plan = await tools.replace_item(
+            client_id,
+            plan_id,
+            body.old_course_code,
+            body.old_seq_code,
+            body,
+            client=client,
+        )
+    except store.PlanNotFoundError:
+        return _error(404, "计划不存在")
+    except store.ItemNotFoundError:
+        return _error(404, "课程不在计划中")
+    except store.DuplicateItemError:
+        return _error(409, "课程已在计划中")
+    except tools.CourseResolutionError:
+        return _error(422, "未知课程或课序号")
+    except tools.IneligibleItemError as exc:
+        return _error(422, str(exc))
+    except Exception as exc:
+        logger.warning("Replace item failed: %s", exc)
+        return _error(502, "课程数据获取失败，教务系统暂时无法访问")
+    return _ok(await _with_current_eligibility(plan, client_id))
+
+
+@router.get("/plans/{plan_id}/metrics")
+async def get_plan_metrics(
+    request: Request, plan_id: str, week: Optional[int] = None
+):
+    """返回计划派生指标；week 给定时只统计该周生效的课程。"""
+    client_id = store.get_client_id(request)
+    try:
+        metrics = await tools.plan_metrics(client_id, plan_id, week=week)
+    except store.PlanNotFoundError:
+        return _error(404, "计划不存在")
+    return _ok(metrics)
+
+
+# ── 版本历史端点（任务 006 s2）───────────────────────────────
+
+
+@router.get("/plans/{plan_id}/versions")
+async def list_plan_versions(request: Request, plan_id: str):
+    """返回计划版本摘要列表（最新在前，不含完整快照）。"""
+    client_id = store.get_client_id(request)
+    try:
+        versions = await store.list_versions(client_id, plan_id)
+    except store.PlanNotFoundError:
+        return _error(404, "计划不存在")
+    return _ok(versions)
+
+
+@router.post("/plans/{plan_id}/versions/{version_id}/restore")
+async def restore_plan_version(
+    request: Request, plan_id: str, version_id: str
+):
+    """把计划回滚到指定版本；回滚本身生成一条新版本。"""
+    client_id = store.get_client_id(request)
+    try:
+        plan = await store.restore_version(client_id, plan_id, version_id)
+    except store.PlanNotFoundError:
+        return _error(404, "计划不存在")
+    except store.VersionNotFoundError:
+        return _error(404, "版本不存在")
+    return _ok(await _with_current_eligibility(plan, client_id))
+
+
+@router.post("/plans/{plan_id}/optimize")
+async def optimize_plan(
+    request: Request, plan_id: str, body: OptimizeRequest
+):
+    """通用约束优化：返回候选组合与指标（apply 写回依赖 s2 版本历史）。"""
+    client_id = store.get_client_id(request)
+    client = await _get_logged_in_client(request)
+    if client is None:
+        return _error(401, "未登录，无法获取候选课程")
+
+    try:
+        result = await tools.optimize_plan(
+            client_id, plan_id, body, client=client
+        )
+    except store.PlanNotFoundError:
+        return _error(404, "计划不存在")
+    except tools.LoginRequiredError:
+        return _error(401, "未登录，无法获取候选课程")
+    except Exception as exc:
+        logger.warning("Optimize plan failed: %s", exc)
+        return _error(502, "课程数据获取失败，教务系统暂时无法访问")
+    return _ok(result)

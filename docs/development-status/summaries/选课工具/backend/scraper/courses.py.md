@@ -33,3 +33,8 @@
 - `_parse_teacher(text)` — 解析教师字符串，去除末尾 * 并按分隔符拆分
 - `_parse_int(value)` — 安全解析整数
 - `_apply_local_filters(courses, filters)` — 本地二次过滤（keyword/teacher/campus/department/course_category）
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

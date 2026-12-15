@@ -18,7 +18,10 @@ API 客户端模块。封装所有后端 API 调用：登录/代理、课表、�
 
 - `hooks/useAuth.ts` — 调用 `checkLoginStatus()`、`submitLogin()`
 - `hooks/useCourses.ts` — 调用 `fetchCourses()`、`fetchSchedule()`、`fetchFilterOptions()`、`submitSelectCourse()`
-- `hooks/usePlans.ts` — 调用全部计划查询与 mutation 函数
+- `hooks/usePlans.ts` — 调用全部计划查询/mutation 函数与版本历史接口
+- `hooks/useAi.ts` — 调用 AI 上游 CRUD/test 与 SSE 对话/回答/重置
+- `components/AiSidebar.tsx` — 使用 AI 对话事件类型与 `AskUserAnswer`
+- `pages/SettingsPage.tsx` — 使用 `AiProvider`、`AiProviderTestResult` 类型
 - `pages/LoginPage.tsx` — 调用 `checkLoginStatus()`、`submitLogin()`
 - `pages/PlansPage.tsx` — 通过 hooks 间接使用计划接口
 
@@ -64,6 +67,18 @@ API 客户端模块。封装所有后端 API 调用：登录/代理、课表、�
 - `PlanSettings` 增加 `my_major`、`my_grade`；`PlanItem` 增加 `department`、`restriction`、`selection_mode`、`selectable`、`select_reasons`、`forced`。
 - 新增 `PlanItemEligibility`；`PlanAnalysis` 增加 `items`；`addPlanItem` 增加 `force`；导出 `ApiError` 供 UI 识别 422。
 
+## 任务 006 追加（版本历史 / AI 上游 / SSE 对话）
+
+- 版本历史：`PlanVersionSummary` 类型（`version_id`/`created_at`/`source`/`label`/`item_count`/`total_credit`）与 `fetchPlanVersions()`、`restorePlanVersion()`。
+- AI 上游：`AiProvider`、`AiProviderCreate`、`AiProviderUpdate`、`AiProviderTestRequest`、`AiProviderTestResult` 类型，以及 `fetchAiProviders()`、`createAiProvider()`、`updateAiProvider()`、`deleteAiProvider()`、`activateAiProvider()`、`testAiProvider()`；列表只含 `has_api_key`。
+- 对话：`streamAiChat()`、`answerAiQuestion()`、`resetAiConversation()` 与事件数据类型 `AiStartData`/`AiDeltaData`/`AiToolCallData`/`AiToolResultData`/`AiAskUserData`/`AiDoneData`/`AiErrorData`、`AiAskUserOption`、`AskUserAnswer`（`option_ids`/`text`/`discuss`）。
+- `streamSse()` 用 `fetch` + `ReadableStream` 手写解析 `text/event-stream`（兼容 `\r?\n`），支持 POST body 与 `AbortSignal`，不新增依赖，也不套用 15s 超时；401 仍跳登录页。
+
 ## 审查修复（s5）
 
 - `patchPlanItem` 的 patch 类型增加 `forced`。
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

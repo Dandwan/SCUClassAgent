@@ -16,10 +16,12 @@ import {
   fetchPlan,
   fetchPlanAnalysis,
   fetchPlanSettings,
+  fetchPlanVersions,
   fetchPlans,
   patchPlanItem,
   removePlanItem,
   renamePlan,
+  restorePlanVersion,
   updatePlanSettings,
   type PlanSettings,
 } from '../api/client'
@@ -41,6 +43,7 @@ function useInvalidatePlanQueries() {
     queryClient.invalidateQueries({ queryKey: ['plan'] })
     queryClient.invalidateQueries({ queryKey: ['planAnalysis'] })
     queryClient.invalidateQueries({ queryKey: ['planSettings'] })
+    queryClient.invalidateQueries({ queryKey: ['planVersions'] })
   }
 }
 
@@ -76,6 +79,15 @@ export function usePlanSettings() {
   return useQuery({
     queryKey: ['planSettings'],
     queryFn: async () => unwrap(await fetchPlanSettings(), '获取模拟课表设置失败'),
+    retry: 1,
+  })
+}
+
+export function usePlanVersions(planId: string | null) {
+  return useQuery({
+    queryKey: ['planVersions', planId],
+    queryFn: async () => unwrap(await fetchPlanVersions(planId as string), '获取版本历史失败'),
+    enabled: Boolean(planId),
     retry: 1,
   })
 }
@@ -180,6 +192,15 @@ export function useUpdatePlanSettings() {
   return useMutation({
     mutationFn: async (value: PlanSettings) =>
       unwrap(await updatePlanSettings(value), '保存设置失败'),
+    onSuccess: () => invalidate(),
+  })
+}
+
+export function useRestorePlanVersion() {
+  const invalidate = useInvalidatePlanQueries()
+  return useMutation({
+    mutationFn: async (vars: { planId: string; versionId: string }) =>
+      unwrap(await restorePlanVersion(vars.planId, vars.versionId), '回滚版本失败'),
     onSuccess: () => invalidate(),
   })
 }
