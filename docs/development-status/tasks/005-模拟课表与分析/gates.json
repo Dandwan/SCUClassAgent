@@ -96,7 +96,7 @@
       "title": "收尾"
     },
     "S1": {
-      "at": 1797348497.4053557,
+      "at": 1797348948.9092855,
       "results": [
         {
           "answer": "是",
@@ -111,10 +111,10 @@
       "title": "审查材料加载"
     },
     "S2": {
-      "at": 1797348515.8481948,
+      "at": 1797348966.1260865,
       "results": [
         {
-          "answer": "否",
+          "answer": "是",
           "auto": false,
           "explain": "",
           "id": "matches",
@@ -349,6 +349,48 @@
         }
       ],
       "title": "资格判定、强制加入、课程列表页集成、全量验证与收尾提交"
+    },
+    "s5": {
+      "at": 1797348934.2132895,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        },
+        {
+          "answer": ".",
+          "auto": false,
+          "explain": ".: SHA a7330f887d49f60d192ad0c2eed7929890e08eb8，文件数 25",
+          "id": "g4",
+          "passed": true,
+          "question": "在哪个子仓库提交？",
+          "type": "text"
+        }
+      ],
+      "title": "审查修复：资格一致性、强制撤销与年级提示"
     }
   }
 }
