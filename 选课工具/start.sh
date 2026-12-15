@@ -81,21 +81,30 @@ cd "$FRONTEND_DIR"
 npm run dev -- --host 0.0.0.0 --port "$FRONTEND_PORT" &
 FRONTEND_PID=$!
 
-# 等待前端就绪
-ACTUAL_PORT=""
+# 等待前端就绪（Vite 监听 --port 指定的端口）
 for i in $(seq 1 15); do
-    if lsof -p "$FRONTEND_PID" -i 2>/dev/null | grep -q LISTEN; then
-        ACTUAL_PORT=$(lsof -p "$FRONTEND_PID" -i -P -n 2>/dev/null | grep LISTEN | head -1 | sed 's/.*://' | sed 's/ .*//')
+    if curl -sf "http://localhost:$FRONTEND_PORT/" &>/dev/null; then
+        echo -e "  ${GREEN}✓${NC} 前端启动成功 PID: $FRONTEND_PID"
         break
+    fi
+    if [ "$i" -eq 15 ]; then
+        echo -e "  ${RED}✗${NC} 前端启动失败，请检查错误日志"
+        exit 1
     fi
     sleep 1
 done
 
+# 局域网访问地址（默认路由的源 IPv4，即本机对外使用的网卡地址）
+LAN_IP=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i == "src") { print $(i + 1); exit }}')
+
 echo ""
 echo -e "${GREEN}========================================${NC}"
 echo -e "${GREEN}  ${BOLD}SCU 选课工具已启动！${NC}"
-echo -e "${GREEN}  前端地址: http://localhost:${ACTUAL_PORT:-$FRONTEND_PORT}${NC}"
-echo -e "${GREEN}  后端地址: http://localhost:$BACKEND_PORT${NC}"
+echo -e "${GREEN}  本机地址: http://localhost:$FRONTEND_PORT${NC}"
+if [ -n "$LAN_IP" ]; then
+    echo -e "${GREEN}  局域网地址: http://$LAN_IP:$FRONTEND_PORT${NC}"
+fi
+echo -e "${GREEN}  后端地址: http://localhost:$BACKEND_PORT（已监听 0.0.0.0）${NC}"
 echo -e "${GREEN}  按 Ctrl+C 停止所有服务${NC}"
 echo -e "${GREEN}========================================${NC}"
 
