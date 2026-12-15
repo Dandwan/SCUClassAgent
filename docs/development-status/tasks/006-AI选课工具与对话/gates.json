@@ -95,6 +95,45 @@
       "results": [],
       "title": "收尾"
     },
+    "S1": {
+      "at": 1797358959.2123652,
+      "results": [
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "materials_read",
+          "passed": true,
+          "question": "是否已消化审查材料？",
+          "type": "judge"
+        }
+      ],
+      "title": "审查材料加载"
+    },
+    "S2": {
+      "at": 1797358970.1881204,
+      "results": [
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "matches",
+          "passed": true,
+          "question": "实现是否符合原始提案的预期？",
+          "type": "choice"
+        },
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "gates_ok",
+          "passed": true,
+          "question": "是否不存在未通过或被越过的门禁？",
+          "type": "choice"
+        }
+      ],
+      "title": "判定是否需要补充"
+    },
     "s1": {
       "at": 1797353937.1303933,
       "results": [
@@ -259,6 +298,48 @@
         }
       ],
       "title": "前端：全局 AI 侧边栏、askUser 卡片、设置页与版本历史面板"
+    },
+    "s6": {
+      "at": 1797358937.8607116,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        },
+        {
+          "answer": ".",
+          "auto": false,
+          "explain": ".: SHA 7dd7cc3b25884cd8d7848cd7cb4d1979da14f891，文件数 102",
+          "id": "g4",
+          "passed": true,
+          "question": "在哪个子仓库提交？",
+          "type": "text"
+        }
+      ],
+      "title": "端到端验收、真实模型测试、可用性报告与收尾提交"
     }
   }
 }
