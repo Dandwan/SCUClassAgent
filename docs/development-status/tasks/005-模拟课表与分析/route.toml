@@ -1,0 +1,197 @@
+# 实现路线的阶段与门禁。由规划 agent 填写，编排器校验后注册。
+task = "005-模拟课表与分析"
+
+# 通用背景（每个阶段独立上下文执行，务必先读提案）：
+#   提案：docs/development-status/tasks/005-模拟课表与分析/proposal.md
+#   项目：/home/dandwan/Projects/SCUClass/选课工具（FastAPI + React 19 + TS + Vite）
+#   硬约束：不得调用真实选课/抢课；不得引入 LLM/OpenAI；Plan 数据落盘在项目外。
+#   文档：摘要与报告只能经 omd edit begin/commit，用当前阶段的实现令牌。
+
+[[stages]]
+id = "s1"
+title = "后端数据契约、持久化与计划 CRUD"
+
+instruction = """
+先完整阅读提案 §1–§7 与 §10，严格按 §3 的 P0（分析引擎除外）实施。
+
+本阶段产出：
+  1. `backend/models/schemas.py` 追加 Plan/PlanItem/PlanSummary/PlanSettings/PeriodTime/
+     StressWeights/PlanConflict/PlanAnalysis/请求模型；不改既有模型。
+  2. `backend/config.py` 追加 plan_store_dir、plan_analysis_iterations、default_period_times、
+     default_sleep_wash_minutes、default_nap_sufficient_minutes、default_stress_weights、
+     default_total_weeks，并支持环境变量覆盖。
+  3. 新建 `backend/plans/__init__.py`、`weeks.py`、`store.py`、`course_resolver.py`。
+     - weeks：parse_weeks 返回 (list[int], bool)，解析失败返回 ([], False)，不猜测。
+     - store：按 X-Client-Id（缺失回退会话 id）哈希落盘到 plan_store_dir；原子写；
+       每 client asyncio.Lock；损坏文件改名 .corrupt-<ts> 后回退空状态；IO 走 run_in_threadpool。
+       ensure_default_plan 仅在该 client 无任何计划时用 fetch_user_schedule 生成「当前课表」，幂等。
+     - course_resolver：先 fetch_available_courses(mode="free") 再 fetch_user_schedule 匹配
+       (course_code, seq_code)，转 PlanItem；schedule 来源容量字段置 0；均未命中返回 None。
+  4. 新建 `backend/routers/plans.py`：实现提案 §3 中除 analysis 外的全部端点与错误码
+     （重复 409、未知课程 422、计划不存在 404）。注意 /plans/settings 与 /plans/ensure-default
+     必须声明在 /plans/{plan_id} 之前。响应沿用 {success, data, error}。
+  5. `backend/main.py` 挂载 plans.router（prefix="/api"）。
+  6. 新建 `backend/tests/`（__init__.py、test_weeks.py、test_plan_store.py）与 CRUD 相关 API 测试；
+     用标准库 unittest，网络调用 monkeypatch，存储指向临时目录。
+
+验证并记录：
+  · `cd 选课工具/backend && python -m unittest discover -s tests -v` 全绿。
+  · 人工核对：未触碰 routers/courses.py、routers/grab.py、proxy/*；无 LLM/真实选课调用。
+
+摘要：通过 `omd edit begin --token <当前实现令牌> --files summaries/选课工具/backend/...`
+更新/新建本阶段涉及源码的摘要，再 `omd edit commit`。
+
+边界：不实现 analysis.py、不改前端、不写报告；不手工 git commit。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s2"
+title = "分析引擎与分析端点"
+
+instruction = """
+先阅读提案 §3「分析引擎」、§4、§6、§7、§8，并复用 s1 已注册的模型与存储。
+
+本阶段产出：
+  1. 新建 `backend/plans/analysis.py`，实现 analyze_plan(plan, settings, iterations)：
+     - 固定随机种子 42；迭代次数取 settings，校验 1-5000。
+     - 单课概率：source=="schedule" → 1.0；否则 clamp(remaining/capacity,0,1)；
+       capacity<=0 时 remaining>0 ? 1.0 : 0.0。
+     - 蒙特卡洛：每轮按概率独立抽选课程，统计每日期望课时/压力、P80、满课概率
+       （1-8 节全占）、午休/晚餐/过夜自由时间、午觉充足概率。
+     - 压力公式严格按提案：per_period*课时数 + early_penalty + late_penalty +
+       consecutive_penalty*Σ(L-1) + campus_transfer_penalty*校区变化次数。
+     - 分段：上午 1-4、下午 5-8、晚上 9-12；过夜窗口扣 sleep_wash_minutes，不小于 0；
+       任一端无课则窗口 None。
+     - 周次折线：weeks=1..max_week，按课程周次过滤；横轴由数据推导。
+     - 冲突：任意两门课在至少一周存在同天节次重叠，返回 PlanConflict。
+     - notes 记录解析失败课程、缺失课程等；计算用 run_in_threadpool。
+  2. 在 `backend/routers/plans.py` 追加 GET /api/plans/{plan_id}/analysis。
+  3. 新建 `backend/tests/test_analysis.py`，覆盖 p=0/1、满课判定、压力权重、三类窗口、
+     周次过滤、固定种子可复现；补充分析端点 API 测试。
+
+验证并记录：
+  · `cd 选课工具/backend && python -m unittest discover -s tests -v` 全绿。
+  · 用同一计划与设置连续调用分析两次，结果一致。
+
+摘要：经 omd edit 更新/新建 `summaries/选课工具/backend/plans/analysis.py.md`、
+`summaries/选课工具/backend/routers/plans.py.md`（追加分析端点）等，再 commit。
+
+边界：只改 analysis 相关文件与对应测试；不改 s1 契约语义、不改前端、不写报告、不手工提交。
+若发现 s1 契约缺陷，仅做最小修正并在汇报中说明。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s3"
+title = "前端模拟课表页面与数据展示"
+
+instruction = """
+先阅读提案 §3 P1、§4、§6、§7、§8，并了解 s1/s2 已实现的 API 契约。
+
+本阶段产出：
+  1. 新建 `frontend/src/utils/clientId.ts`：localStorage 键 scuclass.client_id.v1，
+     优先 crypto.randomUUID()，异常回退；不抛错。
+  2. `frontend/src/api/client.ts`：request() 统一附加 X-Client-Id；
+     追加 Plan 相关 TS 类型与全部 API 函数（见提案 §3 P1）。
+  3. 新建 `frontend/src/hooks/usePlans.ts`：列表/详情/分析/设置 query 与 mutations，
+     mutation 后失效相关 query，沿用 useCourses.ts 风格。
+  4. 新建 `frontend/src/pages/PlansPage.tsx`：
+     - 首次加载调用 ensure-default；计划列表 + 新建/重命名/删除/复制。
+     - 复用 ScheduleGrid 渲染模拟课表，冲突红色描边，锁定/必选/来源可区分。
+     - 课程项列表含锁定/必选开关与移除。
+     - 页面内课程搜索（复用 fetchCourses）加入当前计划，重复/失败内联提示。
+     - 设置面板：12 节起止钟点、睡眠+洗漱时长、午觉阈值、压力权重、学期周数。
+     - 数据区：每日期望/P80/满课概率/三类窗口/午觉概率；内联 SVG 周次折线图，
+       不引入图表库；标注「余量估算」「自定义模型」。
+  5. `frontend/src/components/ScheduleGrid.tsx`：新增可选冲突高亮 props，兼容既有调用。
+  6. `App.tsx` 新增受保护路由 /plans；`Layout.tsx` 导航新增「模拟课表」。
+
+验证并记录：
+  · `cd 选课工具/frontend && npm run build` 通过。
+  · `cd 选课工具/frontend && npm run lint` 0 error。
+  · 若可启动，验证空计划、创建计划、加/减课、设置保存、图表渲染无控制台报错；
+    真实登录不可达时记录遗留。
+
+摘要：经 omd edit 更新/新建前端相关摘要，再 commit。
+
+边界：本阶段不改 CourseCard/CoursesPage（留到 s4）；不改后端；不手工 git commit。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s4"
+title = "课程列表页加入、全量验证与收尾提交"
+
+instruction = """
+先阅读提案 §3 P2、§4、§8、§9、§10。实现最后一块并做全量验证，不新增范围外功能。
+
+本阶段产出：
+  1. `frontend/src/components/CourseCard.tsx`：新增可选 onAddToPlan；
+     有回调时显示「加入模拟课表」按钮。
+  2. `frontend/src/pages/CoursesPage.tsx`：工具栏加载计划列表并提供目标计划下拉
+     （默认最近计划），课程卡按钮调用 addPlanItem；成功/失败内联提示；无计划时提示先创建。
+  3. 全量验证并记录：
+     · `cd 选课工具/backend && python -m unittest discover -s tests -v`
+     · `cd 选课工具/frontend && npm run build`
+     · `cd 选课工具/frontend && npm run lint`
+     · 尽可能启动 ./start.sh 做页面联调（计划 CRUD、加减课、设置、图表、列表页加入）；
+       真实教务不可达或缺账号时记录遗留，不猜测凭据。
+     · `git diff` 越界检查：未改真实选课/抢课/代理；无 LLM；无临时脚本入库。
+     · `omd summary dump --sub 选课工具` 核对摘要可读出且与实现一致。
+  4. 经 omd edit 写 `tasks/005-模拟课表与分析/report.md`：变更文件与行数、与 §5 漂移、
+     T1–T9 实测结果、遗留项。
+  5. 提交前确认 git status 不含 .omd/、node_modules/、dist/、__pycache__/、运行缓存与临时文件。
+     不手工 commit；由 sub_repo 门禁执行，答案提交 `.`（本仓库 git 根即项目根）。
+
+边界：只做列表页集成、验证与收尾；发现缺陷只做最小修正并记录。不 push/reset/checkout。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+  [[stages.gates]]
+  id = "g4"
+  preset = "sub_repo"
