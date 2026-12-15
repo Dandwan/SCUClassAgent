@@ -95,6 +95,45 @@
       "results": [],
       "title": "收尾"
     },
+    "S1": {
+      "at": 1797333611.7188795,
+      "results": [
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "materials_read",
+          "passed": true,
+          "question": "是否已消化审查材料？",
+          "type": "judge"
+        }
+      ],
+      "title": "审查材料加载"
+    },
+    "S2": {
+      "at": 1797333627.5049796,
+      "results": [
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "matches",
+          "passed": true,
+          "question": "实现是否符合原始提案的预期？",
+          "type": "choice"
+        },
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "gates_ok",
+          "passed": true,
+          "question": "是否不存在未通过或被越过的门禁？",
+          "type": "choice"
+        }
+      ],
+      "title": "判定是否需要补充"
+    },
     "s1": {
       "at": 1797333336.9659226,
       "results": [
@@ -118,6 +157,48 @@
         }
       ],
       "title": "复制源码与归档开发文档"
+    },
+    "s2": {
+      "at": 1797333596.1750054,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "10",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        },
+        {
+          "answer": ".",
+          "auto": false,
+          "explain": ".: SHA 6893b4b45bc2d5201fea1eadff796b5e4cc5f27f，文件数 145",
+          "id": "sub_repo",
+          "passed": true,
+          "question": "在哪个子仓库提交？（相对项目根，多个用逗号分隔）",
+          "type": "text"
+        }
+      ],
+      "title": "摘要入库、Git 初始化与收尾"
     }
   }
 }
