@@ -31,6 +31,7 @@
 - `TestPreview` — 只读预览
 - `TestBatchOperations` — 服务层批量与替换
 - `TestToolsEndpoints` — 新增 HTTP 端点
+- `TestSelectPreflight` / `TestSelectPreflightEndpoint` — 一键选课只读预检（任务 007 s4）
 
 ### 辅助
 
@@ -45,3 +46,10 @@
 ## 审查收尾（s6）
 
 - 新增 `test_optimize_preserves_pinned_items`：锁定课程在优化写回后仍保留。
+
+## 任务 007 s4（一键选课预检）
+
+- 新增 `schedule_item` 辅助与 `TestSelectPreflight`：覆盖已选课程按课程号跳过、与当前课表冲突、
+  候选间冲突（先到先得）、空计划、余量为 0 与未登录抛错。
+- 新增 `TestSelectPreflightEndpoint`：断言三组清单、401/404/502、空计划响应；并在请求中 patch
+  `routers.courses.select_course` / `select_courses_batch`，断言预检未调用任何真实选课端点。

@@ -95,6 +95,8 @@ async def create_plan(request: Request, body: PlanCreateRequest):
         except Exception as exc:
             logger.warning("Failed to load schedule for new plan: %s", exc)
             return _error(502, "课表数据获取失败，教务系统暂时无法访问")
+        # 新建计划只带入预制课程（含「必修」的真实课表课程）。
+        items = [item for item in items if item.prefab]
 
     plan = await store.create_plan(client_id, body.name, items)
     return _ok(await _with_current_eligibility(plan, client_id))
@@ -122,6 +124,35 @@ async def update_plan_settings(request: Request, body: PlanSettings):
     """覆盖保存计划设置。"""
     normalized = await store.save_settings(store.get_client_id(request), body)
     return _ok(normalized)
+
+
+@router.get("/plans/{plan_id}/select-preflight")
+async def select_preflight(request: Request, plan_id: str):
+    """一键选课只读预检：返回候选/跳过/失败清单，不写计划、不调用选课端点。
+
+    声明在动态计划详情之前；只读取真实课表与计划，不做任何提交。
+    """
+    client_id = store.get_client_id(request)
+    plan = await store.get_plan(client_id, plan_id)
+    if plan is None:
+        return _error(404, "计划不存在")
+
+    client = await _get_logged_in_client(request)
+    if client is None:
+        return _error(401, "未登录，无法获取当前课表")
+
+    try:
+        result = await tools.select_preflight(
+            client_id, plan_id, client=client
+        )
+    except store.PlanNotFoundError:
+        return _error(404, "计划不存在")
+    except tools.LoginRequiredError:
+        return _error(401, "未登录，无法获取当前课表")
+    except Exception as exc:
+        logger.warning("Select preflight failed: %s", exc)
+        return _error(502, "课表数据获取失败，教务系统暂时无法访问")
+    return _ok(result)
 
 
 @router.get("/plans/{plan_id}")
@@ -269,8 +300,13 @@ async def patch_plan_item(
     seq_code: str,
     body: PlanItemPatchRequest,
 ):
-    """更新课程项的锁定/必选/强制状态。"""
-    if body.locked is None and body.required is None and body.forced is None:
+    """更新课程项的锁定/必选/强制/预制状态。"""
+    if (
+        body.locked is None
+        and body.required is None
+        and body.forced is None
+        and body.prefab is None
+    ):
         return _error(400, "没有可更新的字段")
 
     client_id = store.get_client_id(request)
@@ -283,6 +319,7 @@ async def patch_plan_item(
             locked=body.locked,
             required=body.required,
             forced=body.forced,
+            prefab=body.prefab,
         )
     except store.PlanNotFoundError:
         return _error(404, "计划不存在")

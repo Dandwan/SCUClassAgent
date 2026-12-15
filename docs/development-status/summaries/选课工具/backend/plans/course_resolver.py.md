@@ -40,6 +40,11 @@
 
 - `course_to_item` 额外填充 `course_category`、`course_category2`，供优化器类别偏好与查询摘要使用；schedule 来源对应字段留空。
 
+## 任务 007 s1（预制课程）
+
+- `schedule_course_to_item` 复制 `course_property`，并按属性是否含「必修」设置 `prefab`（必修为 true，其余 false）。
+- `course_to_item`（目录来源）显式设置 `prefab=False`。
+
 ## 被依赖
 
 <!-- 无已知消费者 -->

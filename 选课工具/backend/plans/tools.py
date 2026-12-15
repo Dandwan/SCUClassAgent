@@ -34,10 +34,16 @@ from models.schemas import (
     PlanSettings,
     PlanVersionDetail,
     PlanVersionSummary,
+    SelectPreflightItem,
+    SelectPreflightResult,
 )
 from plans import store
 from plans.analysis import analyze_plan as _analyze_plan
-from plans.course_resolver import course_to_item, resolve_plan_item
+from plans.course_resolver import (
+    course_to_item,
+    resolve_plan_item,
+    schedule_items,
+)
 from plans.eligibility import apply_eligibility, evaluate_item
 from plans.metrics import compute_metrics
 from plans.optimizer import find_conflicts, optimize
@@ -61,7 +67,10 @@ class IneligibleItemError(ValueError):
         self.ident = ident
         self.reasons = list(reasons)
         detail = "；".join(self.reasons) or "不满足选课条件"
-        super().__init__(f"{ident} 不可选：{detail}（可使用 force 强制加入）")
+        super().__init__(
+            f"{ident} 不可选：{detail}"
+            "（自动判定为启发式，可能不准确；可使用 force 强制加入并自行判断）"
+        )
 
 
 # ── 内部工具 ─────────────────────────────────────────────────
@@ -186,6 +195,67 @@ def preview_add(
         conflicts=conflicts,
         would_add=item,
         plan_metrics_after=compute_metrics(list(plan.items) + [item]),
+    )
+
+
+def _preflight_entry(
+    item: PlanItem, reasons: Sequence[str]
+) -> SelectPreflightItem:
+    return SelectPreflightItem(
+        course_code=item.course_code,
+        seq_code=item.seq_code,
+        name=item.name,
+        reasons=list(reasons),
+    )
+
+
+async def select_preflight(
+    client_id: str,
+    plan_id: str,
+    client: Optional[httpx.AsyncClient] = None,
+) -> SelectPreflightResult:
+    """一键选课只读预检：不写计划，也不调用任何真实选课端点。
+
+    - 拉取当前真实课表，按课程号跳过计划中已在本学期课表的课程；
+    - 对剩余计划课程复用资格判定（余量为硬事实 + 可解释软提示）；
+    - 时间冲突同时覆盖「候选与当前课表」与「候选与候选」两类：
+      候选按计划顺序依次接受，后出现且与已接受候选冲突的课程记为失败；
+    - 返回 candidates / skipped / failed 三组可读清单。
+    """
+    plan = await store.get_plan(client_id, plan_id)
+    if plan is None:
+        raise store.PlanNotFoundError(plan_id)
+    if client is None:
+        raise LoginRequiredError("未登录，无法获取当前课表")
+
+    current = await schedule_items(client)
+    current_codes = {item.course_code for item in current}
+    settings = await store.get_settings(client_id)
+
+    candidates: List[SelectPreflightItem] = []
+    skipped: List[SelectPreflightItem] = []
+    failed: List[SelectPreflightItem] = []
+    accepted: List[PlanItem] = []
+
+    for item in plan.items:
+        if item.course_code in current_codes:
+            skipped.append(
+                _preflight_entry(item, ["已在当前课表中，按课程号跳过"])
+            )
+            continue
+
+        # 与真实课表、已接受候选分别检测冲突与余量；接受者参与后续判定。
+        selectable, reasons = evaluate_item(
+            item, list(current) + accepted, settings
+        )
+        if not selectable:
+            failed.append(_preflight_entry(item, reasons))
+            continue
+        candidates.append(_preflight_entry(item, reasons))
+        accepted.append(item)
+
+    return SelectPreflightResult(
+        candidates=candidates, skipped=skipped, failed=failed
     )
 
 

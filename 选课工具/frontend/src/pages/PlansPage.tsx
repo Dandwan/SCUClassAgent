@@ -29,6 +29,7 @@ import {
   useUpdatePlanSettings,
 } from '../hooks/usePlans'
 import { useCourses } from '../hooks/useCourses'
+import { useOneClickSelect, type OneClickSelectResult } from '../hooks/useOneClickSelect'
 import ScheduleGrid, { type GridCourse } from '../components/ScheduleGrid'
 import { ApiError } from '../api/client'
 import type {
@@ -37,7 +38,7 @@ import type {
   PlanItem,
   PlanSettings,
   PlanVersionSummary,
-  StressWeights,
+  SelectPreflightItem,
   WeekPoint,
 } from '../api/client'
 
@@ -57,14 +58,6 @@ const SOURCE_COLORS: Record<PlanItem['source'], string> = {
   schedule: '#e8f5e9',
   manual: '#fff3e0',
 }
-
-const WEIGHT_FIELDS: Array<{ key: keyof StressWeights; label: string }> = [
-  { key: 'per_period', label: '每节课基础压力' },
-  { key: 'early_penalty', label: '早课（1-2 节）惩罚' },
-  { key: 'late_penalty', label: '晚课（9-12 节）惩罚' },
-  { key: 'consecutive_penalty', label: '连续上课惩罚' },
-  { key: 'campus_transfer_penalty', label: '换校区惩罚' },
-]
 
 // ── 样式 ─────────────────────────────────────────────────
 
@@ -112,6 +105,31 @@ const BUTTON_DANGER: CSSProperties = {
   borderColor: '#e57373',
 }
 
+const OVERLAY: CSSProperties = {
+  position: 'fixed',
+  inset: 0,
+  background: 'rgba(0,0,0,0.4)',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  padding: 16,
+  zIndex: 300,
+}
+
+const DIALOG: CSSProperties = {
+  background: '#fff',
+  borderRadius: 12,
+  padding: 24,
+  width: '100%',
+  maxWidth: 460,
+  maxHeight: '90vh',
+  overflowY: 'auto',
+  boxShadow: '0 4px 24px rgba(0,0,0,0.15)',
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 12,
+}
+
 // ── 工具函数 ─────────────────────────────────────────────
 
 function formatSlots(item: PlanItem): string {
@@ -143,6 +161,77 @@ function remainingText(item: PlanItem): string {
 function asNumber(value: string): number {
   const parsed = Number(value)
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0
+}
+
+interface OneClickListEntry {
+  key: string
+  label: string
+  detail?: string
+}
+
+function courseLabel(item: { course_code: string; seq_code: string; name?: string }): string {
+  const code = item.seq_code ? `${item.course_code}/${item.seq_code}` : item.course_code
+  return item.name ? `${item.name}（${code}）` : code
+}
+
+function preflightEntries(items: SelectPreflightItem[], prefix: string): OneClickListEntry[] {
+  return items.map((item) => ({
+    key: `${prefix}-${item.course_code}/${item.seq_code}`,
+    label: courseLabel(item),
+    detail: item.reasons.join('；') || undefined,
+  }))
+}
+
+function resultEntries(
+  results: OneClickSelectResult[],
+  status: OneClickSelectResult['status'],
+): OneClickListEntry[] {
+  return results
+    .filter((item) => item.status === status)
+    .map((item) => ({
+      key: `${status}-${item.course_code}/${item.seq_code}`,
+      label: courseLabel(item),
+      detail: item.message,
+    }))
+}
+
+function OneClickList({
+  title,
+  tone,
+  entries,
+  empty,
+}: {
+  title: string
+  tone: string
+  entries: OneClickListEntry[]
+  empty: string
+}) {
+  return (
+    <div style={{
+      border: '1px solid #eee',
+      borderRadius: 6,
+      padding: 10,
+      background: '#fafafa',
+      flex: '1 1 200px',
+      minWidth: 190,
+    }}>
+      <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 4, color: tone }}>
+        {title}（{entries.length}）
+      </div>
+      {entries.length === 0 ? (
+        <div style={MUTED}>{empty}</div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 180, overflowY: 'auto' }}>
+          {entries.map((entry) => (
+            <div key={entry.key} style={{ fontSize: 12, lineHeight: 1.4 }}>
+              <div style={{ color: '#333' }}>{entry.label}</div>
+              {entry.detail && <div style={{ ...MUTED, fontSize: 11 }}>{entry.detail}</div>}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
 }
 
 // ── 子组件 ───────────────────────────────────────────────
@@ -278,7 +367,12 @@ export default function PlansPage() {
   const [renaming, setRenaming] = useState(false)
   const [renameValue, setRenameValue] = useState('')
   const [settingsDraft, setSettingsDraft] = useState<PlanSettings | null>(null)
+  const [settingsDirty, setSettingsDirty] = useState(false)
+  const [oneClickConfirmOpen, setOneClickConfirmOpen] = useState(false)
+  const [captchaCode, setCaptchaCode] = useState('')
   const ensuredRef = useRef(false)
+  const lastSyncedSettingsRef = useRef<PlanSettings | null>(null)
+  const oneClick = useOneClickSelect()
 
   const plansQuery = usePlans()
   const plans = useMemo(() => plansQuery.data ?? [], [plansQuery.data])
@@ -324,18 +418,33 @@ export default function PlansPage() {
     }
   }, [plans, selectedPlanId])
 
-  // 后端设置首次加载后填充草稿
+  // 后端设置首次加载或服务端值变化时填充草稿；用户未编辑时同步，
+  // 避免侧边栏保存基本要求后被本页旧草稿覆盖。
   useEffect(() => {
-    if (settings && !settingsDraft) {
-      setSettingsDraft(settings)
-    }
-  }, [settings, settingsDraft])
+    if (!settings) return
+    if (lastSyncedSettingsRef.current === settings) return
+    lastSyncedSettingsRef.current = settings
+    if (!settingsDirty) setSettingsDraft(settings)
+  }, [settings, settingsDirty])
 
   // 关键词防抖
   useEffect(() => {
     const timer = setTimeout(() => setSearchTerm(keyword.trim()), 350)
     return () => clearTimeout(timer)
   }, [keyword])
+
+  // 切换计划后清空上一份一键选课预检与结果；运行中不打断队列。
+  const resetOneClick = oneClick.reset
+  useEffect(() => {
+    setOneClickConfirmOpen(false)
+    resetOneClick()
+  }, [selectedPlanId, resetOneClick])
+
+  // 每次出现新验证码（含重试刷新）时清空输入框。
+  const oneClickCaptcha = oneClick.captcha
+  useEffect(() => {
+    setCaptchaCode('')
+  }, [oneClickCaptcha])
 
   const searchQuery = useCourses(
     { mode: 'free', keyword: searchTerm, page_size: 20, skip_enrollments: true },
@@ -485,7 +594,7 @@ export default function PlansPage() {
     )
   }
 
-  const handleToggleItem = (item: PlanItem, field: 'locked' | 'required' | 'forced') => {
+  const handleToggleItem = (item: PlanItem, field: 'locked' | 'required' | 'forced' | 'prefab') => {
     if (!selectedPlanId) return
     patchItemMutation.mutate(
       {
@@ -503,6 +612,7 @@ export default function PlansPage() {
   // ── 设置操作 ──
 
   const updatePeriod = (index: number, field: 'start' | 'end', value: string) => {
+    setSettingsDirty(true)
     setSettingsDraft((prev) => {
       if (!prev) return prev
       const periods = prev.periods.map((period, i) =>
@@ -512,17 +622,12 @@ export default function PlansPage() {
     })
   }
 
-  const updateWeight = (key: keyof StressWeights, value: string) => {
-    setSettingsDraft((prev) =>
-      prev ? { ...prev, stress_weights: { ...prev.stress_weights, [key]: asNumber(value) } } : prev,
-    )
-  }
-
   const handleSaveSettings = () => {
     if (!settingsDraft) return
     updateSettingsMutation.mutate(settingsDraft, {
       onSuccess: (saved) => {
         setSettingsDraft(saved)
+        setSettingsDirty(false)
         setMessage({ kind: 'info', text: '设置已保存，分析结果将按新参数重新计算' })
       },
       onError: (error) => showError(error, '保存设置失败'),
@@ -544,6 +649,52 @@ export default function PlansPage() {
         onError: (error) => showError(error, '回滚版本失败'),
       },
     )
+  }
+
+  // ── 一键选课 ──
+
+  const oneClickCandidates = oneClick.preflight?.candidates ?? []
+  const oneClickSkipped = oneClick.preflight?.skipped ?? []
+  const oneClickFailed = oneClick.preflight?.failed ?? []
+  const candidateEntries = preflightEntries(oneClickCandidates, 'candidate')
+  const skippedEntries = preflightEntries(oneClickSkipped, 'skipped')
+  const preflightFailedEntries = preflightEntries(oneClickFailed, 'preflight-failed')
+  const submitFailedEntries = resultEntries(oneClick.results, 'failed')
+  const successEntries = resultEntries(oneClick.results, 'success')
+  const failedEntries = [...submitFailedEntries, ...preflightFailedEntries]
+
+  const oneClickButtonLabel = oneClick.isRunning
+    ? '运行中…'
+    : oneClick.preflightLoading
+      ? '预检中…'
+      : '一键选课'
+  const oneClickDisabledReason = !selectedPlanId
+    ? '请先选择计划；一键选课需要基于当前计划做只读预检。'
+    : oneClick.isRunning
+      ? '一键选课运行中，请等待结束或点击取消。'
+      : oneClick.preflightLoading
+        ? '正在执行只读预检…'
+        : null
+
+  const handleOpenOneClick = async () => {
+    if (!selectedPlanId || oneClick.isRunning) return
+    const result = await oneClick.runPreflight(selectedPlanId)
+    if (!result) {
+      setMessage({ kind: 'error', text: '一键选课预检失败，请确认已登录教务后重试。' })
+      return
+    }
+    setOneClickConfirmOpen(true)
+    if (result.candidates.length === 0) {
+      setMessage({ kind: 'info', text: '预检完成：没有可提交的候选课程，请查看跳过与失败清单。' })
+    }
+  }
+
+  const handleConfirmOneClick = () => {
+    const candidates = oneClick.preflight?.candidates ?? []
+    if (candidates.length === 0) return
+    setOneClickConfirmOpen(false)
+    setCaptchaCode('')
+    void oneClick.start(candidates)
   }
 
   // ── 渲染 ──
@@ -574,7 +725,7 @@ export default function PlansPage() {
             value={selectedPlanId ?? ''}
             onChange={(event) => setSelectedPlanId(event.target.value || null)}
             style={{ ...INPUT, minWidth: 240, flex: 1 }}
-            disabled={loading || plans.length === 0}
+            disabled={loading || plans.length === 0 || oneClick.isRunning}
           >
             {plans.length === 0 && <option value="">暂无计划</option>}
             {plans.map((summary) => (
@@ -664,6 +815,108 @@ export default function PlansPage() {
         )}
       </div>
 
+      {/* 一键选课 */}
+      <div style={CARD}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+          <div>
+            <h3 style={SECTION_TITLE}>一键选课</h3>
+            <div style={MUTED}>
+              真实提交教务系统，提交后不可回滚；只会提交预检通过的候选课程，已选与冲突/失败课程不会提交。
+            </div>
+          </div>
+          <button
+            style={BUTTON}
+            onClick={handleOpenOneClick}
+            disabled={!selectedPlanId || oneClick.isRunning || oneClick.preflightLoading}
+          >
+            {oneClickButtonLabel}
+          </button>
+        </div>
+        <div style={{ fontSize: 12, color: '#b26a00', lineHeight: 1.5 }}>
+          一键选课由你手动点击并二次确认后触发；AI 助手不会执行真实选课，也没有任何选课工具。
+        </div>
+        {oneClickDisabledReason && <div style={MUTED}>{oneClickDisabledReason}</div>}
+        {oneClick.preflightError && (
+          <div style={{ color: '#c62828', fontSize: 13 }}>预检失败：{oneClick.preflightError}</div>
+        )}
+
+        {(oneClick.isRunning || oneClick.finished) && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 13, fontWeight: 600 }}>
+                进度 {oneClick.results.length} / {oneClickCandidates.length}
+              </span>
+              <span style={{ fontSize: 12, color: oneClick.isRunning ? '#1a73e8' : '#666' }}>
+                {oneClick.isRunning
+                  ? oneClick.cancelRequested
+                    ? '正在停止后续提交…'
+                    : '逐门提交中'
+                  : '已结束'}
+              </span>
+              {oneClick.isRunning && (
+                <button
+                  style={BUTTON_DANGER}
+                  onClick={oneClick.cancel}
+                  disabled={oneClick.cancelRequested}
+                >
+                  取消后续提交
+                </button>
+              )}
+            </div>
+
+            {oneClick.isRunning && oneClick.currentItem && (
+              <div style={{ fontSize: 13 }}>
+                当前课程：{courseLabel(oneClick.currentItem)}
+              </div>
+            )}
+
+            {oneClick.networkError && (
+              <div style={{
+                padding: '8px 12px',
+                borderRadius: 6,
+                background: '#fff8e1',
+                color: '#7b5e00',
+                fontSize: 12,
+              }}>
+                网络异常，已停止后续提交；已完成的提交结果已保留。
+              </div>
+            )}
+
+            {oneClick.results.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 3, maxHeight: 220, overflowY: 'auto' }}>
+                {oneClick.results.map((result) => (
+                  <div key={`${result.course_code}/${result.seq_code}`} style={{ fontSize: 12, lineHeight: 1.5 }}>
+                    <span style={{
+                      color: result.status === 'success' ? '#2e7d32' : '#c62828',
+                      fontWeight: 600,
+                    }}>
+                      {result.status === 'success' ? '成功' : '失败'}
+                    </span>{' '}
+                    <span>{courseLabel(result)}</span>
+                    <span style={{ ...MUTED, marginLeft: 6 }}>{result.message}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {oneClick.finished && !oneClick.isRunning && (
+              <>
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                  <OneClickList title="成功" tone="#2e7d32" entries={successEntries} empty="没有成功记录" />
+                  <OneClickList title="失败" tone="#c62828" entries={failedEntries} empty="没有失败记录" />
+                  <OneClickList title="跳过" tone="#666" entries={skippedEntries} empty="没有跳过课程" />
+                </div>
+                {failedEntries.length > 0 && (
+                  <div style={MUTED}>
+                    失败或冲突的课程不会自动重试，请前往课程列表页手动处理。
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </div>
+
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
         {/* 课程项 + 搜索 */}
         <div style={{ ...CARD, flex: '1 1 480px', minWidth: 320 }}>
@@ -731,6 +984,18 @@ export default function PlansPage() {
                 />
                 必选
               </label>
+              <label
+                style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: '#555' }}
+                title="预制课程：新建计划时默认带入真实课表中的必修课，可手动取消"
+              >
+                <input
+                  type="checkbox"
+                  checked={item.prefab}
+                  onChange={() => handleToggleItem(item, 'prefab')}
+                  disabled={patchItemMutation.isPending}
+                />
+                预制
+              </label>
               {item.forced && (
                 <button
                   style={BUTTON_GHOST}
@@ -796,7 +1061,8 @@ export default function PlansPage() {
         <div style={{ ...CARD, flex: '1 1 300px', minWidth: 280 }}>
           <h3 style={SECTION_TITLE}>分析设置</h3>
           <div style={MUTED}>
-            以下参数用于「自定义模型」的课时、压力与自由时间估算；保存后分析按新参数重算。
+            仅保留 12 节作息与换校区用时；专业、年级与偏好请在侧边栏「基本要求」中填写。
+            保存后分析按新参数重算。
           </div>
           {!settingsDraft && !settingsQuery.error && <div style={MUTED}>加载设置中...</div>}
           {settingsQuery.error && (
@@ -806,58 +1072,20 @@ export default function PlansPage() {
           )}
           {settingsDraft && (
             <>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: '#555', flex: '1 1 160px' }}>
-                  我的专业（用于资格判定）
-                  <input
-                    value={settingsDraft.my_major}
-                    onChange={(event) =>
-                      setSettingsDraft({ ...settingsDraft, my_major: event.target.value })
-                    }
-                    style={INPUT}
-                    placeholder="如：计算机科学与技术"
-                  />
-                </label>
-                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: '#555', flex: '1 1 120px' }}>
-                  我的年级
-                  <input
-                    value={settingsDraft.my_grade}
-                    onChange={(event) =>
-                      setSettingsDraft({ ...settingsDraft, my_grade: event.target.value })
-                    }
-                    style={INPUT}
-                    placeholder="如：2024"
-                  />
-                </label>
-              </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: '#555', flex: '1 1 120px' }}>
-                  睡眠+洗漱（分钟）
-                  <input
-                    type="number"
-                    min={0}
-                    value={settingsDraft.sleep_wash_minutes}
-                    onChange={(event) => {
-                      const value = asNumber(event.target.value)
-                      setSettingsDraft({ ...settingsDraft, sleep_wash_minutes: value })
-                    }}
-                    style={INPUT}
-                  />
-                </label>
-                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: '#555', flex: '1 1 120px' }}>
-                  午觉充足阈值（分钟）
-                  <input
-                    type="number"
-                    min={0}
-                    value={settingsDraft.nap_sufficient_minutes}
-                    onChange={(event) => {
-                      const value = asNumber(event.target.value)
-                      setSettingsDraft({ ...settingsDraft, nap_sufficient_minutes: value })
-                    }}
-                    style={INPUT}
-                  />
-                </label>
-              </div>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: '#555', maxWidth: 180 }}>
+                换校区用时（分钟）
+                <input
+                  type="number"
+                  min={0}
+                  value={settingsDraft.campus_transfer_minutes}
+                  onChange={(event) => {
+                    const value = asNumber(event.target.value)
+                    setSettingsDirty(true)
+                    setSettingsDraft({ ...settingsDraft, campus_transfer_minutes: value })
+                  }}
+                  style={INPUT}
+                />
+              </label>
 
               <h4 style={{ margin: '4px 0 0', fontSize: 14 }}>12 节作息</h4>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -878,23 +1106,6 @@ export default function PlansPage() {
                       style={{ ...INPUT, flex: 1 }}
                     />
                   </div>
-                ))}
-              </div>
-
-              <h4 style={{ margin: '4px 0 0', fontSize: 14 }}>压力权重</h4>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                {WEIGHT_FIELDS.map((field) => (
-                  <label key={field.key} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: '#555' }}>
-                    <span style={{ flex: 1 }}>{field.label}</span>
-                    <input
-                      type="number"
-                      min={0}
-                      step={0.1}
-                      value={settingsDraft.stress_weights[field.key]}
-                      onChange={(event) => updateWeight(field.key, event.target.value)}
-                      style={{ ...INPUT, width: 88 }}
-                    />
-                  </label>
                 ))}
               </div>
 
@@ -1040,6 +1251,146 @@ export default function PlansPage() {
           </>
         )}
       </div>
+
+      {/* 一键选课二次确认 */}
+      {oneClickConfirmOpen && oneClick.preflight && (
+        <div style={OVERLAY}>
+          <div style={{ ...DIALOG, maxWidth: 640 }}>
+            <h3 style={{ margin: 0, fontSize: 18 }}>确认一键选课</h3>
+            <div style={{
+              padding: '8px 12px',
+              borderRadius: 6,
+              background: '#fdecea',
+              color: '#c62828',
+              fontSize: 13,
+              lineHeight: 1.6,
+            }}>
+              ⚠️ 这是真实提交教务系统的选课操作，提交后不可回滚。请确认当前处于选课阶段、课程与时间无误。
+            </div>
+            <div style={{ fontSize: 13, lineHeight: 1.6 }}>
+              本次只会提交 <b>{oneClickCandidates.length}</b> 门候选课程；
+              已在真实课表中的 <b>{oneClickSkipped.length}</b> 门会跳过；
+              预检失败的 <b>{oneClickFailed.length}</b> 门不会提交。
+            </div>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              <OneClickList
+                title="候选（将提交）"
+                tone="#1a73e8"
+                entries={candidateEntries}
+                empty="没有可提交的候选课程"
+              />
+              <OneClickList
+                title="跳过（已在课表）"
+                tone="#666"
+                entries={skippedEntries}
+                empty="没有被跳过的课程"
+              />
+              <OneClickList
+                title="失败（不提交）"
+                tone="#c62828"
+                entries={preflightFailedEntries}
+                empty="没有预检失败的课程"
+              />
+            </div>
+            <div style={MUTED}>
+              提交将逐门进行，每门之间随机等待 3 至 8 秒；遇到验证码会暂停等待你输入。
+              可随时取消后续提交，但已提交的结果不可回滚。
+            </div>
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+              <button style={BUTTON_GHOST} onClick={() => setOneClickConfirmOpen(false)}>
+                取消
+              </button>
+              <button
+                style={BUTTON}
+                onClick={handleConfirmOneClick}
+                disabled={oneClickCandidates.length === 0}
+              >
+                确认并开始提交（{oneClickCandidates.length} 门）
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 一键选课验证码 */}
+      {oneClick.captcha && (
+        <div style={OVERLAY}>
+          <div style={{ ...DIALOG, maxWidth: 460, minWidth: 340 }}>
+            <h3 style={{ margin: 0, fontSize: 18 }}>🔒 一键选课 — 需要验证码</h3>
+            <p style={{ margin: 0, fontSize: 13, color: '#666', lineHeight: 1.5 }}>
+              「{courseLabel(oneClick.captcha.item)}」需要验证码。提交后只重试这一门，
+              成功后继续剩余课程；取消则停止后续提交。
+            </p>
+            <div>
+              {oneClick.captchaLoading ? (
+                <div style={{ fontSize: 12, color: '#888', marginBottom: 12 }}>正在加载验证码…</div>
+              ) : oneClick.captcha.image ? (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+                  <img
+                    src={oneClick.captcha.image}
+                    alt="验证码"
+                    style={{ height: 36, borderRadius: 4, border: '1px solid #ddd' }}
+                  />
+                  <span style={{ fontSize: 11, color: '#999' }}>验证码错误时自动刷新</span>
+                </div>
+              ) : (
+                <div style={{ fontSize: 12, color: '#c62828', marginBottom: 12 }}>
+                  验证码图片加载失败，请取消后重新开始。
+                </div>
+              )}
+              <input
+                value={captchaCode}
+                onChange={(event) => setCaptchaCode(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') oneClick.submitCaptcha(captchaCode)
+                }}
+                placeholder="输入验证码"
+                disabled={oneClick.captchaSubmitting}
+                maxLength={6}
+                autoFocus
+                style={{
+                  width: '100%',
+                  padding: '10px 12px',
+                  border: '1px solid #ddd',
+                  borderRadius: 4,
+                  fontSize: 16,
+                  outline: 'none',
+                  boxSizing: 'border-box',
+                  letterSpacing: 4,
+                  textTransform: 'uppercase',
+                }}
+              />
+            </div>
+            {oneClick.captchaError && (
+              <div style={{
+                color: '#c62828',
+                fontSize: 13,
+                background: '#ffebee',
+                padding: '8px 12px',
+                borderRadius: 4,
+              }}>
+                ❌ {oneClick.captchaError}
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+              <button
+                style={BUTTON_GHOST}
+                onClick={oneClick.cancelCaptcha}
+                disabled={oneClick.captchaSubmitting}
+              >
+                取消并停止后续提交
+              </button>
+              <button
+                style={BUTTON}
+                onClick={() => oneClick.submitCaptcha(captchaCode)}
+                disabled={oneClick.captchaSubmitting || oneClick.captchaLoading || !captchaCode.trim()}
+              >
+                {oneClick.captchaSubmitting ? '提交中…' : '提交验证码'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

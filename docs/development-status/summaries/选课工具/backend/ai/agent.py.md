@@ -26,8 +26,11 @@ AI Agent 循环（任务 006 s4）。以 OpenAI 兼容协议调用当前启用�
   关闭问题、把用户文本转为普通 user 消息继续讨论。
 - 会话：按 `(client_id, conversation_id)` 存内存，含消息、`active_plan_id`、
   pending 问题与最近工具结果；`reset_conversation` 彻底清空。
-- 系统提示词来自 `settings.ai_system_prompt`：只操作模拟计划、真实选课不可
-  执行、信息不足先 `ask_user`、优先用工具。
+- 系统提示词：会话开始时按 `client_id` 读取 `store.get_settings`，由
+  `ai/prompt.py` 构造包含基本要求、硬/软判定说明与课表管理约定的提示词，
+  存入 `Conversation.system_prompt`；读取失败回退 `settings.ai_system_prompt`。
+  原始提示词仍说明只操作模拟计划、真实选课不可执行、信息不足先 `ask_user`、
+  优先用工具。
 
 ## 关系
 
@@ -65,7 +68,7 @@ AI Agent 循环（任务 006 s4）。以 OpenAI 兼容协议调用当前启用�
 
 - `AskUserAnswer` — `option_ids` / `text` / `discuss`
 - `PendingQuestion` — 问题、选项、是否多选、上下文、followups
-- `Conversation` — 消息、active_plan_id、pending、recent_tool_results
+- `Conversation` — 消息、active_plan_id、system_prompt、pending、recent_tool_results
 - `ToolContext` — client_id、会话、教务客户端 getter
 
 ### 函数
@@ -76,6 +79,8 @@ AI Agent 循环（任务 006 s4）。以 OpenAI 兼容协议调用当前启用�
 - `tool_schemas()` — 对外工具定义
 - `_run_loop` / `_run_followups` — 工具循环与同批后续调用
 - `_stream_chat` / `_normalize_stream_chunk` / `_classify_http_error`
+- `_resolve_system_prompt(client_id)` — 读取计划设置并构造提示词，失败回退默认
+- `_build_payload` — 使用 `Conversation.system_prompt`，空时回退配置默认
 - `_trim_history` / `_serialize_tool_result` / `_clip_for_event`
 - `_tool_*` — 各工具实现；`_execute_tool` — 统一异常转工具错误
 
@@ -85,3 +90,11 @@ AI Agent 循环（任务 006 s4）。以 OpenAI 兼容协议调用当前启用�
 - 接通 s1 遗留：`plan_optimize` 的 `apply=true` 走 `tools.optimize_plan` 的
   版本化写入（`source="ai"`），计划可在版本历史回滚。
 - 测试全部使用脚本化假流，不联网、不使用真实 Key。
+
+## 任务 007 s2（基本要求注入）
+
+- `start_chat` 在会话开始时读取计划设置，把基本要求渲染进系统提示词并保存到
+  `Conversation.system_prompt`；后续轮次复用同一提示词。
+- 提示词固定声明「仅余量与时间冲突是硬事实，工具提示不一定准确，可自行判断
+  是否 force 并说明理由」，并包含候选/临时展示课表使用约定。
+- 设置读取异常只记录 warning 并回退原提示词，不阻塞对话。

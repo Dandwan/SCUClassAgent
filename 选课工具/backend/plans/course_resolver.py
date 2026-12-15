@@ -53,11 +53,16 @@ def course_to_item(course: CourseInfo) -> PlanItem:
         remaining=course.remaining,
         source="catalog",
         snapshot_at=_now_iso(),
+        prefab=False,
     )
 
 
 def schedule_course_to_item(course: ScheduleCourse) -> PlanItem:
-    """ScheduleCourse（真实课表）→ PlanItem，容量字段置 0。"""
+    """ScheduleCourse（真实课表）→ PlanItem，容量字段置 0。
+
+    课程属性含「必修」的课程默认视为预制课程：新建计划从课表预置时
+    只带入预制项；「当前课表」预置则保留全部课程（仅做标记）。
+    """
     return PlanItem(
         course_code=course.course_code,
         seq_code=course.seq_code,
@@ -68,6 +73,7 @@ def schedule_course_to_item(course: ScheduleCourse) -> PlanItem:
         campus=course.campus,
         classroom=course.classroom,
         department="",
+        course_property=course.course_property,
         restriction="",
         selection_mode="",
         week_desc=course.week_desc,
@@ -77,6 +83,7 @@ def schedule_course_to_item(course: ScheduleCourse) -> PlanItem:
         remaining=0,
         source="schedule",
         snapshot_at=_now_iso(),
+        prefab="必修" in (course.course_property or ""),
     )
 
 

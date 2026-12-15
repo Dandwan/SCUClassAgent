@@ -27,20 +27,20 @@ def _ai_config_dir() -> str:
     return os.getenv("AI_CONFIG_DIR", str(Path.home() / ".config" / "scu-course-tool"))
 
 
-# 12 节默认作息（仅在用户未自定义时使用；可在页面或环境变量中覆盖）
+# 12 节默认作息：四川大学作息表（仅在用户未自定义时使用；可环境变量覆盖）
 _DEFAULT_PERIOD_TIMES = [
-    {"period": 1, "start": "08:00", "end": "08:45"},
-    {"period": 2, "start": "08:55", "end": "09:40"},
-    {"period": 3, "start": "10:00", "end": "10:45"},
-    {"period": 4, "start": "10:55", "end": "11:40"},
-    {"period": 5, "start": "14:00", "end": "14:45"},
-    {"period": 6, "start": "14:55", "end": "15:40"},
-    {"period": 7, "start": "16:00", "end": "16:45"},
-    {"period": 8, "start": "16:55", "end": "17:40"},
-    {"period": 9, "start": "19:00", "end": "19:45"},
-    {"period": 10, "start": "19:55", "end": "20:40"},
-    {"period": 11, "start": "20:50", "end": "21:35"},
-    {"period": 12, "start": "21:45", "end": "22:30"},
+    {"period": 1, "start": "08:15", "end": "09:00"},
+    {"period": 2, "start": "09:10", "end": "09:55"},
+    {"period": 3, "start": "10:15", "end": "11:00"},
+    {"period": 4, "start": "11:10", "end": "11:55"},
+    {"period": 5, "start": "13:50", "end": "14:35"},
+    {"period": 6, "start": "14:45", "end": "15:30"},
+    {"period": 7, "start": "15:40", "end": "16:25"},
+    {"period": 8, "start": "16:45", "end": "17:30"},
+    {"period": 9, "start": "17:40", "end": "18:25"},
+    {"period": 10, "start": "19:20", "end": "20:05"},
+    {"period": 11, "start": "20:15", "end": "21:00"},
+    {"period": 12, "start": "21:10", "end": "21:55"},
 ]
 
 _DEFAULT_STRESS_WEIGHTS = {
@@ -50,6 +50,29 @@ _DEFAULT_STRESS_WEIGHTS = {
     "consecutive_penalty": 0.5,
     "campus_transfer_penalty": 2.0,
 }
+
+# 基本要求默认值（任务 007 s1）。词条仅作提示词上下文，不参与硬性判定。
+_DEFAULT_REQUIRED_COURSES = ["英语", "体育"]
+_DEFAULT_PREFERRED_TAGS = [
+    "有趣",
+    "轻松",
+    "给分高",
+    "水课",
+    "有价值",
+    "老师讲课好",
+    "选中概率高",
+    "本校区",
+    "接受跨校区",
+]
+_DEFAULT_AVOID_TAGS = ["给分低", "考勤频繁", "作业多", "早八", "晚课"]
+_DEFAULT_EXTRA_NOTES = (
+    "分析所有尽可能符合条件的课程。同一门课程要分析不同的老师。\n\n"
+    "模拟课表分为候选课表和临时展示课表，这只是使用约定，不做规则区分。"
+    "你可以创建多个临时展示课表，把不同选课方案写进去供我翻阅；"
+    "我提出意见后，直接在对应临时课表上修改。当我表示满意时，"
+    "你可以把该临时课表改名为候选课表，并清理你创建的其他临时课表；"
+    "你也可以同时管理多个候选课表。请使用改名、复制、删除等计划工具维护这些课表。"
+)
 
 # AI Agent 默认系统提示词（可在环境变量 AI_SYSTEM_PROMPT 中整体覆盖）。
 # 仅描述模拟课表操作边界；真实选课由工具白名单在代码层禁止，不依赖提示词。
@@ -157,6 +180,42 @@ class Settings:
     # 无法从数据推导周次时使用的总周数
     default_total_weeks: int = field(
         default_factory=lambda: int(os.getenv("DEFAULT_TOTAL_WEEKS", "16"))
+    )
+    # 换校区所需时间（分钟）
+    default_campus_transfer_minutes: int = field(
+        default_factory=lambda: int(
+            os.getenv("DEFAULT_CAMPUS_TRANSFER_MINUTES", "30")
+        )
+    )
+    # ── 基本要求默认值（任务 007 s1）──────────────────────────
+    # 必选课程名（可在侧边栏新增）
+    default_required_courses: list = field(
+        default_factory=lambda: _json_env(
+            "DEFAULT_REQUIRED_COURSES", _DEFAULT_REQUIRED_COURSES
+        )
+    )
+    # 希望选择的课程类型词条
+    default_preferred_tags: list = field(
+        default_factory=lambda: _json_env(
+            "DEFAULT_PREFERRED_TAGS", _DEFAULT_PREFERRED_TAGS
+        )
+    )
+    # 希望规避的课程类型词条
+    default_avoid_tags: list = field(
+        default_factory=lambda: _json_env(
+            "DEFAULT_AVOID_TAGS", _DEFAULT_AVOID_TAGS
+        )
+    )
+    # 感兴趣 / 不感兴趣方向词条（默认空，由用户自行填写）
+    default_interest_directions: list = field(
+        default_factory=lambda: _json_env("DEFAULT_INTEREST_DIRECTIONS", [])
+    )
+    default_disinterest_directions: list = field(
+        default_factory=lambda: _json_env("DEFAULT_DISINTEREST_DIRECTIONS", [])
+    )
+    # 额外注意事项默认值：含分析偏好与候选/临时展示课表使用约定。
+    default_extra_notes: str = field(
+        default_factory=lambda: os.getenv("DEFAULT_EXTRA_NOTES", _DEFAULT_EXTRA_NOTES)
     )
 
     # ── AI 上游设置（任务 006 s3）─────────────────────────────

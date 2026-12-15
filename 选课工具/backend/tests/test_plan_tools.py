@@ -52,6 +52,20 @@ def make_item(
     )
 
 
+def schedule_item(code, slots, *, seq="01", name=None, weeks=None):
+    return PlanItem(
+        course_code=code,
+        seq_code=seq,
+        name=code if name is None else name,
+        time_slots=list(slots),
+        weeks=list(weeks or []),
+        capacity=0,
+        enrolled=0,
+        remaining=0,
+        source="schedule",
+    )
+
+
 def slot(weekday, start, duration):
     return TimeSlot(weekday=weekday, start_period=start, duration=duration)
 
@@ -343,6 +357,73 @@ class TestBatchOperations(StoreTestBase):
         metrics = await tools.plan_metrics("cid", plan.id)
         self.assertEqual(metrics.days[0].occupied_periods, [1, 2])
         self.assertAlmostEqual(metrics.total_credit, 3.0)
+
+
+class TestSelectPreflight(StoreTestBase):
+    async def _run(self, items, current):
+        plan = await store.create_plan("cid", "计划", list(items))
+        with patch(
+            "plans.tools.schedule_items",
+            new=AsyncMock(return_value=list(current)),
+        ):
+            return await tools.select_preflight(
+                "cid", plan.id, client=object()
+            )
+
+    async def test_skips_courses_already_in_schedule(self):
+        result = await self._run(
+            [make_item("A", [slot(1, 1, 2)])],
+            [schedule_item("A", [slot(3, 5, 2)])],
+        )
+        self.assertEqual([i.course_code for i in result.skipped], ["A"])
+        self.assertEqual(result.candidates, [])
+        self.assertEqual(result.failed, [])
+        self.assertIn("已在当前课表中", result.skipped[0].reasons[0])
+
+    async def test_fails_on_conflict_with_schedule(self):
+        result = await self._run(
+            [make_item("B", [slot(1, 1, 2)])],
+            [schedule_item("A", [slot(1, 1, 2)])],
+        )
+        self.assertEqual([i.course_code for i in result.failed], ["B"])
+        self.assertEqual(result.candidates, [])
+        self.assertTrue(
+            any("时间冲突" in reason for reason in result.failed[0].reasons)
+        )
+
+    async def test_candidate_conflict_keeps_first(self):
+        result = await self._run(
+            [
+                make_item("C", [slot(1, 1, 2)]),
+                make_item("D", [slot(1, 2, 2)]),
+            ],
+            [],
+        )
+        self.assertEqual([i.course_code for i in result.candidates], ["C"])
+        self.assertEqual([i.course_code for i in result.failed], ["D"])
+        self.assertTrue(
+            any("时间冲突" in reason for reason in result.failed[0].reasons)
+        )
+
+    async def test_empty_plan_returns_empty_groups(self):
+        result = await self._run([], [schedule_item("A", [slot(1, 1, 2)])])
+        self.assertEqual(result.candidates, [])
+        self.assertEqual(result.skipped, [])
+        self.assertEqual(result.failed, [])
+
+    async def test_ineligible_remaining_goes_to_failed(self):
+        result = await self._run(
+            [make_item("F", [slot(2, 5, 2)], remaining=0)], []
+        )
+        self.assertEqual([i.course_code for i in result.failed], ["F"])
+        self.assertTrue(
+            any("课余量" in reason for reason in result.failed[0].reasons)
+        )
+
+    async def test_requires_login(self):
+        plan = await store.create_plan("cid", "计划", [])
+        with self.assertRaises(tools.LoginRequiredError):
+            await tools.select_preflight("cid", plan.id, client=None)
 
 
 def make_app():
@@ -645,6 +726,111 @@ class TestToolsEndpoints(PlansToolsApiBase):
         self.plan_id = "missing"
         resp = self._optimize({})
         self.assertEqual(resp.status_code, 404)
+
+
+class TestSelectPreflightEndpoint(PlansToolsApiBase):
+    def _seed(self, plan_id, mapping, codes):
+        with patch("plans.tools.resolve_plan_item", new=resolver(mapping)):
+            resp = self.client.post(
+                f"/api/plans/{plan_id}/items/batch",
+                json={
+                    "items": [
+                        {"course_code": code, "seq_code": "01"}
+                        for code in codes
+                    ]
+                },
+                headers=HEADERS,
+            )
+        self.assertEqual(resp.status_code, 200, resp.text)
+
+    def test_endpoint_returns_three_groups(self):
+        plan_id = self.create_plan()
+        mapping = {
+            ("A", "01"): make_item("A", [slot(3, 1, 2)]),
+            ("B", "01"): make_item("B", [slot(4, 1, 2)]),
+            ("D", "01"): make_item("D", [slot(1, 1, 2)]),
+        }
+        self._seed(plan_id, mapping, ["A", "B", "D"])
+        current = [
+            schedule_item("A", [slot(2, 5, 2)]),
+            schedule_item("S", [slot(1, 1, 2)]),
+        ]
+
+        not_select = AsyncMock(
+            side_effect=AssertionError("不得调用真实选课端点")
+        )
+        not_batch = AsyncMock(
+            side_effect=AssertionError("不得调用真实选课端点")
+        )
+        with patch(
+            "plans.tools.schedule_items",
+            new=AsyncMock(return_value=current),
+        ), patch("routers.courses.select_course", new=not_select), patch(
+            "routers.courses.select_courses_batch", new=not_batch
+        ):
+            resp = self.client.get(
+                f"/api/plans/{plan_id}/select-preflight", headers=HEADERS
+            )
+
+        self.assertEqual(resp.status_code, 200, resp.text)
+        data = resp.json()["data"]
+        self.assertEqual(
+            [i["course_code"] for i in data["candidates"]], ["B"]
+        )
+        self.assertEqual([i["course_code"] for i in data["skipped"]], ["A"])
+        self.assertEqual([i["course_code"] for i in data["failed"]], ["D"])
+        self.assertTrue(
+            any("时间冲突" in r for r in data["failed"][0]["reasons"])
+        )
+        not_select.assert_not_called()
+        not_batch.assert_not_called()
+
+    def test_endpoint_requires_login(self):
+        plan_id = self.create_plan()
+        with patch(
+            "routers.plans.is_logged_in",
+            new=AsyncMock(return_value=False),
+        ):
+            resp = self.client.get(
+                f"/api/plans/{plan_id}/select-preflight", headers=HEADERS
+            )
+        self.assertEqual(resp.status_code, 401)
+        self.assertFalse(resp.json()["success"])
+
+    def test_endpoint_missing_plan(self):
+        resp = self.client.get(
+            "/api/plans/missing/select-preflight", headers=HEADERS
+        )
+        self.assertEqual(resp.status_code, 404)
+
+    def test_endpoint_schedule_failure_returns_502(self):
+        plan_id = self.create_plan()
+        with patch(
+            "plans.tools.schedule_items",
+            new=AsyncMock(side_effect=RuntimeError("schedule down")),
+        ):
+            resp = self.client.get(
+                f"/api/plans/{plan_id}/select-preflight", headers=HEADERS
+            )
+        self.assertEqual(resp.status_code, 502)
+        self.assertFalse(resp.json()["success"])
+
+    def test_endpoint_empty_plan(self):
+        plan_id = self.create_plan()
+        with patch(
+            "plans.tools.schedule_items",
+            new=AsyncMock(
+                return_value=[schedule_item("A", [slot(1, 1, 2)])]
+            ),
+        ):
+            resp = self.client.get(
+                f"/api/plans/{plan_id}/select-preflight", headers=HEADERS
+            )
+        self.assertEqual(resp.status_code, 200, resp.text)
+        self.assertEqual(
+            resp.json()["data"],
+            {"candidates": [], "skipped": [], "failed": []},
+        )
 
 
 if __name__ == "__main__":

@@ -53,6 +53,11 @@
 - `ai_system_prompt` — 默认系统提示词（`AI_SYSTEM_PROMPT`）
 - `_ai_config_dir()` — 读取 AI 配置目录环境变量
 
+## 任务 007 s1（基本要求与默认作息）
+
+- 默认 12 节作息改为四川大学作息表：1 节 08:15-09:00、2 节 09:10-09:55、3 节 10:15-11:00、4 节 11:10-11:55、5 节 13:50-14:35、6 节 14:45-15:30、7 节 15:40-16:25、8 节 16:45-17:30、9 节 17:40-18:25、10 节 19:20-20:05、11 节 20:15-21:00、12 节 21:10-21:55；仍可用 `DEFAULT_PERIOD_TIMES` 覆盖。
+- 新增配置项：`default_campus_transfer_minutes`（默认 30）、`default_required_courses`（默认英语、体育）、`default_preferred_tags`（有趣/轻松/给分高/水课/有价值/老师讲课好/选中概率高/本校区/接受跨校区）、`default_avoid_tags`（给分低/考勤频繁/作业多/早八/晚课）、`default_interest_directions` / `default_disinterest_directions`（默认空）、`default_extra_notes`（含「分析所有尽可能符合条件的课程。同一门课程要分析不同的老师。」与候选课表/临时展示课表使用约定）。列表项支持 JSON 环境变量覆盖。
+
 ## 被依赖
 
 <!-- 无已知消费者 -->

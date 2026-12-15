@@ -19,6 +19,7 @@ API 客户端模块。封装所有后端 API 调用：登录/代理、课表、�
 - `hooks/useAuth.ts` — 调用 `checkLoginStatus()`、`submitLogin()`
 - `hooks/useCourses.ts` — 调用 `fetchCourses()`、`fetchSchedule()`、`fetchFilterOptions()`、`submitSelectCourse()`
 - `hooks/usePlans.ts` — 调用全部计划查询/mutation 函数与版本历史接口
+- `hooks/useOneClickSelect.ts` — 调用一键选课预检、批量选课与验证码图片接口
 - `hooks/useAi.ts` — 调用 AI 上游 CRUD/test 与 SSE 对话/回答/重置
 - `components/AiSidebar.tsx` — 使用 AI 对话事件类型与 `AskUserAnswer`
 - `pages/SettingsPage.tsx` — 使用 `AiProvider`、`AiProviderTestResult` 类型
@@ -47,6 +48,7 @@ API 客户端模块。封装所有后端 API 调用：登录/代理、课表、�
 - `DayAnalysis` / `WeekPoint` / `PlanConflict` / `PlanAnalysis` — 分析结果模型
 - `EnsureDefaultResult` — `{created: boolean, plan: Plan | null}`
 - `PlanItemSource` — `'catalog' | 'schedule' | 'manual'`
+- `SelectPreflightItem` / `SelectPreflightResult` — 一键选课只读预检的逐门条目与候选/跳过/失败三组清单
 - `ApiResponse[T]` — 通用响应
 
 ### 函数
@@ -61,6 +63,7 @@ API 客户端模块。封装所有后端 API 调用：登录/代理、课表、�
 - `addPlanItem()` / `removePlanItem()` / `patchPlanItem()` — 课程项增删与锁定/必选
 - `fetchPlanSettings()` / `updatePlanSettings()` — 计划设置读写
 - `fetchPlanAnalysis()` — GET /api/plans/{id}/analysis
+- `fetchPlanSelectPreflight(planId)` — GET /api/plans/{id}/select-preflight，只读预检
 
 ## 任务 005 追加（资格/强选）
 
@@ -77,6 +80,17 @@ API 客户端模块。封装所有后端 API 调用：登录/代理、课表、�
 ## 审查修复（s5）
 
 - `patchPlanItem` 的 patch 类型增加 `forced`。
+
+## 任务 007 s1（基本要求与预制类型）
+
+- `PlanSettings` 同步新增 `campus`、`expected_credits`、`expected_course_count`、`required_courses`、`preferred_tags`、`avoid_tags`、`interest_directions`、`disinterest_directions`、`extra_notes`、`campus_transfer_minutes`。
+- `PlanItem` 增加 `course_property`、`prefab`，并补齐后端的 `course_category`、`course_category2`。
+- `patchPlanItem` 的 patch 类型增加 `prefab`。本阶段只同步类型，不改页面 UI。
+
+## 任务 007 s5（一键选课预检类型）
+
+- 新增 `SelectPreflightItem`（`course_code`/`seq_code`/`name`/`reasons`）与 `SelectPreflightResult`（`candidates`/`skipped`/`failed`），与后端 s4 契约一致。
+- 新增 `fetchPlanSelectPreflight(planId)`，调用只读端点 `GET /api/plans/{id}/select-preflight`；真实提交仍复用既有 `batchSelectCourses()` 与 `fetchSelectCaptcha()`，本阶段不新增后端端点。
 
 ## 被依赖
 

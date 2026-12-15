@@ -119,6 +119,40 @@ class TestPlanApiCrud(PlansApiTestBase):
         listing_b = self.client.get("/api/plans", headers=HEADERS_B).json()
         self.assertEqual(listing_b["data"], [])
 
+    def test_create_from_schedule_only_takes_prefab_items(self):
+        prefab = PlanItem(
+            course_code="CS101",
+            seq_code="01",
+            name="程序设计",
+            credit=4.0,
+            course_property="必修",
+            source="schedule",
+            prefab=True,
+        )
+        non_prefab = PlanItem(
+            course_code="ART200",
+            seq_code="02",
+            name="艺术鉴赏",
+            credit=2.0,
+            course_property="选修",
+            source="schedule",
+            prefab=False,
+        )
+        with patch(
+            "routers.plans.schedule_items",
+            new=AsyncMock(return_value=[prefab, non_prefab]),
+        ):
+            resp = self.client.post(
+                "/api/plans",
+                json={"name": "新计划", "from_schedule": True},
+                headers=HEADERS_A,
+            )
+        self.assertEqual(resp.status_code, 200, resp.text)
+        items = resp.json()["data"]["items"]
+        self.assertEqual([item["course_code"] for item in items], ["CS101"])
+        self.assertTrue(items[0]["prefab"])
+        self.assertEqual(items[0]["course_property"], "必修")
+
 
 class TestPlanSettingsApi(PlansApiTestBase):
     def test_get_settings_returns_12_periods(self):
@@ -129,6 +163,10 @@ class TestPlanSettingsApi(PlansApiTestBase):
         self.assertEqual(len(data["periods"]), 12)
         self.assertIn("stress_weights", data)
         self.assertIn("sleep_wash_minutes", data)
+        # 任务 007 基本要求字段带默认值。
+        self.assertEqual(data["campus_transfer_minutes"], 30)
+        self.assertIn("英语", data["required_courses"])
+        self.assertIn("候选课表", data["extra_notes"])
 
     def test_put_settings_roundtrip(self):
         current = self.client.get(
@@ -201,6 +239,14 @@ class TestPlanItemsApi(PlansApiTestBase):
         target = patched.json()["data"]["items"][0]
         self.assertTrue(target["locked"])
         self.assertTrue(target["required"])
+
+        prefab_patch = self.client.patch(
+            f"/api/plans/{plan_id}/items/CS101/01",
+            json={"prefab": True},
+            headers=HEADERS_A,
+        )
+        self.assertEqual(prefab_patch.status_code, 200, prefab_patch.text)
+        self.assertTrue(prefab_patch.json()["data"]["items"][0]["prefab"])
 
         empty_patch = self.client.patch(
             f"/api/plans/{plan_id}/items/CS101/01",
@@ -306,8 +352,11 @@ class TestPlanItemsApi(PlansApiTestBase):
         detail = self.client.get(f"/api/plans/{plan_id}", headers=HEADERS_A)
         self.assertEqual(detail.status_code, 200)
         saved_item = detail.json()["data"]["items"][0]
-        self.assertFalse(saved_item["selectable"])
-        self.assertTrue(saved_item["select_reasons"])
+        # 任务 007 s2：专业限制只作软提示，不再翻转 selectable。
+        self.assertTrue(saved_item["selectable"])
+        self.assertTrue(
+            any("专业限制提示" in reason for reason in saved_item["select_reasons"])
+        )
 
     def test_forced_can_be_revoked(self):
         plan = self.create_plan()

@@ -35,12 +35,13 @@
 
 - `LoginRequiredError` — 需要已登录教务会话
 - `CourseResolutionError` — 课程号/课序号无法解析
-- `IneligibleItemError` — 不可选且未强制（附原因列表）
+- `IneligibleItemError` — 不可选且未强制（附原因列表）；文案声明自动判定为启发式、可能不准确，可使用 force 强制加入并自行判断
 
 ### 函数
 
 - `search_courses(client, query)` — 查询并返回紧凑课程摘要
 - `preview_add(plan, item, settings)` — 只读加课预览
+- `select_preflight(client_id, plan_id, client=None)` — 一键选课只读预检，返回候选/跳过/失败三组清单
 - `add_items(client_id, plan_id, requests, replace=False, client=None, source="manual", label="")` — 原子批量加课/替换，单版本
 - `remove_items(client_id, plan_id, identifiers, source="manual", label="")` — 原子批量删课，单版本
 - `replace_item(..., source="manual", label="")` — 原子替换指定课程并保持位置
@@ -71,8 +72,21 @@
 <!-- 无已知消费者 -->
 
 
+## 任务 007 s2（启发式免责声明）
+
+- `IneligibleItemError` 文案追加「自动判定为启发式，可能不准确；可使用 force
+  强制加入并自行判断」，与 AI 提示词中的硬/软判定说明保持一致。
+
 ## 审查收尾（s6）
 
 - `optimize_plan(apply=true)` 现在保留计划内 `locked/required/forced` 课程，并把这些课程计入
   max_early/max_late/学分约束的已占用部分；候选先经 `evaluate_item` 资格过滤，排除不可选课程。
 - 写回使用 `store.add_items(replace=True)`，版本化、可回滚。
+
+## 任务 007 s4（一键选课只读预检）
+
+- 新增 `select_preflight(client_id, plan_id, client=None)`：纯只读，不写计划、不调用任何选课端点。
+  拉取当前真实课表（`schedule_items`），按课程号把计划中已在本学期课表里的课程放入 `skipped`；
+  其余课程复用 `evaluate_item` 判定余量与冲突，冲突覆盖「候选与当前课表」与「候选与候选」两类。
+- 候选按计划顺序依次接受；与已接受候选冲突的后续课程进入 `failed`，保证结果确定、原因可读去重。
+- `plans.tools` 现从 `plans.course_resolver` 同时导入 `schedule_items`。

@@ -49,6 +49,7 @@ Pydantic 数据模型定义。为所有 API 响应提供结构化数据模型。
 - `PlanItemPatchRequest` — 课程项更新请求（locked/required 可空）
 - `PlanVersionSummary` — 版本列表项（version_id、created_at、source=manual/ai、label、item_count、total_credit）
 - `PlanVersionDetail` — 版本完整快照（在摘要基础上增加 `plan`）；内部别名 `PlanVersion`
+- `SelectPreflightItem` / `SelectPreflightResult` — 一键选课预检的逐门原因与候选/跳过/失败三组清单（任务 007 s4）
 
 ### 函数
 
@@ -89,3 +90,16 @@ Pydantic 数据模型定义。为所有 API 响应提供结构化数据模型。
 ## 审查收尾（s6）
 
 - `OptimizeRequest.apply` 描述更新为「版本化、可回滚；保留锁定/必选/强制课程」。
+
+## 任务 007 s1（基本要求与预制课程）
+
+- `PlanSettings` 新增基本要求字段，均带默认值以兼容旧 JSON：`campus`、`expected_credits`、`expected_course_count`、`required_courses`、`preferred_tags`、`avoid_tags`、`interest_directions`、`disinterest_directions`、`extra_notes`、`campus_transfer_minutes`。`sleep_wash_minutes`、`nap_sufficient_minutes`、`stress_weights` 保留为分析引擎内部默认值。
+- `PlanItem` 新增 `course_property`（课程属性）与 `prefab`（是否预制课程）。
+- `PlanItemPatchRequest` 新增可选 `prefab`，支持切换预制标记。
+
+## 任务 007 s4（一键选课预检）
+
+- 新增 `SelectPreflightItem`（course_code、seq_code、name、已去重的 `reasons`）与
+  `SelectPreflightResult`（`candidates`、`skipped`、`failed` 三组清单），用于一键选课只读预检；
+  不包含任何真实选课请求/结果字段。
+

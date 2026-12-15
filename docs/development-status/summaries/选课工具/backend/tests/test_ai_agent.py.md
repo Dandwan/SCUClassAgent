@@ -39,3 +39,12 @@ AI Agent 循环测试（任务 006 s4，对应提案 T6）。全部上游为脚�
 - `AgentBase` / `TestAgentLoop` — 临时 AI 配置与 plan_store 夹具
 - `TestToolRegistry` — 白名单与错误分类
 - `RouterBase` — SSE 端点测试夹具
+
+## 任务 007 s2（基本要求注入）
+
+- 新增 `test_basic_requirements_are_injected_into_system_prompt`：保存计划设置后
+  驱动一轮假流，断言系统消息包含专业/校区/必选课程/希望与规避词条/额外注意
+  事项，以及课表管理约定、硬/软判定说明与 force 提示。
+- 新增 `test_settings_read_failure_falls_back_to_default_prompt`：mock
+  `store.get_settings` 抛错，断言会话回退到 `settings.ai_system_prompt`，对话
+  仍正常完成。

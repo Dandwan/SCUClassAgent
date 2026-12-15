@@ -15,6 +15,7 @@ import { Link } from 'react-router-dom'
 import { useAiChat, useAiProviders, type AiTimelineItem } from '../hooks/useAi'
 import { usePlans } from '../hooks/usePlans'
 import type { AiAskUserData, AskUserAnswer } from '../api/client'
+import BasicRequirementsForm from './BasicRequirementsForm'
 
 const TOOL_LABELS: Record<string, string> = {
   search_courses: '搜索课程',
@@ -382,6 +383,7 @@ export default function AiSidebar({ open, onClose }: { open: boolean; onClose: (
   const providersQuery = useAiProviders()
   const plansQuery = usePlans()
   const [draft, setDraft] = useState('')
+  const [requirementsOpen, setRequirementsOpen] = useState(true)
   const endRef = useRef<HTMLDivElement>(null)
 
   const providers = providersQuery.data ?? []
@@ -434,6 +436,36 @@ export default function AiSidebar({ open, onClose }: { open: boolean; onClose: (
             关闭
           </button>
         </div>
+      </div>
+
+      <div style={{ borderBottom: '1px solid #eee', background: '#fff' }}>
+        <button
+          type="button"
+          onClick={() => setRequirementsOpen((prev) => !prev)}
+          aria-expanded={requirementsOpen}
+          style={{
+            width: '100%',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '8px 16px',
+            border: 'none',
+            background: '#f8f9fa',
+            cursor: 'pointer',
+            fontSize: 13,
+            color: '#333',
+            textAlign: 'left',
+          }}
+        >
+          <span style={{ fontWeight: 600 }}>基本要求</span>
+          <span style={{ ...MUTED, flex: 1 }}>专业、校区、学分目标与偏好</span>
+          <span style={{ ...MUTED, fontSize: 12 }}>{requirementsOpen ? '收起 ▲' : '展开 ▼'}</span>
+        </button>
+        {requirementsOpen && (
+          <div style={{ padding: '10px 16px 12px', maxHeight: '48vh', overflowY: 'auto' }}>
+            <BasicRequirementsForm />
+          </div>
+        )}
       </div>
 
       <div style={{ padding: '8px 16px', borderBottom: '1px solid #eee', background: '#f8f9fa' }}>

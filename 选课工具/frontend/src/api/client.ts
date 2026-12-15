@@ -464,6 +464,16 @@ export interface PlanSettings {
   stress_weights: StressWeights
   my_major: string
   my_grade: string
+  campus: string
+  expected_credits: number
+  expected_course_count: number
+  required_courses: string[]
+  preferred_tags: string[]
+  avoid_tags: string[]
+  interest_directions: string[]
+  disinterest_directions: string[]
+  extra_notes: string
+  campus_transfer_minutes: number
 }
 
 export type PlanItemSource = 'catalog' | 'schedule' | 'manual'
@@ -478,6 +488,9 @@ export interface PlanItem {
   campus: string
   classroom: string
   department: string
+  course_category: string
+  course_category2: string
+  course_property: string
   restriction: string
   selection_mode: string
   week_desc: string
@@ -492,6 +505,7 @@ export interface PlanItem {
   selectable: boolean
   select_reasons: string[]
   forced: boolean
+  prefab: boolean
 }
 
 export interface PlanItemEligibility {
@@ -556,6 +570,22 @@ export interface PlanAnalysis {
   conflicts: PlanConflict[]
   items: PlanItemEligibility[]
   notes: string[]
+}
+
+// ── 一键选课只读预检（任务 007 s5）──────────────────────────
+// 预检端点只读：不写计划、不调用任何真实选课端点。
+
+export interface SelectPreflightItem {
+  course_code: string
+  seq_code: string
+  name: string
+  reasons: string[]
+}
+
+export interface SelectPreflightResult {
+  candidates: SelectPreflightItem[]
+  skipped: SelectPreflightItem[]
+  failed: SelectPreflightItem[]
 }
 
 export interface EnsureDefaultResult {
@@ -641,7 +671,7 @@ export function patchPlanItem(
   planId: string,
   courseCode: string,
   seqCode: string,
-  patch: { locked?: boolean; required?: boolean; forced?: boolean },
+  patch: { locked?: boolean; required?: boolean; forced?: boolean; prefab?: boolean },
 ): Promise<ApiResponse<Plan>> {
   return request<ApiResponse<Plan>>(planItemPath(planId, courseCode, seqCode), {
     method: 'PATCH',
@@ -662,6 +692,13 @@ export function updatePlanSettings(value: PlanSettings): Promise<ApiResponse<Pla
 
 export function fetchPlanAnalysis(planId: string): Promise<ApiResponse<PlanAnalysis>> {
   return request<ApiResponse<PlanAnalysis>>(`${planPath(planId)}/analysis`)
+}
+
+/** 一键选课只读预检：返回候选/跳过/失败清单，不提交任何选课。 */
+export function fetchPlanSelectPreflight(
+  planId: string,
+): Promise<ApiResponse<SelectPreflightResult>> {
+  return request<ApiResponse<SelectPreflightResult>>(`${planPath(planId)}/select-preflight`)
 }
 
 // ── 计划版本历史（任务 006 s2）────────────────────────────────

@@ -81,6 +81,13 @@
 
 - `patch_item` 增加 `forced` 参数，可更新/清除课程项的强制标记。
 
+## 任务 007 s1（基本要求与预制课程）
+
+- `default_settings` 填充全部基本要求新增字段（校区、预期学分/课程量、必选课程、希望/规避词条、兴趣方向、额外注意事项、换校区用时）。
+- `_normalize_settings` 兼容旧设置 JSON：先把默认设置与原始字典合并再校验，缺失的新字段取默认值，用户显式填写（含空值）保持原值。
+- `patch_item` 支持可选 `prefab`，用于切换预制标记。
+- `ensure_default_plan` 生成的「当前课表」保留全部真实课表课程；由 `schedule_course_to_item` 把含「必修」的课程标记为 `prefab=true`，不在此处过滤。
+
 ## 任务 006 s2（计划版本历史）
 
 - 状态结构新增 `history`；`_parse_state` 对历史做宽松校验，`_serialize_state` 输出历史。

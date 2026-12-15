@@ -17,6 +17,7 @@
 - `PATCH /plans/{plan_id}/items/{course_code}/{seq_code}` — 更新 locked/required
 - `GET /plans/{plan_id}/analysis` — 计划分析（确定性蒙特卡洛，线程池执行）
 - `POST /plans/{plan_id}/preview` — 只读预览加课影响（任务 006 s1）
+- `GET /plans/{plan_id}/select-preflight` — 一键选课只读预检（任务 007 s4）
 - `POST /plans/{plan_id}/items/batch` — 批量加课 / `replace` 全量替换
 - `POST /plans/{plan_id}/items/remove-batch` — 批量删课
 - `POST /plans/{plan_id}/items/replace` — 用一门课程替换另一门
@@ -77,6 +78,12 @@
 - 优化 `apply=true` 不写回计划，结果 `applied=false` 并在 `notes` 说明依赖 s2 版本历史。
 - 新增函数：`preview_plan_item`、`batch_plan_items`、`batch_remove_plan_items`、`replace_plan_item`、`get_plan_metrics`、`optimize_plan`。
 
+## 任务 007 s1（预制课程）
+
+- `create_plan` 在 `from_schedule=true` 时只带入 `prefab=true` 的课表课程（真实课表中含「必修」的课程）；「当前课表」预置仍保留全部课程。
+- `patch_plan_item` 支持并透传 `prefab`；「没有可更新字段」校验同时覆盖 `prefab`。
+- 计划详情、批量与 patch 响应中的 `PlanItem` 自动携带 `course_property` 与 `prefab`。
+
 ## 任务 006 追加（计划版本历史，s2）
 
 - 新增 `list_plan_versions`：计划不存在 404，否则返回 `PlanVersionSummary` 列表。
@@ -86,4 +93,10 @@
 ## 被依赖
 
 <!-- 无已知消费者 -->
+
+## 任务 007 s4（一键选课只读预检端点）
+
+- 新增 `GET /plans/{plan_id}/select-preflight`（函数 `select_preflight`），声明在动态计划详情
+  路由之前。需登录：未登录 401；计划不存在 404；真实课表获取失败 502；成功返回统一包装。
+- 端点只转调 `tools.select_preflight`，不写计划、不调用 `/courses/select*` 或任何真实选课端点。
 

@@ -112,7 +112,7 @@ def _now_iso() -> str:
 
 
 def default_settings() -> PlanSettings:
-    """由 config 构造默认设置（12 节作息 + 阈值 + 压力权重）。"""
+    """由 config 构造默认设置（作息 + 内部阈值 + 基本要求默认值）。"""
     periods = [PeriodTime(**p) for p in settings.default_period_times]
     weights = StressWeights(**settings.default_stress_weights)
     return PlanSettings(
@@ -120,13 +120,26 @@ def default_settings() -> PlanSettings:
         sleep_wash_minutes=settings.default_sleep_wash_minutes,
         nap_sufficient_minutes=settings.default_nap_sufficient_minutes,
         stress_weights=weights,
+        campus_transfer_minutes=settings.default_campus_transfer_minutes,
+        required_courses=list(settings.default_required_courses),
+        preferred_tags=list(settings.default_preferred_tags),
+        avoid_tags=list(settings.default_avoid_tags),
+        interest_directions=list(settings.default_interest_directions),
+        disinterest_directions=list(settings.default_disinterest_directions),
+        extra_notes=settings.default_extra_notes,
     )
 
 
 def _normalize_settings(raw) -> PlanSettings:
+    """兼容旧设置 JSON：缺失的新字段由默认设置补齐，用户显式填写保持原值。"""
     if not raw:
         return default_settings()
-    value = PlanSettings.model_validate(raw)
+    if isinstance(raw, dict):
+        merged = default_settings().model_dump(mode="python")
+        merged.update(raw)
+        value = PlanSettings.model_validate(merged)
+    else:
+        value = PlanSettings.model_validate(raw)
     if not value.periods:
         value = value.model_copy(
             update={"periods": default_settings().periods}
@@ -608,6 +621,7 @@ async def patch_item(
     locked: Optional[bool] = None,
     required: Optional[bool] = None,
     forced: Optional[bool] = None,
+    prefab: Optional[bool] = None,
     source: str = "manual",
     label: str = "",
 ) -> Plan:
@@ -629,6 +643,8 @@ async def patch_item(
             item.required = required
         if forced is not None:
             item.forced = forced
+        if prefab is not None:
+            item.prefab = prefab
         plan.updated_at = _now_iso()
         _record_version(state, plan, source, label or f"更新课程 {ident}")
         await _save_state_unlocked(client_id, state)

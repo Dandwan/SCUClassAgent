@@ -226,7 +226,13 @@ class StressWeights(BaseModel):
 
 
 class PlanSettings(BaseModel):
-    """模拟课表设置。periods 为空时由存储层填充配置中的 12 节默认作息。"""
+    """模拟课表设置。periods 为空时由存储层填充配置中的 12 节默认作息。
+
+    任务 007 s1 增加「基本要求」字段，均带默认值以兼容旧设置 JSON：
+    专业、年级、校区、预期学分、预计课程量、必选课程名、希望/规避词条、
+    兴趣/不感兴趣方向、额外注意事项与换校区用时。睡眠/午觉/压力权重仍保留，
+    作为分析引擎的内部默认值。
+    """
     periods: List[PeriodTime] = Field(
         default_factory=list, description="12 节起止钟点"
     )
@@ -241,6 +247,32 @@ class PlanSettings(BaseModel):
     )
     my_major: str = Field("", max_length=100, description="用户专业，用于资格判定")
     my_grade: str = Field("", max_length=20, description="用户年级，用于提示")
+    campus: str = Field("", max_length=50, description="用户所在校区")
+    expected_credits: float = Field(0.0, ge=0, description="预期学分（计划级目标）")
+    expected_course_count: int = Field(
+        0, ge=0, description="预计课程量（计划级目标）"
+    )
+    required_courses: List[str] = Field(
+        default_factory=list, description="必选课程名（如英语、体育）"
+    )
+    preferred_tags: List[str] = Field(
+        default_factory=list, description="希望选择的课程类型词条"
+    )
+    avoid_tags: List[str] = Field(
+        default_factory=list, description="希望规避的课程类型词条"
+    )
+    interest_directions: List[str] = Field(
+        default_factory=list, description="感兴趣的方向词条"
+    )
+    disinterest_directions: List[str] = Field(
+        default_factory=list, description="不感兴趣的方向词条"
+    )
+    extra_notes: str = Field(
+        "", max_length=2000, description="额外注意事项（用户偏好，非系统指令）"
+    )
+    campus_transfer_minutes: int = Field(
+        30, ge=0, description="换校区所需时间（分钟）"
+    )
 
     @field_validator("periods")
     @classmethod
@@ -268,6 +300,7 @@ class PlanItem(BaseModel):
     department: str = Field("", description="开课院系")
     course_category: str = Field("", description="课程类别名称")
     course_category2: str = Field("", description="二级课程类别名称")
+    course_property: str = Field("", description="课程属性（如必修/选修）")
     restriction: str = Field("", description="选课限制说明")
     selection_mode: str = Field("", description="选课方式（直选式/志愿式）")
     week_desc: str = Field("", description="原始周次描述")
@@ -288,6 +321,9 @@ class PlanItem(BaseModel):
         default_factory=list, description="不可选/软提示原因"
     )
     forced: bool = Field(False, description="是否强制加入（跳过资格判定）")
+    prefab: bool = Field(
+        False, description="是否预制课程（新建计划从课表预置时只带入预制项）"
+    )
 
 
 class PlanItemEligibility(BaseModel):
@@ -412,10 +448,40 @@ class PlanItemAddRequest(BaseModel):
 
 
 class PlanItemPatchRequest(BaseModel):
-    """更新计划课程项（锁定/必选/强制）请求"""
+    """更新计划课程项（锁定/必选/强制/预制）请求"""
     locked: Optional[bool] = Field(None, description="是否锁定")
     required: Optional[bool] = Field(None, description="是否必选")
     forced: Optional[bool] = Field(None, description="是否强制加入（可撤销）")
+    prefab: Optional[bool] = Field(None, description="是否预制课程")
+
+
+# ── 一键选课只读预检（任务 007 s4）──────────────────────────
+# 预检只读：不写计划、不调用任何真实选课端点。
+
+
+class SelectPreflightItem(BaseModel):
+    """预检清单中的一门课程（候选/跳过/失败共用逐门原因）"""
+
+    course_code: str = Field(..., description="课程号")
+    seq_code: str = Field("", description="课序号")
+    name: str = Field("", description="课程名")
+    reasons: List[str] = Field(
+        default_factory=list, description="该门课程在预检中的可读原因（已去重）"
+    )
+
+
+class SelectPreflightResult(BaseModel):
+    """一键选课只读预检结果：候选、已跳过与失败三组可读清单"""
+
+    candidates: List[SelectPreflightItem] = Field(
+        default_factory=list, description="可提交的候选课程"
+    )
+    skipped: List[SelectPreflightItem] = Field(
+        default_factory=list, description="已在当前真实课表中、按课程号跳过的课程"
+    )
+    failed: List[SelectPreflightItem] = Field(
+        default_factory=list, description="资格不符或时间冲突的课程"
+    )
 
 
 # ── 通用工具层（任务 006 s1）─────────────────────────────────

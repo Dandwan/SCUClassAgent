@@ -35,6 +35,7 @@ from pydantic import BaseModel, Field
 
 from ai import providers
 from ai.crypto import CryptoError
+from ai.prompt import build_system_prompt
 from ai.providers import ActiveProvider
 from config import settings
 from models.schemas import (
@@ -123,6 +124,8 @@ class Conversation:
     conversation_id: str
     messages: List[dict] = field(default_factory=list)
     active_plan_id: Optional[str] = None
+    # 会话开始时按 client_id 注入的系统提示词（含基本要求）；空时回退配置默认。
+    system_prompt: str = ""
     pending: Optional[PendingQuestion] = None
     recent_tool_results: List[dict] = field(default_factory=list)
     updated_at: float = field(default_factory=time.time)
@@ -898,9 +901,27 @@ def _finish_turn(conversation: Conversation) -> None:
     conversation.updated_at = time.time()
 
 
+async def _resolve_system_prompt(client_id: str) -> str:
+    """读取当前 client 的计划设置并构造系统提示词。
+
+    设置读取失败时回退到配置中的原提示词，不阻塞对话。
+    """
+    try:
+        plan_settings = await store.get_settings(client_id)
+        return build_system_prompt(
+            plan_settings, base_prompt=settings.ai_system_prompt
+        )
+    except Exception as exc:  # pragma: no cover - 存储异常兜底
+        logger.warning("Failed to load plan settings for AI prompt: %s", exc)
+        return settings.ai_system_prompt
+
+
 def _build_payload(provider: ActiveProvider, conversation: Conversation) -> dict:
     messages: List[dict] = [
-        {"role": "system", "content": settings.ai_system_prompt}
+        {
+            "role": "system",
+            "content": conversation.system_prompt or settings.ai_system_prompt,
+        }
     ]
     messages.extend(
         _trim_history(
@@ -1261,6 +1282,9 @@ async def start_chat(
 
     conversation.messages.append({"role": "user", "content": text})
     conversation.updated_at = time.time()
+
+    # 会话开始时按 client_id 读取计划设置并注入基本要求；失败时回退原提示词。
+    conversation.system_prompt = await _resolve_system_prompt(client_id)
 
     try:
         provider = await _active_provider(client_id)

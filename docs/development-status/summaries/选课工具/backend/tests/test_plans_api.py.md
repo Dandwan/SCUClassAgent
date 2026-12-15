@@ -34,6 +34,17 @@
 - 新增 `test_settings_change_updates_plan_detail_eligibility`：改专业后 GET 计划详情资格同步更新。
 - 新增 `test_forced_can_be_revoked`：PATCH `forced=false` 清除强制，分析概率回到 0。
 
+## 任务 007 s1（预制课程）
+
+- 设置端点断言新字段默认值（`campus_transfer_minutes=30`、必选课程含英语、额外注意事项含候选课表约定）。
+- 新增 `test_create_from_schedule_only_takes_prefab_items`：`from_schedule=true` 时只带入 `prefab=true` 的课程。
+- patch 用例补充 `prefab` 透传断言。
+
+## 任务 007 s2（资格判定放宽）
+
+- `test_settings_change_updates_plan_detail_eligibility` 更新：改专业后课程仍
+  `selectable=true`，只出现「专业限制提示」软提示，与新的两层判定一致。
+
 ## 被依赖
 
 <!-- 无已知消费者 -->

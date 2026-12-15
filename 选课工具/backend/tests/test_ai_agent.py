@@ -22,6 +22,7 @@ from config import settings
 from models.schemas import (
     CourseInfo,
     OptimizeRequest,
+    PlanSettings,
     TimeSlot,
 )
 from plans import tools as plans_tools
@@ -181,6 +182,78 @@ class TestAgentLoop(AgentBase):
         self.assertIsNotNone(conversation)
         self.assertEqual(conversation.messages[0], {"role": "user", "content": "你好"})
         self.assertEqual(conversation.messages[-1]["role"], "assistant")
+
+    async def test_basic_requirements_are_injected_into_system_prompt(self):
+        await store.save_settings(
+            CID,
+            PlanSettings(
+                my_major="计算机科学与技术",
+                campus="江安校区",
+                expected_credits=20,
+                required_courses=["英语"],
+                preferred_tags=["给分高"],
+                avoid_tags=["早八"],
+                extra_notes="希望不要太满。",
+            ),
+        )
+        captured = {}
+
+        def capture_stream(provider, payload):
+            captured["payload"] = payload
+
+            async def generator():
+                yield {"type": "content", "text": "好的"}
+                yield {"type": "finish", "reason": "stop"}
+
+            return generator()
+
+        with mock.patch("ai.agent._stream_chat", new=capture_stream):
+            await _collect(agent.start_chat(CID, "conv-requirements", "你好"))
+
+        system = captured["payload"]["messages"][0]
+        self.assertEqual(system["role"], "system")
+        for expected in (
+            "计算机科学与技术",
+            "江安校区",
+            "英语",
+            "给分高",
+            "早八",
+            "希望不要太满。",
+            "候选课表",
+            "只有「可选目录课余量不足」与「计划内时间冲突」是硬事实",
+            "force",
+        ):
+            self.assertIn(expected, system["content"])
+
+    async def test_settings_read_failure_falls_back_to_default_prompt(self):
+        captured = {}
+
+        def capture_stream(provider, payload):
+            captured["payload"] = payload
+
+            async def generator():
+                yield {"type": "content", "text": "好的"}
+                yield {"type": "finish", "reason": "stop"}
+
+            return generator()
+
+        with mock.patch(
+            "ai.agent.store.get_settings",
+            new=mock.AsyncMock(side_effect=RuntimeError("boom")),
+        ):
+            with mock.patch("ai.agent._stream_chat", new=capture_stream):
+                events = await _collect(
+                    agent.start_chat(CID, "conv-fallback", "你好")
+                )
+
+        self.assertEqual(_names(events)[-1], "done")
+        conversation = agent.get_conversation(CID, "conv-fallback")
+        self.assertEqual(conversation.system_prompt, settings.ai_system_prompt)
+        self.assertNotIn("USER_PREFERENCES", conversation.system_prompt)
+        self.assertEqual(
+            captured["payload"]["messages"][0]["content"],
+            settings.ai_system_prompt,
+        )
 
     async def test_multiple_tool_calls_and_accumulated_arguments(self):
         # 第一轮同时调用 plan_list 与 plan_create；plan_create 参数分两片到达。

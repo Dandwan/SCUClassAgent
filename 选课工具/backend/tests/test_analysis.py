@@ -241,12 +241,12 @@ class TestTimeWindows(unittest.TestCase):
     def test_lunch_and_dinner_and_overnight(self):
         result = self._build()
         day_one = result.days[0]
-        # 默认作息：4 节 11:40 结束，5 节 14:00 开始 → 140 分钟
-        self.assertEqual(day_one.lunch_window_minutes, 140)
-        # 8 节 17:40 结束，9 节 19:00 开始 → 80 分钟
-        self.assertEqual(day_one.dinner_window_minutes, 80)
-        # 12 节 22:30 结束，次日 1 节 08:00 开始 → 570 - 540 = 30 分钟
-        self.assertEqual(day_one.overnight_free_minutes, 30)
+        # 默认作息：4 节 11:55 结束，5 节 13:50 开始 → 115 分钟
+        self.assertEqual(day_one.lunch_window_minutes, 115)
+        # 8 节 17:30 结束，9 节 17:40 开始 → 10 分钟
+        self.assertEqual(day_one.dinner_window_minutes, 10)
+        # 12 节 21:55 结束，次日 1 节 08:15 开始 → 620 - 540 = 80 分钟
+        self.assertEqual(day_one.overnight_free_minutes, 80)
         self.assertEqual(day_one.nap_sufficient_probability, 1.0)
 
     def test_window_none_when_one_end_missing(self):

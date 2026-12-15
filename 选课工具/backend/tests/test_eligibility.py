@@ -45,13 +45,13 @@ class TestMajorRestriction(unittest.TestCase):
         self.assertTrue(selectable)
         self.assertFalse(any("专业限制" in r for r in reasons))
 
-    def test_mismatched_major_is_ineligible(self):
+    def test_mismatched_major_is_only_a_hint(self):
         item = make_item(restriction="仅限计算机科学与技术专业学生")
         selectable, reasons = evaluate_item(
             item, [], PlanSettings(my_major="数学与应用数学")
         )
-        self.assertFalse(selectable)
-        self.assertTrue(any("专业限制" in r for r in reasons))
+        self.assertTrue(selectable)
+        self.assertTrue(any("专业限制提示" in r for r in reasons))
 
     def test_missing_major_is_only_a_hint(self):
         item = make_item(restriction="仅限计算机科学与技术专业学生")
@@ -97,6 +97,134 @@ class TestConflict(unittest.TestCase):
         second = make_item(course_code="B", weeks=[3, 4], time_slots=[TimeSlot(weekday=2, start_period=3, duration=2)])
         selectable, _ = evaluate_item(second, [first, second], PlanSettings())
         self.assertTrue(selectable)
+
+
+class TestSoftHints(unittest.TestCase):
+    """软提示只解释偏好，不改变 selectable。"""
+
+    def test_campus_mismatch_is_a_hint(self):
+        item = make_item(campus="望江校区")
+        selectable, reasons = evaluate_item(
+            item, [], PlanSettings(campus="江安校区")
+        )
+        self.assertTrue(selectable)
+        self.assertTrue(any("校区提示" in r for r in reasons))
+
+    def test_same_campus_matches_preferred_hint(self):
+        item = make_item(campus="江安校区")
+        selectable, reasons = evaluate_item(
+            item,
+            [],
+            PlanSettings(campus="江安校区", preferred_tags=["本校区"]),
+        )
+        self.assertTrue(selectable)
+        self.assertTrue(any("符合希望：本校区" in r for r in reasons))
+
+    def test_missing_campus_does_not_fabricate_hint(self):
+        item = make_item(campus="江安校区")
+        selectable, reasons = evaluate_item(item, [], PlanSettings(campus=""))
+        self.assertTrue(selectable)
+        self.assertFalse(any("校区" in r for r in reasons))
+
+    def test_avoid_early_class_uses_periods_one_to_two(self):
+        item = make_item(time_slots=[TimeSlot(weekday=1, start_period=2, duration=2)])
+        selectable, reasons = evaluate_item(
+            item, [], PlanSettings(avoid_tags=["早八"])
+        )
+        self.assertTrue(selectable)
+        self.assertTrue(any("早八" in r for r in reasons))
+
+    def test_avoid_evening_class_uses_periods_nine_to_twelve(self):
+        item = make_item(time_slots=[TimeSlot(weekday=3, start_period=11, duration=2)])
+        selectable, reasons = evaluate_item(
+            item, [], PlanSettings(avoid_tags=["晚课"])
+        )
+        self.assertTrue(selectable)
+        self.assertTrue(any("晚课" in r for r in reasons))
+
+    def test_required_course_name_matches_name_and_category(self):
+        item = make_item(name="大学英语（综合）")
+        selectable, reasons = evaluate_item(
+            item, [], PlanSettings(required_courses=["英语", "体育"])
+        )
+        self.assertTrue(selectable)
+        self.assertTrue(any("命中必选课程：英语" in r for r in reasons))
+        self.assertFalse(any("体育" in r for r in reasons))
+
+    def test_interest_direction_matches_department_or_category(self):
+        item = make_item(course_category="人工智能")
+        selectable, reasons = evaluate_item(
+            item, [], PlanSettings(interest_directions=["人工智能"])
+        )
+        self.assertTrue(selectable)
+        self.assertTrue(any("命中兴趣方向：人工智能" in r for r in reasons))
+
+    def test_undeterminable_avoid_tag_does_not_fabricate(self):
+        item = make_item(name="普通课程", course_category="通识")
+        selectable, reasons = evaluate_item(
+            item, [], PlanSettings(avoid_tags=["给分低", "作业多"])
+        )
+        self.assertTrue(selectable)
+        self.assertFalse(any("规避偏好" in r for r in reasons))
+
+    def test_hints_are_deduplicated_and_ordered(self):
+        item = make_item(name="水课导论", course_category="水课")
+        selectable, reasons = evaluate_item(
+            item,
+            [],
+            PlanSettings(
+                required_courses=["水课", "水课"],
+                preferred_tags=["水课", "水课"],
+                interest_directions=["水课"],
+            ),
+        )
+        self.assertTrue(selectable)
+        self.assertEqual(reasons.count("符合希望：水课"), 1)
+        self.assertEqual(reasons.count("命中必选课程：水课"), 1)
+        self.assertEqual(reasons.count("命中兴趣方向：水课"), 1)
+        self.assertLess(
+            reasons.index("命中必选课程：水课"),
+            reasons.index("符合希望：水课"),
+        )
+
+
+class TestHardFactsOnly(unittest.TestCase):
+    """只有余量与时间冲突会让 selectable=false。"""
+
+    def test_major_mismatch_does_not_block_when_hard_facts_pass(self):
+        item = make_item(
+            restriction="仅限计算机科学与技术专业学生",
+            remaining=5,
+        )
+        selectable, reasons = evaluate_item(
+            item, [], PlanSettings(my_major="数学与应用数学")
+        )
+        self.assertTrue(selectable)
+        self.assertTrue(any("专业限制提示" in r for r in reasons))
+
+    def test_remaining_is_still_hard(self):
+        item = make_item(restriction="仅限计算机科学与技术专业", remaining=0)
+        selectable, reasons = evaluate_item(
+            item, [], PlanSettings(my_major="数学与应用数学")
+        )
+        self.assertFalse(selectable)
+        self.assertTrue(any("课余量" in r for r in reasons))
+        self.assertTrue(any("专业限制提示" in r for r in reasons))
+
+    def test_conflict_is_still_hard(self):
+        first = make_item(
+            course_code="A",
+            time_slots=[TimeSlot(weekday=2, start_period=3, duration=2)],
+        )
+        second = make_item(
+            course_code="B",
+            time_slots=[TimeSlot(weekday=2, start_period=4, duration=2)],
+        )
+        selectable, reasons = evaluate_item(
+            second, [first, second], PlanSettings()
+        )
+        self.assertFalse(selectable)
+        self.assertTrue(any("时间冲突" in r for r in reasons))
 
 
 class TestForceAnalysis(unittest.TestCase):
