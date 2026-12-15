@@ -28,3 +28,8 @@
 
 - 新增 `test_ineligible_requires_force`：不可选返回 422；`force=true` 成功并记录 `forced/selectable/reasons`；未知课程即使 force 仍 422。
 - 原 CRUD 用例的课程补 `capacity/remaining`，避免被资格判定拦截。
+
+## 审查修复（s5）
+
+- 新增 `test_settings_change_updates_plan_detail_eligibility`：改专业后 GET 计划详情资格同步更新。
+- 新增 `test_forced_can_be_revoked`：PATCH `forced=false` 清除强制，分析概率回到 0。

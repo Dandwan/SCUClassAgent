@@ -60,3 +60,7 @@
 - `_normalize_settings(raw)` — 空 periods 填默认、按节次排序
 - `_unique_schedule_items(courses)` — 真实课表按课程去重后转 PlanItem
 - `_write_atomic(path, payload)` / `_read_text(path)` / `_quarantine(path)` — 线程池 IO 原语
+
+## 审查修复（s5）
+
+- `patch_item` 增加 `forced` 参数，可更新/清除课程项的强制标记。

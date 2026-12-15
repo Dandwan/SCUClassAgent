@@ -55,3 +55,7 @@ Pydantic 数据模型定义。为所有 API 响应提供结构化数据模型。
 - `PlanSettings` 增加 `my_major`、`my_grade`。
 - `PlanItem` 增加 `department`、`restriction`、`selection_mode`、`selectable`、`select_reasons`、`forced`。
 - 新增 `PlanItemEligibility`；`PlanAnalysis` 增加 `items`；`PlanItemAddRequest` 增加 `force`。
+
+## 审查修复（s5）
+
+- `PlanItemPatchRequest` 增加 `forced: Optional[bool]`，支持撤销强制加入。

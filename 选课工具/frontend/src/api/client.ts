@@ -641,7 +641,7 @@ export function patchPlanItem(
   planId: string,
   courseCode: string,
   seqCode: string,
-  patch: { locked?: boolean; required?: boolean },
+  patch: { locked?: boolean; required?: boolean; forced?: boolean },
 ): Promise<ApiResponse<Plan>> {
   return request<ApiResponse<Plan>>(planItemPath(planId, courseCode, seqCode), {
     method: 'PATCH',

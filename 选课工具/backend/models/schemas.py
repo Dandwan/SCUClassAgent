@@ -410,6 +410,7 @@ class PlanItemAddRequest(BaseModel):
 
 
 class PlanItemPatchRequest(BaseModel):
-    """更新计划课程项（锁定/必选）请求"""
+    """更新计划课程项（锁定/必选/强制）请求"""
     locked: Optional[bool] = Field(None, description="是否锁定")
     required: Optional[bool] = Field(None, description="是否必选")
+    forced: Optional[bool] = Field(None, description="是否强制加入（可撤销）")

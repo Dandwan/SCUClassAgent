@@ -16,3 +16,7 @@
 - `plans/eligibility.py` — `evaluate_item`
 - `plans/analysis.py` — `analyze_plan`
 - `models/schemas.py` — 构造 `PlanItem`、`PlanSettings`、`Plan`
+
+## 审查修复（s5）
+
+- 新增年级软提示测试：`my_grade` 不匹配 → 提示且仍可选；未设置年级 → 提示未校验。

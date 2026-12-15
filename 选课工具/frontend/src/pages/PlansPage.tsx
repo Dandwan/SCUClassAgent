@@ -479,7 +479,7 @@ export default function PlansPage() {
     )
   }
 
-  const handleToggleItem = (item: PlanItem, field: 'locked' | 'required') => {
+  const handleToggleItem = (item: PlanItem, field: 'locked' | 'required' | 'forced') => {
     if (!selectedPlanId) return
     patchItemMutation.mutate(
       {
@@ -708,6 +708,16 @@ export default function PlansPage() {
                 />
                 必选
               </label>
+              {item.forced && (
+                <button
+                  style={BUTTON_GHOST}
+                  onClick={() => handleToggleItem(item, 'forced')}
+                  disabled={patchItemMutation.isPending}
+                  title="取消强制加入，恢复按当前设置评估资格"
+                >
+                  取消强制
+                </button>
+              )}
               <button
                 style={BUTTON_DANGER}
                 onClick={() => handleRemoveItem(item)}

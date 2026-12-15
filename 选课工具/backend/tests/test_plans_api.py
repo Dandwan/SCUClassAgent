@@ -271,6 +271,85 @@ class TestPlanItemsApi(PlansApiTestBase):
             )
             self.assertEqual(unknown.status_code, 422)
 
+    def test_settings_change_updates_plan_detail_eligibility(self):
+        plan = self.create_plan()
+        plan_id = plan["id"]
+        restricted = PlanItem(
+            course_code="REST01",
+            seq_code="01",
+            name="受限课",
+            capacity=10,
+            remaining=5,
+            source="catalog",
+            restriction="仅限计算机科学与技术专业",
+        )
+        with patch(
+            "routers.plans.resolve_plan_item",
+            new=AsyncMock(return_value=restricted),
+        ):
+            added = self.client.post(
+                f"/api/plans/{plan_id}/items",
+                json={"course_code": "REST01", "seq_code": "01"},
+                headers=HEADERS_A,
+            )
+            self.assertEqual(added.status_code, 200, added.text)
+
+        settings_data = self.client.get(
+            "/api/plans/settings", headers=HEADERS_A
+        ).json()["data"]
+        settings_data["my_major"] = "数学与应用数学"
+        saved = self.client.put(
+            "/api/plans/settings", json=settings_data, headers=HEADERS_A
+        )
+        self.assertEqual(saved.status_code, 200, saved.text)
+
+        detail = self.client.get(f"/api/plans/{plan_id}", headers=HEADERS_A)
+        self.assertEqual(detail.status_code, 200)
+        saved_item = detail.json()["data"]["items"][0]
+        self.assertFalse(saved_item["selectable"])
+        self.assertTrue(saved_item["select_reasons"])
+
+    def test_forced_can_be_revoked(self):
+        plan = self.create_plan()
+        plan_id = plan["id"]
+        full = PlanItem(
+            course_code="FULL01",
+            seq_code="01",
+            name="已满课程",
+            capacity=10,
+            remaining=0,
+            source="catalog",
+        )
+        with patch(
+            "routers.plans.resolve_plan_item",
+            new=AsyncMock(return_value=full),
+        ):
+            forced = self.client.post(
+                f"/api/plans/{plan_id}/items",
+                json={"course_code": "FULL01", "seq_code": "01", "force": True},
+                headers=HEADERS_A,
+            )
+            self.assertEqual(forced.status_code, 200, forced.text)
+            self.assertTrue(forced.json()["data"]["items"][0]["forced"])
+
+            revoked = self.client.patch(
+                f"/api/plans/{plan_id}/items/FULL01/01",
+                json={"forced": False},
+                headers=HEADERS_A,
+            )
+            self.assertEqual(revoked.status_code, 200, revoked.text)
+            item = revoked.json()["data"]["items"][0]
+            self.assertFalse(item["forced"])
+            self.assertFalse(item["selectable"])
+
+            analysis = self.client.get(
+                f"/api/plans/{plan_id}/analysis", headers=HEADERS_A
+            )
+            self.assertEqual(analysis.status_code, 200, analysis.text)
+            self.assertEqual(
+                analysis.json()["data"]["items"][0]["probability"], 0.0
+            )
+
     def test_add_item_to_missing_plan(self):
         with patch(
             "routers.plans.resolve_plan_item",

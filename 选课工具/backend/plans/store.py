@@ -388,6 +388,7 @@ async def patch_item(
     seq_code: str,
     locked: Optional[bool] = None,
     required: Optional[bool] = None,
+    forced: Optional[bool] = None,
 ) -> Plan:
     async with _lock_for(client_id):
         state = await _load_state_unlocked(client_id)
@@ -404,6 +405,8 @@ async def patch_item(
             item.locked = locked
         if required is not None:
             item.required = required
+        if forced is not None:
+            item.forced = forced
         plan.updated_at = _now_iso()
         await _save_state_unlocked(client_id, state)
         return plan

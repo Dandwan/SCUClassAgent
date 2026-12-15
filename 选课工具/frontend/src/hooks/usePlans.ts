@@ -165,7 +165,7 @@ export function usePatchPlanItem() {
       planId: string
       courseCode: string
       seqCode: string
-      patch: { locked?: boolean; required?: boolean }
+      patch: { locked?: boolean; required?: boolean; forced?: boolean }
     }) =>
       unwrap(
         await patchPlanItem(vars.planId, vars.courseCode, vars.seqCode, vars.patch),

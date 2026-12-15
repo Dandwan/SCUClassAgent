@@ -41,3 +41,7 @@
 ## 任务 005 追加（资格/强选）
 
 - `useAddPlanItem` 的变量支持 `force`，透传到 `addPlanItem`。
+
+## 审查修复（s5）
+
+- `usePatchPlanItem` 的 patch 类型增加 `forced`。

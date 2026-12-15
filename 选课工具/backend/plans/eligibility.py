@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Dict, List, Sequence, Set, Tuple
 
 from models.schemas import PlanItem, PlanSettings, PlanItemEligibility
@@ -90,6 +91,22 @@ def _major_reasons(item: PlanItem, settings: PlanSettings) -> Tuple[bool, List[s
     return False, [f"专业限制：{text}"]
 
 
+_GRADE_PATTERN = re.compile(r"\d{2,4}\s*级|年级")
+
+
+def _grade_reasons(item: PlanItem, settings: PlanSettings) -> List[str]:
+    """年级只作软提示，不改变可选性，避免误判。"""
+    text = (item.restriction or "").strip()
+    if not text or not _GRADE_PATTERN.search(text):
+        return []
+    grade = (settings.my_grade or "").strip()
+    if not grade:
+        return [f"未设置年级，年级限制未校验：{text}"]
+    if grade in text:
+        return []
+    return [f"年级限制提示：{text}"]
+
+
 def evaluate_item(
     item: PlanItem,
     items: Sequence[PlanItem],
@@ -113,6 +130,8 @@ def evaluate_item(
     if conflict_reasons:
         selectable = False
         reasons.extend(conflict_reasons)
+
+    reasons.extend(_grade_reasons(item, settings))
 
     if item.selection_mode == "志愿式":
         reasons.append("志愿式选课：需抽签/志愿录取")

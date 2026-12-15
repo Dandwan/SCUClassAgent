@@ -68,6 +68,22 @@ class TestMajorRestriction(unittest.TestCase):
         self.assertTrue(any("限制说明" in r for r in reasons))
 
 
+class TestGradeHint(unittest.TestCase):
+    def test_grade_mismatch_is_only_a_hint(self):
+        item = make_item(restriction="仅限2024级学生")
+        selectable, reasons = evaluate_item(
+            item, [], PlanSettings(my_grade="2023")
+        )
+        self.assertTrue(selectable)
+        self.assertTrue(any("年级限制提示" in r for r in reasons))
+
+    def test_missing_grade_reports_unchecked(self):
+        item = make_item(restriction="仅限2024级学生")
+        selectable, reasons = evaluate_item(item, [], PlanSettings(my_grade=""))
+        self.assertTrue(selectable)
+        self.assertTrue(any("未设置年级" in r for r in reasons))
+
+
 class TestConflict(unittest.TestCase):
     def test_overlapping_slots_are_ineligible(self):
         first = make_item(course_code="A", time_slots=[TimeSlot(weekday=2, start_period=3, duration=2)])

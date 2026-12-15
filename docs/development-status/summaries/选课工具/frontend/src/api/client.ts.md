@@ -63,3 +63,7 @@ API 客户端模块。封装所有后端 API 调用：登录/代理、课表、�
 
 - `PlanSettings` 增加 `my_major`、`my_grade`；`PlanItem` 增加 `department`、`restriction`、`selection_mode`、`selectable`、`select_reasons`、`forced`。
 - 新增 `PlanItemEligibility`；`PlanAnalysis` 增加 `items`；`addPlanItem` 增加 `force`；导出 `ApiError` 供 UI 识别 422。
+
+## 审查修复（s5）
+
+- `patchPlanItem` 的 patch 类型增加 `forced`。

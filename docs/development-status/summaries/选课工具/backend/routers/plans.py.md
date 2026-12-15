@@ -54,3 +54,8 @@
 
 - `POST /plans/{id}/items` 支持 `force`：未强制且不可选返回 422 并列出原因；强制仍要求课程存在。
 - 加课时调用 `eligibility.evaluate_item`，把资格与原因写入 `PlanItem`。
+
+## 审查修复（s5）
+
+- 新增 `_with_current_eligibility(plan, client_id)`：所有返回 Plan 的端点按当前设置重算资格，保证计划详情与分析一致。
+- PATCH 课程项支持 `forced`，可撤销强制；校验至少一个可更新字段。

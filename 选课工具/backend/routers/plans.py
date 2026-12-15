@@ -21,6 +21,7 @@ from starlette.concurrency import run_in_threadpool
 
 from config import settings
 from models.schemas import (
+    Plan,
     PlanCreateRequest,
     PlanItemAddRequest,
     PlanItemPatchRequest,
@@ -30,7 +31,7 @@ from models.schemas import (
 from plans import store
 from plans.analysis import analyze_plan
 from plans.course_resolver import resolve_plan_item, schedule_items
-from plans.eligibility import evaluate_item
+from plans.eligibility import apply_eligibility, evaluate_item
 from proxy.session import client_manager, is_logged_in
 
 logger = logging.getLogger(__name__)
@@ -49,6 +50,13 @@ def _error(status_code: int, message: str) -> JSONResponse:
 
 def _ok(data):
     return {"success": True, "data": data}
+
+
+async def _with_current_eligibility(plan: Plan, client_id: str) -> Plan:
+    """按当前设置重新评估资格，保证计划详情与分析结果一致（不落盘）。"""
+    current = await store.get_settings(client_id)
+    apply_eligibility(plan.items, current)
+    return plan
 
 
 async def _get_logged_in_client(request: Request):
@@ -84,7 +92,7 @@ async def create_plan(request: Request, body: PlanCreateRequest):
             return _error(502, "课表数据获取失败，教务系统暂时无法访问")
 
     plan = await store.create_plan(client_id, body.name, items)
-    return _ok(plan)
+    return _ok(await _with_current_eligibility(plan, client_id))
 
 
 @router.post("/plans/ensure-default")
@@ -93,6 +101,8 @@ async def ensure_default_plan(request: Request):
     client_id = store.get_client_id(request)
     client = await _get_logged_in_client(request)
     created, plan = await store.ensure_default_plan(client_id, client)
+    if plan is not None:
+        await _with_current_eligibility(plan, client_id)
     return _ok({"created": created, "plan": plan})
 
 
@@ -112,10 +122,11 @@ async def update_plan_settings(request: Request, body: PlanSettings):
 @router.get("/plans/{plan_id}")
 async def get_plan(request: Request, plan_id: str):
     """返回单个计划详情。"""
-    plan = await store.get_plan(store.get_client_id(request), plan_id)
+    client_id = store.get_client_id(request)
+    plan = await store.get_plan(client_id, plan_id)
     if plan is None:
         return _error(404, "计划不存在")
-    return _ok(plan)
+    return _ok(await _with_current_eligibility(plan, client_id))
 
 
 @router.get("/plans/{plan_id}/analysis")
@@ -167,10 +178,11 @@ async def delete_plan(request: Request, plan_id: str):
 @router.post("/plans/{plan_id}/duplicate")
 async def duplicate_plan(request: Request, plan_id: str):
     """复制计划。"""
-    plan = await store.duplicate_plan(store.get_client_id(request), plan_id)
+    client_id = store.get_client_id(request)
+    plan = await store.duplicate_plan(client_id, plan_id)
     if plan is None:
         return _error(404, "计划不存在")
-    return _ok(plan)
+    return _ok(await _with_current_eligibility(plan, client_id))
 
 
 # ── 课程项 ───────────────────────────────────────────────────
@@ -224,7 +236,7 @@ async def add_plan_item(
         return _error(409, "课程已在计划中")
     except store.PlanNotFoundError:
         return _error(404, "计划不存在")
-    return _ok(updated)
+    return _ok(await _with_current_eligibility(updated, client_id))
 
 
 @router.delete("/plans/{plan_id}/items/{course_code}/{seq_code}")
@@ -232,15 +244,16 @@ async def remove_plan_item(
     request: Request, plan_id: str, course_code: str, seq_code: str
 ):
     """从计划移除课程项。"""
+    client_id = store.get_client_id(request)
     try:
         plan = await store.remove_item(
-            store.get_client_id(request), plan_id, course_code, seq_code
+            client_id, plan_id, course_code, seq_code
         )
     except store.PlanNotFoundError:
         return _error(404, "计划不存在")
     except store.ItemNotFoundError:
         return _error(404, "课程不在计划中")
-    return _ok(plan)
+    return _ok(await _with_current_eligibility(plan, client_id))
 
 
 @router.patch("/plans/{plan_id}/items/{course_code}/{seq_code}")
@@ -251,21 +264,23 @@ async def patch_plan_item(
     seq_code: str,
     body: PlanItemPatchRequest,
 ):
-    """更新课程项的锁定/必选状态。"""
-    if body.locked is None and body.required is None:
+    """更新课程项的锁定/必选/强制状态。"""
+    if body.locked is None and body.required is None and body.forced is None:
         return _error(400, "没有可更新的字段")
 
+    client_id = store.get_client_id(request)
     try:
         plan = await store.patch_item(
-            store.get_client_id(request),
+            client_id,
             plan_id,
             course_code,
             seq_code,
             locked=body.locked,
             required=body.required,
+            forced=body.forced,
         )
     except store.PlanNotFoundError:
         return _error(404, "计划不存在")
     except store.ItemNotFoundError:
         return _error(404, "课程不在计划中")
-    return _ok(plan)
+    return _ok(await _with_current_eligibility(plan, client_id))

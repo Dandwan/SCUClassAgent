@@ -30,3 +30,7 @@
 - `apply_eligibility(items, settings)` — 就地写入每门课资格字段
 - `build_eligibility(items, settings, probabilities)` — 构造 `PlanItemEligibility` 列表
 - `_conflict_reasons` / `_remaining_reasons` / `_major_reasons` — 分类判定
+
+## 审查修复（s5）
+
+- 新增 `_grade_reasons`：`restriction` 含年级语义时，按 `my_grade` 给出软提示（未设置/不匹配），不改变可选性。
