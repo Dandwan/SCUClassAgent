@@ -1,0 +1,233 @@
+# 实现路线：任务 006 一次任务、六阶段完成全部 AI 选课目标。
+task = "006-AI选课工具与对话"
+
+# 通用背景（每个阶段独立上下文，先读提案）：
+#   提案：docs/development-status/tasks/006-AI选课工具与对话/proposal.md
+#   项目：/home/dandwan/Projects/SCUClass/选课工具（FastAPI + React 19 + TS + Vite）
+#   硬边界：AI 永不执行真实选课/退课/抢课；工具表不含 select/grab。
+#   密钥：只加密落盘，GET 不回显，日志/文档/提交不得出现明文；测试 Key 仅环境变量。
+#   文档：摘要/知识/报告只经 omd edit，用当前阶段令牌；不手工 git commit。
+
+[[stages]]
+id = "s1"
+title = "通用工具层：约束查询、派生指标、只读预览、批量操作与优化器"
+
+instruction = """
+先完整阅读提案 §1–§7 与 §10，严格按 §3 的「P0 · 通用工具层」实施。不要为任何单一测试场景写专用接口。
+
+产出：
+1. `backend/models/schemas.py` 追加 CourseQuery、DayMetrics/PlanMetrics、PlanPreview、
+   批量请求、OptimizeConstraints/OptimizeRequest；不改既有字段语义。
+2. 新建 `backend/plans/metrics.py`：按当前设置与计划 items 计算逐日占用、
+   早课(1-2)数、晚课(9-12)数、最早/最晚节次、evening_free、free_day 与汇总。
+3. 新建 `backend/plans/optimizer.py`：通用确定性优化器，硬约束含 forbidden_periods、
+   max_early、max_late、学分上下限、周次/节次冲突；类别/关键词/热度代理按权重打分；
+   贪心+剪枝，说明非全局最优；apply 时走版本化写入（版本历史由 s2 提供，本阶段可先调用预留接口或暂时 apply=false）。
+4. 新建 `backend/plans/tools.py`：search_courses（复用 scraper + 本地过滤）、
+   preview_add（只读）、add/remove/replace/patch 批量、plan 查询/分析/指标/优化；
+   供后续 Agent 复用，纯服务层。
+5. `backend/routers/plans.py` 追加预览、批量、指标、优化端点；继续保证资格一致性。
+6. 新建 tests/test_metrics.py、test_optimizer.py；补充 tools/端点测试。
+
+验证：`cd 选课工具/backend && python -m unittest discover -s tests -v` 全绿。
+摘要：经 omd edit 更新新增/修改源码摘要并 commit。
+边界：本阶段不做版本历史、不接 LLM、不改前端；不实现「晚上没课」等专用端点。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s2"
+title = "计划版本历史：全量快照、上限裁剪与回滚"
+
+instruction = """
+先阅读提案 §3「P0 · 计划版本历史」、§4、§6、§8。基于 s1 的 store 与 tools。
+
+产出：
+1. `backend/models/schemas.py` 追加 PlanVersionSummary/PlanVersionDetail；计划详情不返回完整 history。
+2. `backend/plans/store.py`：
+   - 每次计划变更（create/rename/add/remove/patch/replace/restore，手动与 AI 均算）在同一
+     客户端锁内记录快照，带 source（manual/ai）、label、created_at；每计划最多 50 版，超限裁剪。
+   - 提供 list_versions、restore_version；恢复本身生成一条新版本。
+   - 快照与变更原子合并，禁止半写；损坏历史不影响计划主体。
+3. `backend/routers/plans.py` 追加 GET 版本列表、POST 回滚端点；回滚后返回计划
+   （继续按当前设置重算资格）。
+4. 新建 tests/test_plan_versions.py：覆盖每次变更生成版本、上限裁剪、回滚生成新版本、
+   并发/损坏场景；确认计划详情响应不含 history。
+
+验证：`cd 选课工具/backend && python -m unittest discover -s tests -v` 全绿。
+摘要：经 omd edit 更新 store/schemas/routers/plans 与测试摘要。
+边界：不做前端历史面板（s5）；不改分析语义。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s3"
+title = "AI 上游设置：多上游管理、Fernet 加密与本机主密钥"
+
+instruction = """
+先阅读提案 §3「P0 · AI 上游设置与加密」、§4、§6、§8。
+
+产出：
+1. `backend/requirements.txt` 增加 cryptography；`backend/config.py` 增加 AI 配置目录、
+   主密钥路径、上游存储文件、版本上限、Agent 轮次、对话历史上限、系统提示词，均可环境变量覆盖。
+2. 新建 `backend/ai/__init__.py`、`crypto.py`：首次生成本机主密钥文件（目录 0700、文件 0600），
+   Fernet 加解密；解密失败/权限异常明确报错；日志不打印明文。
+3. 新建 `backend/ai/providers.py`：按 client_id 隔离的多上游 JSON 存储（项目外），
+   CRUD + activate（单 active）；对外模型只含 has_api_key，永不返回明文/密文；
+   原子写 + 每 client 锁；提供 get_active_provider。
+4. 新建 `backend/routers/ai.py`：providers CRUD、activate、test（最小 chat/tools 探测，
+   不记录 Key）；统一 {success,data,error}；DELETE active 后允许无 active。
+5. `backend/main.py` 挂载 ai.router。
+6. 新建 tests/test_ai_crypto.py、test_ai_providers.py。
+
+验证：`cd 选课工具/backend && python -m unittest discover -s tests -v` 全绿；
+人工检查主密钥权限与响应脱敏。
+摘要：经 omd edit 更新相关摘要与规范/模块设计。
+边界：本阶段不做 Agent 循环（s4）与前端设置页（s5）。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s4"
+title = "后端 Agent 循环：原生 tools、SSE 流式与 askUser 暂停恢复"
+
+instruction = """
+先阅读提案 §3「P0 · 后端 Agent 循环与 askUser」、§4、§6、§8。基于 s1/s2/s3。
+
+产出：
+1. 新建 `backend/ai/agent.py`：
+   - OpenAI 兼容 httpx 异步流式 chat/completions，仅原生 tools；
+   - 工具注册表严格白名单：课程检索/详情、计划 CRUD/批量/替换/批量 patch、计划查询/分析/指标/优化、
+     版本列表/回滚、ask_user；不得出现 select/grab；
+   - 工具结果裁剪、历史截断、最大轮次；系统提示词明确只操作模拟计划、缺信息先 ask_user；
+   - ask_user：保存 pending tool_call 与会话状态，发 ask_user 事件后暂停；answer 端点恢复；
+     discuss=true 时关闭问题并作为普通用户消息继续；重复/并发回答 409；
+   - 上游未配置/未启用/不支持 tools/401/429/超时 → 可读错误，不泄漏 Key。
+2. `backend/routers/ai.py` 追加 SSE chat、conversations answer、reset；事件 start/delta/
+   tool_call/tool_result/ask_user/done/error；用 StreamingResponse 手写 SSE，不新增依赖。
+3. 新建 tests/test_ai_agent.py：mock 流式响应，覆盖普通回复、多工具、最大轮次、
+   ask_user 暂停/回答/聊聊、无上游、不支持 tools；断言注册表无 select/grab、输出无 Key。
+
+验证：`cd 选课工具/backend && python -m unittest discover -s tests -v` 全绿。
+摘要：经 omd edit 更新 agent/router 摘要与架构/模块设计/规范。
+边界：不做前端侧边栏（s5）；仅原生 tools，不做 JSON 降级。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s5"
+title = "前端：全局 AI 侧边栏、askUser 卡片、设置页与版本历史面板"
+
+instruction = """
+先阅读提案 §3「P1 · 全局 AI 侧边栏」、§4、§6、§8。基于 s2/s3/s4 的契约。
+
+产出：
+1. `frontend/src/api/client.ts`：AI 上游 CRUD/test、SSE 聊天客户端（fetch + ReadableStream
+   解析 text/event-stream）、askUser 回答、会话重置；类型齐全。
+2. 新建 `frontend/src/hooks/useAi.ts`：上游 query/mutation；聊天状态机处理
+   start/delta/tool_call/tool_result/ask_user/done/error；不保存 API Key 到前端持久层。
+3. 新建 `frontend/src/components/AiSidebar.tsx`：全局右侧抽屉，Layout 挂载；
+   显示 AI 当前计划（只读，可跳转 /plans）；消息、流式、工具卡、askUser 卡片
+   （选项可多选、自由输入、「聊聊这一点」）、清空会话、未配置上游跳设置。
+4. 新建 `frontend/src/pages/SettingsPage.tsx`：多上游列表/新增/编辑/删除/启用/测试连接；
+   Key 输入后不回显；说明加密保存与测试 Key 不得提交。
+5. `App.tsx` 新增受保护 /settings；`Layout.tsx` 导航与侧边栏挂载。
+6. `hooks/usePlans.ts` + `pages/PlansPage.tsx` 增加版本历史列表与回滚。
+7. 不引入新依赖/UI 框架，沿用内联样式。
+
+验证：`npm run build` 通过；`npm run lint` 0 error；尽量启动验证侧边栏/设置页/askUser 卡片。
+摘要：经 omd edit 更新前端摘要与模块设计。
+边界：不改后端；不实现真实选课。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s6"
+title = "端到端验收、真实模型测试、可用性报告与收尾提交"
+
+instruction = """
+本阶段由主控亲自执行（含 sub_repo）。先读提案 §3 P2、§4、§8、§9、§10。
+
+产出：
+1. 全量验证：后端 unittest、前端 build/lint。
+2. 真实模型 E2E（Key 仅从环境变量 DEEPSEEK_API_KEY 读取，禁止写入文件/日志/提交）：
+   - 晚上没课、最少早八、有趣代理、强选不可选、版本回滚、askUser 暂停/回答；
+   - 脚本放 /tmp 或测试目录，输出中的 Key 全打码；若环境变量缺失则记录遗留。
+3. 全新上下文 subagent 实际操作全局侧边栏与工具，产出可用性报告（目标可达性、缺口、歧义）。
+4. 安全扫描：仓库 grep 已知 Key 前缀与 `sk-`；确认无明文；工具注册表断言无 select/grab。
+5. 经 omd edit 更新摘要/知识/报告（含 T1–T10 结果与遗留）。
+6. 不手工 commit；由 sub_repo 门禁提交，答案 `.`。
+
+边界：不新增功能；发现缺陷只做最小修复并记录；不 push/reset/checkout。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+  [[stages.gates]]
+  id = "g4"
+  preset = "sub_repo"
