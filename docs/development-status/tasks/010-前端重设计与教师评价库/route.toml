@@ -1,0 +1,340 @@
+# 实现路线的阶段与门禁。由规划 agent 填写，编排器校验后注册。
+
+task = "010-前端重设计与教师评价库"
+
+[[stages]]
+id = "s1"
+title = "设计系统、布局壳与 AI 侧栏"
+instruction = """
+先读提案 §1、§3、§4、§6，以及 Demo 的 `index.html`、`styles.css`、`app.js`（位于 `/tmp/scu-frontend-redesign/`）。
+
+本阶段只做前端基础壳与全局 AI 侧栏，不改各页面业务内容：
+1. 重写 `frontend/src/index.css`（设计 token、reset、字体、共享按钮/标签/卡片类）与 `frontend/src/App.css`（移除 Vite 模板），新增 `frontend/src/styles/layout.css` 与 `frontend/src/styles/pages.css`，在 `main.tsx` 引入。颜色、间距、圆角、阴影、响应式断点以 Demo 为准。
+2. 重做 `Layout.tsx`：新顶栏（品牌、概览/可选课程/我的课表/模拟课表/评价库/设置、打开教务处、AI 助手、退出登录、抢课状态栏）；打开教务处保留现有 `window.open` 行为。AI 侧栏桌面端参与布局并挤压页面内容（参考 Demo 的 `body.ai-open .app { margin-right: 420px }` 等价实现），≤900px 改为覆盖；开关状态写入 `localStorage`、默认打开、刷新保持。保留退出登录与 `GrabTaskBar`。
+3. 重做 `AiSidebar.tsx` 视觉与布局：桌面端不再 fixed 覆盖；保留消息流、工具卡、askUser、清空会话、停止流式。发送按钮按真实状态变化：无启用上游时显示「设置 API」，点击跳转 `/settings` 并定位 AI 上游页签；基本要求未填写时显示「填写基本信息」，点击展开基本要求栏且不改变原 summary 折叠行为；两者就绪才显示「发送」。基本要求是否填写用 `PlanSettings.my_major`、`my_grade`、`campus` 均非空判断；上游用 `useAiProviders` 的启用项判断。
+4. `BasicRequirementsForm.tsx` 与 `ChipEditor.tsx` 改用新样式类，保留字段、默认值、保存合并、保存反馈与错误提示。
+5. `GrabTaskBar.tsx` 按新顶栏样式重做，保留轮询、详情与验证码入口。
+6. `App.tsx` 增加 `/ratings` 路由；先创建 `pages/RatingsPage.tsx` 占位页（使用新页面样式，写明评价库将在后续阶段接入），保持登录守卫。除占位页外不改其他页面。
+7. 更新本阶段修改文件的摘要；运行 `cd frontend && npm run build && npm run lint`。
+
+边界：不改后端，不改登录页/课程页/计划页/设置页业务内容，不引入新依赖，不把页面样式继续写内联。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s2"
+title = "可选课程页：瘦高课程卡与共享课程详情"
+instruction = """
+先读提案 §3、§4、§6 与 Demo 的课程卡、筛选条、课程详情抽屉（`/tmp/scu-frontend-redesign/index.html`、`styles.css`、`app.js`），并参考现有 `CoursesPage.tsx`、`CourseCard.tsx`、`FilterBar.tsx`。
+
+本阶段重做可选课程页，必须保留全部现有能力：
+1. `CoursesPage.tsx`：新 toolbar（搜索、模式 Tab、院系/类别/校区筛选、仅有余量、隐藏冲突、重置）、课程卡网格、分页、全量同步、余量刷新；保留选课、批量选课、抢课、验证码、目标计划下拉、「＋模拟课表」与不可选强选确认。
+2. `CourseCard.tsx`：瘦高卡片；课程名、课程号/班号/教师、学分、考核、类别、时间（节次+钟点）、校区/教学楼/教室、周次、余量/概率、铺满卡宽的 7×12 周内时段小课表。小课表显示本课程（类别色）、当前已选的其他课程（浅绿）、冲突（红色描边，只标冲突格，不填满整块）；已选/冲突状态要有徽标、禁用按钮与计数提示。卡片可点开共享课程详情。
+3. `FilterBar.tsx`：新筛选条，保留原有回调与级联重置；不丢专业/关键词联想等既有能力。
+4. 新增 `frontend/src/components/CourseDetailDrawer.tsx`：课程基本信息、时间、地点、名额/概率、选课限制、底部选课/加入模拟课表；预留评价段落（本阶段先显示「评价数据接入中」占位，后续阶段替换）。
+5. 新建页面样式追加到 `styles/pages.css`；保持 1440/1024/390 无横向溢出。
+6. 评价徽标与教师名点击本阶段不做，留给评价集成阶段。
+7. 更新摘要；运行 `npm run build` 与 `npm run lint`。
+
+边界：不改登录/计划/设置页；不改后端；不删除任何选课/抢课/批量/验证码逻辑；不引入新依赖。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s3"
+title = "概览与我的课表"
+instruction = """
+先读提案 §3、§6 与 Demo 的概览、课表页（`/tmp/scu-frontend-redesign/`），参考现有 `DashboardPage.tsx`、`SchedulePage.tsx`、`ScheduleGrid.tsx`。
+
+1. `DashboardPage.tsx`：重做统计卡（已选课程、总学分、余量、缓存状态）、本周课表预览、今日安排、快捷操作、数据状态；数据来自现有 `useSchedule`/`useCourses`/缓存，不写假数据。
+2. `SchedulePage.tsx`：新页头、周视图/列表视图切换、图例与课表卡片；保留现有视图切换。
+3. `ScheduleGrid.tsx`：新网格样式，课程块显示课程名与教室，保留冲突红色描边、来源/锁定标记等既有 props；点击课程打开 `CourseDetailDrawer`（由 s2 提供）。
+4. 样式追加到 `styles/pages.css`，保持响应式与 AI 挤压布局下可读。
+5. 更新摘要；运行 `npm run build` 与 `npm run lint`。
+
+边界：不改课程页/计划页/设置页；不改后端；不新增假数据或第三方依赖。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s4"
+title = "后端：计划周序列接口"
+instruction = """
+先读提案 §1、§3、§4、§6 与现有 `backend/plans/analysis.py`、`backend/models/schemas.py`、`backend/routers/plans.py`、`backend/tests/test_analysis.py`。
+
+实现统计图所需的只读周序列，不使用随机数：
+1. 新增 `backend/plans/series.py`：从计划项、`PlanSettings`、周次计算 day（all/1..7）× period（all/morning/afternoon/evening）× metric（stress/periods/full_probability）的每周值（周 1..max_week）。`all` 为各天/窗口平均值；`periods` 为期望节次；`stress` 复用分析引擎的压力权重与跨校区/连续节次口径；`full_probability` 用各时段覆盖概率的乘积近似。
+2. `backend/models/schemas.py` 增加序列响应模型；`backend/routers/plans.py` 增加只读 `GET /api/plans/{plan_id}/series`，需登录，不写计划。
+3. 新增 `backend/tests/test_plan_series.py`：日/时段/统计量、空计划、周次过滤、确定性、与压力公式一致性、无 NaN。
+4. 更新 `plans/series.py`、schemas、routers/plans、tests 摘要；在 `选课工具/backend` 运行相关 unittest。
+
+边界：不改前端；不改现有分析数值；不新增第三方依赖；不访问教务。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s5"
+title = "模拟课表页：双轴统计图与折叠详情"
+instruction = """
+先读提案 §3、§4、§6、Demo 模拟课表页与 s4 的 `/series` 接口，并参考现有 `PlansPage.tsx`、`hooks/usePlans.ts`、`api/client.ts`。
+
+1. `PlansPage.tsx` 按 Demo 重做：计划工具栏、汇总条、课表网格（冲突并排/红色描边）、一键选课、添加课程搜索、版本历史、默认折叠的每节课详情；保留计划 CRUD/复制/重命名/删除、添加课程强选、锁定/必选/预制、回滚、一键选课确认/验证码/进度/取消。
+2. 移除模拟课表页的分析设置表单；只读展示当前作息/换校区用时（设置页负责编辑）。
+3. 新增双轴统计图：选择日/时段/统计量添加曲线（最多 4 条、最多两类统计量），左右轴显示各自真实量程，折线/柱状切换，图例可删除，悬停显示每周原始值；数据来自 `/series`，空计划/无周次给出可读提示。
+4. `api/client.ts` 与 `hooks/usePlans.ts` 接入周序列类型与查询，计划/分析失效时同步失效。
+5. 样式追加到 `styles/pages.css`；更新摘要；`npm run build` 与 `npm run lint`。
+
+边界：不改评价相关；不改后端；不丢一键选课/版本能力；不引入图表库或新依赖。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s6"
+title = "设置页三页签与登录页"
+instruction = """
+先读提案 §3、§4、§6 与 Demo 的设置/登录页，参考现有 `SettingsPage.tsx`、`LoginPage.tsx`。
+
+1. `SettingsPage.tsx` 改为页签：AI 上游 / 模拟课表分析 / 评价数据。AI 上游保留现有 CRUD、启用、测试连接、Key 不回显；模拟课表分析迁移 12 节作息、换校区用时、睡眠/午觉阈值，保存时以服务端最新设置为底只覆盖本表单字段；评价数据页签先做状态/导入/开关/删除的占位骨架（后端接入阶段再补真实请求）。
+2. `LoginPage.tsx` 按 Demo 重做视觉（品牌区 + 登录卡、已保存账号工具栏、验证码、风险提示），完整保留 Shadow DOM 渲染、表单拦截、轮询、多账号自动填充/删除/清空逻辑。
+3. 样式追加到 `styles/pages.css`；更新摘要；`npm run build` 与 `npm run lint`。
+
+边界：不改 AI 侧栏/课程/计划页；不接评价后端；不破坏登录和设置保存合并；不新增依赖。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s7"
+title = "后端：评价数据加载、导入与状态"
+instruction = """
+先读 `teacher-rating/docs/integration-proposal.md` 第 0–3、6–8 节与提案 §3、§4、§6。
+
+实现评价数据核心，不接 AI、不接前端：
+1. `backend/config.py` 增加 `RATINGS_DIR`、`RATINGS_MAX_ZIP_MB`。
+2. 新增 `backend/ratings/normalize.py`：从 `teacher-rating/scripts/build_profiles.py` 移植 `norm_course_name`、`split_teachers`、`normalize_name`、`CACHE_DEPT_TO_STD`，规则保持一致。
+3. 新增 `backend/ratings/loader.py`：加载 manifest/teachers/courses/evaluations，校验 schema_version、sha256、行数，建索引；失败拒绝加载。
+4. 新增 `backend/ratings/store.py`：单例、懒加载、启用开关持久化到 `~/.config/scu-course-tool/ratings.json`、导入/删除、状态。
+5. 新增 `backend/routers/ratings.py`：status / import（multipart zip，大小限制、文件白名单、拒绝路径穿越/符号链接、校验、失败回滚、原子替换）/ toggle / delete。
+6. `backend/main.py` 注册路由；`backend/models/schemas.py` 增加状态与导入模型，不暴露原始文件。
+7. 新增 `backend/tests/test_ratings_normalize.py`、`test_ratings_loader.py`、`test_ratings_api.py`：正常/超大/损坏/路径穿越/缺文件/sha256 错误、启用开关、删除。测试目录与 zip 全部项目外临时目录。
+8. 更新摘要；运行相关 unittest。
+
+边界：不实现搜索/匹配/AI/前端；不把评价数据写入项目目录；不新增第三方依赖。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s8"
+title = "后端：评价匹配与查询接口"
+instruction = """
+先读 `teacher-rating/docs/integration-proposal.md` 第 3、5、6、8 节与 s7 完成后的代码。
+
+1. 新增 `backend/ratings/matcher.py`：严格按提案第 6 节实现教师/课程匹配（精确、同名消歧、体育前缀、teacher-exact/teacher-contain、教师匹配后 fuzzy）。不要引入高风险规则。
+2. `backend/routers/ratings.py` 增加 teachers 搜索、teacher detail（评价分页）、courses 搜索、course detail（评价分页）、resolve、resolve-batch；`key` 统一查询参数；详情不返回原始文件。
+3. `backend/models/schemas.py` 增加摘要/详情/解析模型；`resolve` 返回 teacher/course 摘要与匹配方法，不返回明细。
+4. 新增 `backend/tests/test_ratings_matcher.py`、扩展 `test_ratings_api.py`：吴永超/习近平、体育前缀、同名跨学院、无数据、批量解析、评价分页。
+5. 更新摘要；运行相关 unittest。
+
+边界：不接 AI/前端；不改选课端点；不新增依赖；数据未启用返回可读空结果而非异常。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s9"
+title = "前端：评价库页面与评价抽屉"
+instruction = """
+先读提案 §3、§4、§6、`teacher-rating/docs/integration-proposal.md` 第 4 节与 Demo 评价库页面/抽屉，参考现有 `api/client.ts`。
+
+1. `api/client.ts` 增加评价类型与 status/import/toggle/delete/search/detail/resolve/resolve-batch 函数；Key 不出现。
+2. 新增 `hooks/useRatings.ts`：状态、搜索、详情、批量解析查询与缓存；数据未启用不请求详情。
+3. 替换 `pages/RatingsPage.tsx` 占位：搜索框、教师/课程 Tab、数据状态、结果卡片、未导入引导、空状态；教师卡显示均分/评价数/点名摘要，课程卡显示均分/评价数/教师，课程不显示考勤。
+4. 新增 `components/RatingDrawer.tsx` 与 `components/RatingBadge.tsx`：教师/课程详情、分布、评价分页、教师/课程互相跳转；徽标无数据不渲染；复用现有抽屉/遮罩风格。
+5. 样式追加到 `styles/pages.css`；更新摘要；`npm run build` 与 `npm run lint`。
+
+边界：不改课程卡/课表/设置集成（下一阶段）；不改后端；不引入依赖。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s10"
+title = "前端：评价集成到课程卡、课表与设置"
+instruction = """
+先读提案 §3、§4、§6、`teacher-rating/docs/integration-proposal.md` 第 4 节与 s9 的 hooks/组件。
+
+1. `CourseCard.tsx`：课程名旁加评分徽标（无数据不渲染）；教师名改为可点击，打开教师评价抽屉；保留卡片点击进入课程详情。
+2. `CourseDetailDrawer.tsx`：加入评价摘要（课程均分、教师均分、评价数、查看入口），无数据/未启用时优雅降级。
+3. 课表课程块点击进入课程详情时能看到评价摘要（复用 CourseDetailDrawer）。
+4. `SettingsPage.tsx` 评价数据页签接真实 API：状态、统计、生成/导入时间、zip 上传、启用/停用、删除二次确认、错误提示；未导入状态可用。
+5. 课程列表按当前页批量调用 resolve-batch，按 `course_code+seq_code` 缓存；评价数据停用/删除后徽标与教师入口立即消失。
+6. 更新摘要；`npm run build` 与 `npm run lint`。
+
+边界：不改后端；不改 AI；不把考勤频率展示在课程上；不引入依赖。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s11"
+title = "AI：评价工具与提示词"
+instruction = """
+先读 `teacher-rating/docs/integration-proposal.md` 第 5 节、提案 §3、§4、§6 与 s8 的查询实现。
+
+1. `backend/ai/agent.py` 新增只读工具：search_teacher_ratings、get_teacher_rating、get_course_ratings、search_reviews；参数与返回按提案；数据未启用返回可读错误对象；工具结果裁剪。
+2. 工具注册表白名单继续自检不含 select/grab；新增工具必须有测试断言。
+3. `backend/ai/prompt.py` 加入简短评价库说明（枚举含义、无硬阈值、未导入时告知用户去设置页），不突破 `MAX_PROMPT_CHARS`；更新 `test_ai_prompt.py` / `test_ai_agent.py`。
+4. `search_courses` 描述提示模型在需要评分/点名时调用评价工具，但不自动附加评价摘要。
+5. 更新摘要；运行相关 unittest。
+
+边界：不改前端；不新增真实选课/抢课工具；不设硬阈值；不访问真实上游（测试 mock）。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s12"
+title = "全量回归、文档与提交"
+instruction = """
+只做收尾，不新增功能：
+1. 在 1440/1024/390 手工/Playwright 检查所有页面、AI 侧栏、弹层、评价导入与空状态、统计图、登录。
+2. 运行后端全套 unittest、前端 `npm run build` 与 `npm run lint`；测试目录与临时 zip 全在项目外。
+3. 更新架构、模块设计、规范、背景与相关摘要：新前端设计系统、AI 拖拽布局、计划周序列、评价库、AI 评价工具、设置页签。
+4. 写实现报告：逐项验证、与 Demo 的对照、遗留（前端无单测框架、真实评价 zip 未入库）、风险。
+5. 检查 `git status`，确认只有本任务文件、无测试残留、无评价原始数据、无 Demo 临时文件。
+6. 不手工 commit；由 sub_repo 门禁提交，答案填 `.`。
+
+边界：不在此阶段改业务逻辑；发现问题回到对应阶段修复。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+  [[stages.gates]]
+  id = "g4"
+  preset = "sub_repo"
