@@ -1,7 +1,13 @@
 {
+  "completed": 1797452009.4368472,
   "created": 1797414720.5523663,
+  "forced": {
+    "failed": 0,
+    "reason": "s1 的 g3 免越仅因任务 011 规划基线早于任务 012 的 Python→TS 迁移：缺失摘要清单全部是 012 已删除且摘要已不存在的 backend/scripts 文件，非 s1 文档缺失；s1–s7 实际改动的 TS 源码/测试摘要与稳定知识均已同步，其余 29 项门禁全部通过。",
+    "waived": 1
+  },
   "id": "011",
   "name": "课表分类恒定课表与启动引导",
   "registered": 1797443749.2319243,
-  "state": "implementing"
+  "state": "complete"
 }
