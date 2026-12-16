@@ -90,6 +90,45 @@
       ],
       "title": "提交规划产出"
     },
+    "S1": {
+      "at": 1797404187.4948661,
+      "results": [
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "materials_read",
+          "passed": true,
+          "question": "是否已消化审查材料？",
+          "type": "judge"
+        }
+      ],
+      "title": "审查材料加载"
+    },
+    "S2": {
+      "at": 1797404866.1598601,
+      "results": [
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "matches",
+          "passed": true,
+          "question": "实现是否符合原始提案的预期？",
+          "type": "choice"
+        },
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "gates_ok",
+          "passed": true,
+          "question": "是否不存在未通过或被越过的门禁？",
+          "type": "choice"
+        }
+      ],
+      "title": "判定是否需要补充"
+    },
     "s1": {
       "at": 1797380034.3572485,
       "results": [
@@ -188,6 +227,48 @@
         }
       ],
       "title": "AI：评价工具与提示词"
+    },
+    "s12": {
+      "at": 1797403772.0706542,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        },
+        {
+          "answer": ".",
+          "auto": false,
+          "explain": ".: SHA 2361a246f73c2d31010570a123f381efc190a25a，文件数 96",
+          "id": "g4",
+          "passed": true,
+          "question": "在哪个子仓库提交？",
+          "type": "text"
+        }
+      ],
+      "title": "全量回归、文档与提交"
     },
     "s2": {
       "at": 1797380806.0031683,
