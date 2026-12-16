@@ -95,6 +95,45 @@
       "results": [],
       "title": "收尾"
     },
+    "S1": {
+      "at": 1797442384.2791831,
+      "results": [
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "materials_read",
+          "passed": true,
+          "question": "是否已消化审查材料？",
+          "type": "judge"
+        }
+      ],
+      "title": "审查材料加载"
+    },
+    "S2": {
+      "at": 1797442437.617473,
+      "results": [
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "matches",
+          "passed": true,
+          "question": "实现是否符合原始提案的预期？",
+          "type": "choice"
+        },
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "gates_ok",
+          "passed": true,
+          "question": "是否不存在未通过或被越过的门禁？",
+          "type": "choice"
+        }
+      ],
+      "title": "判定是否需要补充"
+    },
     "s1": {
       "at": 1797420607.483595,
       "results": [
