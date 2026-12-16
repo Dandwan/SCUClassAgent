@@ -24,3 +24,8 @@ Electron 桌面壳 workspace 清单（任务 012 s10）：
 
 - `electron` / `electron-builder` — 桌面运行时与打包
 - `fastify` 等 — 内嵌服务（打包后 `build/server` 依赖此声明）
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

@@ -36,3 +36,8 @@
 ### 选项
 
 - `JwSessionManagerOptions.cookieDir / config / requestFn / now / baseUrl` — 测试注入临时目录、注入时钟与 mock 请求，不联网。
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

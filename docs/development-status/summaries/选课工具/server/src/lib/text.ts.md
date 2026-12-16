@@ -21,3 +21,8 @@
 
 - `decodeBuffer(buffer, contentType?)` / `decodeText` — 解码字节
 - `charsetFromContentType(header)` — 提取并归一化 charset
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

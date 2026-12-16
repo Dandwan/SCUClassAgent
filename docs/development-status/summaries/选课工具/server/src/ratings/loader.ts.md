@@ -36,3 +36,8 @@
 - `readManifest` / `loadFromDir`
 - `RatingsData` / `RatingsCounts`
 - `JsonObject`、类型守卫与取值辅助
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

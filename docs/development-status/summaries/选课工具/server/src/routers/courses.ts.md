@@ -40,3 +40,8 @@
 - `courseRoutes` — FastifyPluginAsync，接收 `{ manager?, cache?, filterOptions?, baseUrl? }`
 - `fetchTokenValue` / `fetchFajhh` / `extractSelectionResult` / `doSingleSelect`
 - 类型 `CourseSessionManager` / `CourseRoutesOptions`
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

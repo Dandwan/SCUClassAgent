@@ -19,16 +19,25 @@ function defaultSettings() {
 }
 
 describe("提示词内容", () => {
-  it("课表使用约定始终存在", () => {
+  it("三类课表约定与恒定只读始终存在", () => {
     const text = buildSystemPrompt(
       planSettingsSchema.parse({ extra_notes: "" }),
     );
-    expect(text).toContain("候选课表");
-    expect(text).toContain("临时展示课表");
-    expect(text).toContain("只是使用约定");
-    expect(text).toContain("plan_rename");
-    expect(text).toContain("plan_duplicate");
-    expect(text).toContain("plan_delete");
+    for (const expected of [
+      "恒定课表",
+      "临时课表",
+      "候选课表",
+      "对你完全只读",
+      "恒定课程",
+      "不可新增、删除、替换或修改",
+      "plan_set_kind",
+      "plan_cleanup_temporary",
+      "plan_rename",
+      "plan_duplicate",
+      "plan_delete",
+    ]) {
+      expect(text).toContain(expected);
+    }
   });
 
   it("包含硬/软资格判定说明", () => {

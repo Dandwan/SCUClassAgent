@@ -16,3 +16,8 @@ server 的构建配置。继承 `tsconfig.json`，把 `noEmit` 改为 false，`r
 
 - `rootDir` / `outDir` — `src` → `dist`
 - `exclude` — tests、vitest.config.ts
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

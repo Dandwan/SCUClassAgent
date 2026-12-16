@@ -32,3 +32,8 @@
 - `sequenceRatio`
 - `MatchResult`
 - `TEACHER_METHOD_*` / `COURSE_METHOD_*`
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

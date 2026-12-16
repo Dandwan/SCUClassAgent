@@ -30,3 +30,8 @@
 
 - `GrabTaskManager` / `GrabTask` / `cancellableDelay` / `grabRoutes`。
 - fake timers、可取消等待、验证码状态机、任务增删与 401/400/404 分支。
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

@@ -38,4 +38,5 @@
 
 ## 被依赖
 
-- `pages/RatingsPage.tsx`
+<!-- 无已知消费者 -->
+

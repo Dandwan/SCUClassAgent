@@ -2,19 +2,20 @@
 
 ## 功能
 
-计划工具服务层的 Vitest 用例（任务 012 s6），移植原 Python `tests/test_plan_tools.py` 的服务层部分：
+计划工具服务层的 Vitest 用例（任务 012 s6，任务 011 s2 增加恒定只读守卫）：
 
 - `searchCourses`：星期、节次范围、学分/余量、offset/limit 过滤与紧凑摘要字段。
 - `previewAdd`：冲突、加入后指标与无冲突可选。
 - 批量写操作：批量加课与重复、未登录、未知课程、不可选需 force、replace 全量替换、批量删课、替换单门、计划指标。
 - `selectPreflight`：跳过已选、与课表冲突、候选间冲突保留先出现者、空计划、余量不足、未登录。
+- 恒定只读守卫：恒定课表上的 AI 增/删/patch/替换/复制/改类型/优化均抛 `ConstantReadOnlyError`，手动来源仍可编辑；候选方案中恒定课程拒绝 AI 删除/patch/替换/整体替换；AI 加课命中恒定课表课程拒绝；AI 回滚涉及恒定课程拒绝而手动允许；优化写回保留恒定课程并给出 notes；临时清理只删临时方案。
 - 全部使用 `fs.mkdtemp(os.tmpdir())` 的临时 `PlanStore` 与注入的 mock 解析/课表函数，不访问真实教务。
 
 ## 关系
 
 ### 调用 / 引用
 
-- `选课工具/server/src/plans/tools.ts` — 被测服务层。
+- `选课工具/server/src/plans/tools.ts` — 被测服务层与 `ConstantReadOnlyError`。
 - `选课工具/server/src/plans/store.ts` — 临时目录存储。
 - `选课工具/server/src/models/schemas.ts` — 请求与计划项构造。
 
@@ -22,4 +23,9 @@
 
 ### 用例分组
 
-- 查询 / 预览 / 批量 / 指标 / 预检 / 错误语义
+- 查询 / 预览 / 批量 / 指标 / 预检 / 错误语义 / AI 恒定只读 / 临时清理
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

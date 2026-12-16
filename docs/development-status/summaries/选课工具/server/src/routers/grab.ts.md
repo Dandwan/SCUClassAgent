@@ -37,3 +37,8 @@
 - `grabRoutes` — FastifyPluginAsync，接收 `{ manager?, taskManager? }`，`onClose` 停止全部任务。
 - `cancellableDelay` — 可被 `AbortSignal` 取消的定时等待。
 - 类型 `GrabSessionManager` / `SingleSelectFn` / `FetchFajhhFn` / `GrabLogger` / `GrabTaskManagerOptions` / `GrabRoutesOptions`。
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

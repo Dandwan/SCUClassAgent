@@ -38,3 +38,8 @@
 - `parseTeacher` / `parseTeachingTime` / `parseInteger` / `mergeMultiSlotCourses`
 - `fetchCourseEnrollment` / `batchFetchEnrollments` / `getCachedPlanCode` / `resetCourseScraperState`
 - 类型 `CourseMode` / `ScraperClient` / `CourseScraperFilters` / `FetchAvailableCoursesOptions`
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

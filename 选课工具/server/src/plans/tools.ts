@@ -16,8 +16,13 @@
  */
 
 import type {
+  CleanupTemporaryResult,
+  ConstantPlanBootstrapResult,
+  ConstantPlanStatus,
+  ConstantPlanSyncResult,
   CourseInfo,
   CourseQuery,
+  EditablePlanKind,
   OptimizeConstraints,
   OptimizeRequest,
   OptimizeResult,
@@ -36,6 +41,7 @@ import type {
   SelectPreflightResult,
 } from "../models/schemas.js";
 import { analyzePlan as runAnalysis } from "./analysis.js";
+import { ConstantManager } from "./constant.js";
 import {
   courseToItem,
   resolvePlanItem as defaultResolvePlanItem,
@@ -78,6 +84,19 @@ export class CourseResolutionError extends Error {
   }
 }
 
+/**
+ * 恒定课表/课程对 Agent 只读。
+ *
+ * 所有 `source="ai"` 的写路径在触碰恒定课表或标记为恒定的课程项时抛出，
+ * 由 Agent 层转为可读的 `{ error }`，不产生未捕获异常。
+ */
+export class ConstantReadOnlyError extends Error {
+  constructor(message = "恒定课表仅用户可编辑") {
+    super(message);
+    this.name = "ConstantReadOnlyError";
+  }
+}
+
 /** 课程不可选且未强制加入。 */
 export class IneligibleItemError extends Error {
   readonly ident: string;
@@ -115,12 +134,16 @@ export interface PlanToolsDeps {
   resolvePlanItem?: ResolvePlanItemFn;
   scheduleItems?: ScheduleItemsFn;
   fetchAvailableCourses?: FetchAvailableCoursesFn;
+  /** 恒定课表生命周期管理器；默认用 store + scheduleItems 创建。 */
+  constantManager?: ConstantManager;
   logger?: { warn(message: string): void };
 }
 
 export interface WriteOptions {
   source?: PlanSource;
   label?: string;
+  /** 新建方案的类型；默认 candidate。恒定课表不由此路径创建。 */
+  kind?: EditablePlanKind;
 }
 
 // ── 内部帮助 ─────────────────────────────────────────────────
@@ -239,6 +262,7 @@ export class PlanTools {
   private readonly resolver: ResolvePlanItemFn;
   private readonly loadSchedule: ScheduleItemsFn;
   private readonly listCourses: FetchAvailableCoursesFn;
+  private readonly constants: ConstantManager;
 
   constructor(deps: PlanToolsDeps) {
     this.store = deps.store;
@@ -257,6 +281,47 @@ export class PlanTools {
       deps.fetchAvailableCourses ??
       ((client, options) =>
         defaultFetchAvailableCourses(client as ScraperClient, options));
+    this.constants =
+      deps.constantManager ??
+      new ConstantManager({ store: deps.store, scheduleItems: this.loadSchedule });
+  }
+
+  // ── 恒定只读守卫 ───────────────────────────────────────────
+
+  /**
+   * Agent 写权限统一守卫：
+   * - 非 AI 来源直接放行；
+   * - AI 不得写恒定课表；
+   * - AI 不得写标记为恒定的课程项。
+   */
+  private assertAiCanWrite(
+    plan: Plan,
+    source: PlanSource,
+    item?: PlanItem,
+  ): void {
+    if (source !== "ai") {
+      return;
+    }
+    if (plan.kind === "constant") {
+      throw new ConstantReadOnlyError("恒定课表仅用户可编辑");
+    }
+    if (item?.constant === true) {
+      throw new ConstantReadOnlyError("恒定课程仅用户可编辑");
+    }
+  }
+
+  private static itemKey(courseCode: string, seqCode: string): string {
+    return `${courseCode}\u0000${seqCode}`;
+  }
+
+  /** 读取恒定课表当前课程键集合（AI 写入时用于识别恒定课程）。 */
+  private async constantKeys(clientId: string): Promise<Set<string>> {
+    const plan = await this.store.getConstantPlan(clientId);
+    return new Set(
+      (plan?.items ?? []).map((item) =>
+        PlanTools.itemKey(item.course_code, item.seq_code),
+      ),
+    );
   }
 
   // ── 查询与预览 ─────────────────────────────────────────────
@@ -384,11 +449,19 @@ export class PlanTools {
     if (plan === null) {
       throw new PlanNotFoundError(planId);
     }
+    this.assertAiCanWrite(plan, source);
+    if (source === "ai" && replace && plan.items.some((item) => item.constant)) {
+      throw new ConstantReadOnlyError(
+        "计划中存在恒定课程，不能整体替换；恒定课程仅用户可编辑",
+      );
+    }
     if (client === null || client === undefined) {
       throw new LoginRequiredError("未登录，无法解析课程");
     }
 
     const settings = await this.store.getSettings(clientId);
+    const constantKeys =
+      source === "ai" ? await this.constantKeys(clientId) : new Set<string>();
     const resolved: PlanItem[] = [];
 
     for (const request of requests) {
@@ -432,6 +505,17 @@ export class PlanTools {
           identOf(request.course_code, request.seq_code),
         );
       }
+      if (
+        source === "ai" &&
+        (item.constant ||
+          constantKeys.has(
+            PlanTools.itemKey(item.course_code, item.seq_code),
+          ))
+      ) {
+        throw new ConstantReadOnlyError(
+          `课程 ${identOf(item.course_code, item.seq_code)} 属于恒定课表，恒定课程仅用户可编辑`,
+        );
+      }
 
       const base = replace ? [] : plan.items;
       const [selectable, reasons] = evaluateItem(
@@ -468,10 +552,12 @@ export class PlanTools {
     identifiers: readonly (readonly [string, string])[],
     options: WriteOptions = {},
   ): Promise<Plan> {
+    const source = options.source ?? "manual";
     const plan = await this.store.getPlan(clientId, planId);
     if (plan === null) {
       throw new PlanNotFoundError(planId);
     }
+    this.assertAiCanWrite(plan, source);
 
     const matched = identifiers.filter(([courseCode, seqCode]) =>
       plan.items.some((item) =>
@@ -481,11 +567,30 @@ export class PlanTools {
     if (matched.length === 0) {
       throw new ItemNotFoundError("批量删除未匹配任何课程");
     }
+    if (source === "ai") {
+      const blocked = plan.items.find(
+        (item) =>
+          item.constant &&
+          matched.some(([courseCode, seqCode]) =>
+            sameCourse(
+              courseCode,
+              seqCode,
+              item.course_code,
+              item.seq_code,
+            ),
+          ),
+      );
+      if (blocked !== undefined) {
+        throw new ConstantReadOnlyError(
+          `课程 ${identOf(blocked.course_code, blocked.seq_code)} 属于恒定课程，仅用户可编辑`,
+        );
+      }
+    }
     return this.store.removeItems(
       clientId,
       planId,
       matched,
-      options.source ?? "manual",
+      source,
       options.label ?? "",
     );
   }
@@ -500,10 +605,12 @@ export class PlanTools {
     options: WriteOptions & { client?: unknown | null } = {},
   ): Promise<Plan> {
     const client = options.client ?? null;
+    const source = options.source ?? "manual";
     const plan = await this.store.getPlan(clientId, planId);
     if (plan === null) {
       throw new PlanNotFoundError(planId);
     }
+    this.assertAiCanWrite(plan, source);
 
     const oldItem = plan.items.find((item) =>
       sameCourse(oldCourseCode, oldSeqCode, item.course_code, item.seq_code),
@@ -511,9 +618,12 @@ export class PlanTools {
     if (oldItem === undefined) {
       throw new ItemNotFoundError(identOf(oldCourseCode, oldSeqCode));
     }
+    this.assertAiCanWrite(plan, source, oldItem);
     if (client === null || client === undefined) {
       throw new LoginRequiredError("未登录，无法解析课程");
     }
+    const constantKeys =
+      source === "ai" ? await this.constantKeys(clientId) : new Set<string>();
 
     if (
       plan.items.some(
@@ -542,6 +652,15 @@ export class PlanTools {
         identOf(request.new_course_code, request.new_seq_code),
       );
     }
+    if (
+      source === "ai" &&
+      (newItem.constant ||
+        constantKeys.has(PlanTools.itemKey(newItem.course_code, newItem.seq_code)))
+    ) {
+      throw new ConstantReadOnlyError(
+        `课程 ${identOf(newItem.course_code, newItem.seq_code)} 属于恒定课表，恒定课程仅用户可编辑`,
+      );
+    }
 
     const settings = await this.store.getSettings(clientId);
     const others = plan.items.filter((item) => item !== oldItem);
@@ -562,7 +681,7 @@ export class PlanTools {
       oldCourseCode,
       oldSeqCode,
       newItem,
-      options.source ?? "manual",
+      source,
       options.label ?? "",
     );
   }
@@ -581,13 +700,28 @@ export class PlanTools {
     },
     options: WriteOptions = {},
   ): Promise<Plan> {
+    const source = options.source ?? "manual";
+    if (source === "ai") {
+      const plan = await this.store.getPlan(clientId, planId);
+      if (plan === null) {
+        throw new PlanNotFoundError(planId);
+      }
+      this.assertAiCanWrite(plan, source);
+      const item = plan.items.find((candidate) =>
+        sameCourse(courseCode, seqCode, candidate.course_code, candidate.seq_code),
+      );
+      if (item === undefined) {
+        throw new ItemNotFoundError(identOf(courseCode, seqCode));
+      }
+      this.assertAiCanWrite(plan, source, item);
+    }
     return this.store.patchItem(
       clientId,
       planId,
       courseCode,
       seqCode,
       patch,
-      options.source ?? "manual",
+      source,
       options.label ?? "",
     );
   }
@@ -602,6 +736,61 @@ export class PlanTools {
     return this.store.getPlan(clientId, planId);
   }
 
+  // ── 恒定课表 / 临时清理 / 类型修改 ─────────────────────────
+
+  getConstantSummary(clientId: string): Promise<PlanSummary | null> {
+    return this.store.getConstantSummary(clientId);
+  }
+
+  constantStatus(
+    clientId: string,
+    client: unknown | null,
+  ): Promise<ConstantPlanStatus> {
+    return this.constants.status(clientId, client);
+  }
+
+  bootstrapConstant(
+    clientId: string,
+    client: unknown | null,
+  ): Promise<ConstantPlanBootstrapResult> {
+    return this.constants.bootstrap(clientId, client);
+  }
+
+  syncConstant(
+    clientId: string,
+    client: unknown | null,
+  ): Promise<ConstantPlanSyncResult> {
+    return this.constants.sync(clientId, client);
+  }
+
+  /** 删除所有临时方案及其历史（只删 `kind=temporary`）。 */
+  cleanupTemporaryPlans(clientId: string): Promise<CleanupTemporaryResult> {
+    return this.store.cleanupTemporaryPlans(clientId);
+  }
+
+  /** 修改方案类型（仅临时⇄候选）；Agent 同样不得修改恒定课表。 */
+  async setPlanKind(
+    clientId: string,
+    planId: string,
+    kind: EditablePlanKind,
+    options: WriteOptions = {},
+  ): Promise<Plan | null> {
+    const source = options.source ?? "manual";
+    if (source === "ai") {
+      const plan = await this.store.getPlan(clientId, planId);
+      if (plan !== null) {
+        this.assertAiCanWrite(plan, source);
+      }
+    }
+    return this.store.setPlanKind(
+      clientId,
+      planId,
+      kind,
+      source,
+      options.label ?? "",
+    );
+  }
+
   createPlan(
     clientId: string,
     name: string,
@@ -614,18 +803,26 @@ export class PlanTools {
       items,
       options.source ?? "manual",
       options.label ?? "",
+      options.kind ?? "candidate",
     );
   }
 
-  duplicatePlan(
+  async duplicatePlan(
     clientId: string,
     planId: string,
     options: WriteOptions = {},
   ): Promise<Plan | null> {
+    const source = options.source ?? "manual";
+    if (source === "ai") {
+      const plan = await this.store.getPlan(clientId, planId);
+      if (plan !== null) {
+        this.assertAiCanWrite(plan, source);
+      }
+    }
     return this.store.duplicatePlan(
       clientId,
       planId,
-      options.source ?? "manual",
+      source,
       options.label ?? "",
     );
   }
@@ -681,13 +878,14 @@ export class PlanTools {
     if (plan === null) {
       throw new PlanNotFoundError(planId);
     }
+    this.assertAiCanWrite(plan, source);
     if (client === null || client === undefined) {
       throw new LoginRequiredError("未登录，无法获取候选课程");
     }
 
     const planSettings = await this.store.getSettings(clientId);
     const pinned = plan.items.filter(
-      (item) => item.locked || item.required || item.forced,
+      (item) => item.locked || item.required || item.forced || item.constant,
     );
     const pinnedIds = new Set(
       pinned.map((item) => identOf(item.course_code, item.seq_code)),
@@ -744,6 +942,10 @@ export class PlanTools {
       notes.push(
         `保留锁定/必选/强制课程 ${pinned.length} 门（不从优化候选中移除）`,
       );
+    }
+    const constantPinned = pinned.filter((item) => item.constant);
+    if (constantPinned.length > 0) {
+      notes.push(`保留恒定课程 ${constantPinned.length} 门（恒定课程不可修改）`);
     }
     if (skippedIneligible) {
       notes.push(`已排除 ${skippedIneligible} 门资格不符的候选课程`);
@@ -805,17 +1007,38 @@ export class PlanTools {
     return this.store.getVersion(clientId, planId, versionId);
   }
 
-  restoreVersion(
+  async restoreVersion(
     clientId: string,
     planId: string,
     versionId: string,
     options: WriteOptions = {},
   ): Promise<Plan> {
+    const source = options.source ?? "manual";
+    if (source === "ai") {
+      const plan = await this.store.getPlan(clientId, planId);
+      if (plan === null) {
+        throw new PlanNotFoundError(planId);
+      }
+      this.assertAiCanWrite(plan, source);
+      const version = await this.store.getVersion(
+        clientId,
+        planId,
+        versionId,
+      );
+      if (
+        plan.items.some((item) => item.constant) ||
+        version.plan.items.some((item) => item.constant)
+      ) {
+        throw new ConstantReadOnlyError(
+          "回滚涉及恒定课程，恒定课程仅用户可编辑",
+        );
+      }
+    }
     return this.store.restoreVersion(
       clientId,
       planId,
       versionId,
-      options.source ?? "manual",
+      source,
       options.label ?? "",
     );
   }

@@ -26,8 +26,10 @@ import {
   planSettingsSchema,
   planSchema,
   planVersionDetailSchema,
+  type EditablePlanKind,
   type Plan,
   type PlanItem,
+  type PlanKind,
   type PlanSettings,
   type PlanSummary,
   type PlanVersionDetail,
@@ -36,7 +38,19 @@ import {
 } from "../models/schemas.js";
 
 export const MAX_VERSIONS = settings.planVersionLimit;
-const DEFAULT_PLAN_NAME = "当前课表";
+/** 恒定课表的固定名称；同 client 只允许一张。 */
+export const CONSTANT_PLAN_NAME = "恒定课表";
+const KIND_PRIORITY: Record<PlanKind, number> = {
+  temporary: 0,
+  constant: 1,
+  candidate: 2,
+};
+
+/** 只减不增移除恒定课程的结果。 */
+export interface ConstantRemovalResult {
+  removed: PlanItem[];
+  plan: Plan | null;
+}
 
 // ── 错误类型 ─────────────────────────────────────────────────
 
@@ -385,12 +399,17 @@ export class PlanStore {
 
   // ── 计划 CRUD ─────────────────────────────────────────────
 
-  private buildPlan(name: string, items: readonly PlanItem[] = []): Plan {
+  private buildPlan(
+    name: string,
+    items: readonly PlanItem[] = [],
+    kind: PlanKind = "candidate",
+  ): Plan {
     const now = utcNowIso();
     return {
       id: uuidHex(),
       name,
-      items: items.slice(),
+      kind,
+      items: items.map((item) => structuredClone(item)),
       created_at: now,
       updated_at: now,
     };
@@ -400,6 +419,7 @@ export class PlanStore {
     return {
       id: plan.id,
       name: plan.name,
+      kind: plan.kind,
       item_count: plan.items.length,
       total_credit: roundTo(
         plan.items.reduce((total, item) => total + item.credit, 0),
@@ -407,6 +427,46 @@ export class PlanStore {
       ),
       updated_at: plan.updated_at,
     };
+  }
+
+  private static itemKey(courseCode: string, seqCode: string): string {
+    return `${courseCode}\u0000${seqCode}`;
+  }
+
+  /** 恒定课表课程键集合；无恒定课表时为空。 */
+  private constantKeys(state: PlanState): Set<string> {
+    const constant = state.plans.find((plan) => plan.kind === "constant");
+    return new Set(
+      (constant?.items ?? []).map((item) =>
+        PlanStore.itemKey(item.course_code, item.seq_code),
+      ),
+    );
+  }
+
+  /**
+   * 归一化待写入的课程项：
+   * - 写入恒定课表时全部标记恒定；
+   * - 写入其它方案时，与恒定课表同键的课程标记恒定，其余保持原标记。
+   */
+  private markConstant(
+    state: PlanState,
+    planKind: PlanKind,
+    item: PlanItem,
+  ): PlanItem {
+    const copy = structuredClone(item);
+    if (planKind === "constant") {
+      copy.constant = true;
+      return copy;
+    }
+    if (
+      copy.constant ||
+      this.constantKeys(state).has(
+        PlanStore.itemKey(copy.course_code, copy.seq_code),
+      )
+    ) {
+      copy.constant = true;
+    }
+    return copy;
   }
 
   private summarizeVersion(
@@ -456,10 +516,20 @@ export class PlanStore {
   async listPlans(clientId: string): Promise<PlanSummary[]> {
     return this.run(clientId, async () => {
       const state = await this.loadUnlocked(clientId);
-      const summaries = state.plans.map((plan) => this.summarize(plan));
-      summaries.sort((a, b) =>
-        a.updated_at < b.updated_at ? 1 : a.updated_at > b.updated_at ? -1 : 0,
-      );
+      const summaries = state.plans
+        .filter((plan) => plan.kind !== "constant")
+        .map((plan) => this.summarize(plan));
+      summaries.sort((a, b) => {
+        const priority = KIND_PRIORITY[a.kind] - KIND_PRIORITY[b.kind];
+        if (priority !== 0) {
+          return priority;
+        }
+        return a.updated_at < b.updated_at
+          ? 1
+          : a.updated_at > b.updated_at
+            ? -1
+            : 0;
+      });
       return summaries;
     });
   }
@@ -471,21 +541,112 @@ export class PlanStore {
     });
   }
 
+  async getConstantPlan(clientId: string): Promise<Plan | null> {
+    return this.run(clientId, async () => {
+      const state = await this.loadUnlocked(clientId);
+      return state.plans.find((plan) => plan.kind === "constant") ?? null;
+    });
+  }
+
+  async getConstantSummary(clientId: string): Promise<PlanSummary | null> {
+    return this.run(clientId, async () => {
+      const state = await this.loadUnlocked(clientId);
+      const plan = state.plans.find((candidate) => candidate.kind === "constant");
+      return plan ? this.summarize(plan) : null;
+    });
+  }
+
+  /**
+   * 建立恒定课表（同 client 单例）。
+   *
+   * - 无恒定课表且 `items` 非空：创建并返回 `created=true`；
+   * - 已有恒定课表且课程非空：原样返回；
+   * - 已有恒定课表但为空且 `items` 非空：用给定课程填充，`created=false`；
+   * - `items` 为空：不创建空表，返回 `[false, null]` 或现有空表。
+   */
+  async createConstantPlan(
+    clientId: string,
+    items: readonly PlanItem[],
+    source: PlanSource = "manual",
+    label: string = "以教务课表建立恒定课表",
+  ): Promise<[boolean, Plan | null]> {
+    return this.run(clientId, async () => {
+      const state = await this.loadUnlocked(clientId);
+      const existing = state.plans.find(
+        (plan) => plan.kind === "constant",
+      );
+      if (existing && existing.items.length > 0) {
+        return [false, existing];
+      }
+      if (items.length === 0) {
+        return [false, existing ?? null];
+      }
+
+      const marked = items.map((item) => {
+        const copy = structuredClone(item);
+        copy.constant = true;
+        return copy;
+      });
+
+      if (existing) {
+        existing.items = marked;
+        existing.updated_at = utcNowIso();
+        this.recordVersion(state, existing, source, label);
+        await this.saveUnlocked(clientId, state);
+        return [false, existing];
+      }
+
+      const plan = this.buildPlan(CONSTANT_PLAN_NAME, marked, "constant");
+      state.plans.push(plan);
+      this.recordVersion(state, plan, source, label);
+      await this.saveUnlocked(clientId, state);
+      return [true, plan];
+    });
+  }
+
+  /**
+   * 新建普通方案（临时或候选）。
+   *
+   * 恒定课表不由此方法创建，避免绕过单例与固定名称约束。
+   * 新方案默认带入当时恒定课表的课程（标记 `constant=true`），
+   * 显式传入的课程与恒定课程按键去重，恒定课程优先。
+   */
   async createPlan(
     clientId: string,
     name: string,
     items: readonly PlanItem[] = [],
     source: PlanSource = "manual",
     label: string = "",
+    kind: EditablePlanKind = "candidate",
   ): Promise<Plan> {
     const trimmed = (name ?? "").trim();
     if (trimmed.length === 0) {
       throw new Error("计划名称不能为空");
     }
-    const plan = this.buildPlan(trimmed, items);
 
     return this.run(clientId, async () => {
       const state = await this.loadUnlocked(clientId);
+      const constant = state.plans.find(
+        (plan) => plan.kind === "constant",
+      );
+      const seeded: PlanItem[] = (constant?.items ?? []).map((item) => {
+        const copy = structuredClone(item);
+        copy.constant = true;
+        return copy;
+      });
+      const seen = new Set(
+        seeded.map((item) => PlanStore.itemKey(item.course_code, item.seq_code)),
+      );
+      for (const item of items) {
+        const key = PlanStore.itemKey(item.course_code, item.seq_code);
+        if (seen.has(key)) {
+          continue;
+        }
+        seen.add(key);
+        seeded.push(this.markConstant(state, kind, item));
+      }
+
+      const plan = this.buildPlan(trimmed, seeded, kind);
       state.plans.push(plan);
       this.recordVersion(state, plan, source, label || "创建计划");
       await this.saveUnlocked(clientId, state);
@@ -550,9 +711,12 @@ export class PlanStore {
       if (!original) {
         return null;
       }
+      const copyKind: EditablePlanKind =
+        original.kind === "temporary" ? "temporary" : "candidate";
       const copy = this.buildPlan(
         `${original.name} 副本`,
-        original.items.map((item) => structuredClone(item)),
+        original.items,
+        copyKind,
       );
       state.plans.push(copy);
       this.recordVersion(
@@ -597,7 +761,7 @@ export class PlanStore {
       ) {
         throw new DuplicateItemError(identifier);
       }
-      plan.items.push(item);
+      plan.items.push(this.markConstant(state, plan.kind, item));
       plan.updated_at = utcNowIso();
       this.recordVersion(
         state,
@@ -627,7 +791,9 @@ export class PlanStore {
       }
 
       if (replace) {
-        plan.items = items.map((item) => structuredClone(item));
+        plan.items = items.map((item) =>
+          this.markConstant(state, plan.kind, item),
+        );
       } else {
         const seen = new Set(
           plan.items.map((item) => `${item.course_code}\u0000${item.seq_code}`),
@@ -641,7 +807,9 @@ export class PlanStore {
           }
           seen.add(key);
         }
-        plan.items.push(...items.map((item) => structuredClone(item)));
+        plan.items.push(
+          ...items.map((item) => this.markConstant(state, plan.kind, item)),
+        );
       }
 
       plan.updated_at = utcNowIso();
@@ -764,7 +932,7 @@ export class PlanStore {
       ) {
         throw new DuplicateItemError(newIdentifier);
       }
-      plan.items[index] = structuredClone(newItem);
+      plan.items[index] = this.markConstant(state, plan.kind, newItem);
       plan.updated_at = utcNowIso();
       this.recordVersion(
         state,
@@ -828,6 +996,103 @@ export class PlanStore {
     });
   }
 
+  // ── 类型、临时清理与恒定同步 ─────────────────────────────
+
+  /** 删除所有临时方案及其版本历史；单次原子写，不动候选/恒定课表。 */
+  async cleanupTemporaryPlans(
+    clientId: string,
+  ): Promise<{ deleted: number; plan_ids: string[] }> {
+    return this.run(clientId, async () => {
+      const state = await this.loadUnlocked(clientId);
+      const temporary = state.plans.filter(
+        (plan) => plan.kind === "temporary",
+      );
+      if (temporary.length === 0) {
+        return { deleted: 0, plan_ids: [] };
+      }
+      const ids = temporary.map((plan) => plan.id);
+      state.plans = state.plans.filter((plan) => plan.kind !== "temporary");
+      for (const id of ids) {
+        delete state.history[id];
+      }
+      await this.saveUnlocked(clientId, state);
+      return { deleted: ids.length, plan_ids: ids };
+    });
+  }
+
+  /**
+   * 只减不增更新恒定课表：仅移除给定键对应的课程。
+   *
+   * 不新增课程、不改动其它方案；无匹配课程时不写文件、不生成版本。
+   */
+  async removeConstantCourses(
+    clientId: string,
+    identifiers: readonly (readonly [string, string])[],
+    source: PlanSource = "manual",
+    label: string = "按教务课表更新恒定课表（只减不增）",
+  ): Promise<ConstantRemovalResult> {
+    const keys = new Set(
+      identifiers.map(([courseCode, seqCode]) =>
+        PlanStore.itemKey(courseCode, seqCode),
+      ),
+    );
+    return this.run(clientId, async () => {
+      const state = await this.loadUnlocked(clientId);
+      const plan = state.plans.find(
+        (candidate) => candidate.kind === "constant",
+      );
+      if (!plan || keys.size === 0) {
+        return { removed: [], plan: plan ?? null };
+      }
+      const removed = plan.items.filter((item) =>
+        keys.has(PlanStore.itemKey(item.course_code, item.seq_code)),
+      );
+      if (removed.length === 0) {
+        return { removed: [], plan };
+      }
+      plan.items = plan.items.filter(
+        (item) => !keys.has(PlanStore.itemKey(item.course_code, item.seq_code)),
+      );
+      plan.updated_at = utcNowIso();
+      this.recordVersion(state, plan, source, label);
+      await this.saveUnlocked(clientId, state);
+      return { removed, plan };
+    });
+  }
+
+  /** 修改方案类型；恒定课表不允许通过此方法改动。 */
+  async setPlanKind(
+    clientId: string,
+    planId: string,
+    kind: EditablePlanKind,
+    source: PlanSource = "manual",
+    label: string = "",
+  ): Promise<Plan | null> {
+    return this.run(clientId, async () => {
+      const state = await this.loadUnlocked(clientId);
+      const plan = state.plans.find((candidate) => candidate.id === planId);
+      if (!plan) {
+        return null;
+      }
+      if (plan.kind === "constant") {
+        throw new Error("恒定课表不可修改类型");
+      }
+      if (plan.kind === kind) {
+        return plan;
+      }
+      plan.kind = kind;
+      plan.updated_at = utcNowIso();
+      this.recordVersion(
+        state,
+        plan,
+        source,
+        label || `修改课表类型为${kind === "temporary" ? "临时" : "候选"}`,
+      );
+      await this.saveUnlocked(clientId, state);
+      return plan;
+    });
+  }
+
   // ── 设置 ─────────────────────────────────────────────────
 
   async getSettings(clientId: string): Promise<PlanSettings> {
@@ -853,70 +1118,17 @@ export class PlanStore {
   // ── 首次进入预置「当前课表」 ─────────────────────────────
 
   /**
-   * 幂等地为无任何计划的客户端生成名为「当前课表」的计划。
+   * 旧版「首次进入自动预置当前课表」行为已停用。
    *
-   * 仅在客户端当前没有任何计划时尝试；未登录（client 为 null）、
-   * 课表为空时不写空计划。返回 `[是否创建, 计划]`。
+   * 系统改为维护恒定课表，由前端在恒定课表为空时询问用户是否以教务
+   * 已选课程建立。保留方法签名以兼容既有调用方与测试，不再写任何数据。
    */
   async ensureDefaultPlan(
-    clientId: string,
-    client: unknown,
-    deps: EnsureDefaultPlanDeps = {},
+    _clientId: string,
+    _client: unknown,
+    _deps: EnsureDefaultPlanDeps = {},
   ): Promise<[boolean, Plan | null]> {
-    const existing = await this.run(clientId, () =>
-      this.loadUnlocked(clientId),
-    );
-    if (existing.plans.length > 0) {
-      return [false, null];
-    }
-
-    if (client === null || client === undefined) {
-      return [false, null];
-    }
-
-    const fetchSchedule = deps.fetchSchedule ?? this.options.fetchSchedule;
-    const scheduleCourseToItem =
-      deps.scheduleCourseToItem ?? this.options.scheduleCourseToItem;
-    if (!fetchSchedule || !scheduleCourseToItem) {
-      this.logger.warn(
-        "ensureDefaultPlan: 未注入 fetchSchedule / scheduleCourseToItem，跳过",
-      );
-      return [false, null];
-    }
-
-    let courses: ScheduleCourse[];
-    try {
-      courses = await fetchSchedule(client);
-    } catch (error) {
-      this.logger.warn(
-        `ensureDefaultPlan: failed to fetch schedule: ${errorMessage(error)}`,
-      );
-      return [false, null];
-    }
-
-    const items = uniqueScheduleItems(courses, scheduleCourseToItem);
-    if (items.length === 0) {
-      return [false, null];
-    }
-
-    const plan = this.buildPlan(DEFAULT_PLAN_NAME, items);
-
-    return this.run(clientId, async () => {
-      const state = await this.loadUnlocked(clientId);
-      if (state.plans.length > 0) {
-        // 并发请求已生成，保持幂等。
-        return [false, null];
-      }
-      state.plans.push(plan);
-      this.recordVersion(
-        state,
-        plan,
-        "manual",
-        "从真实课表创建当前课表",
-      );
-      await this.saveUnlocked(clientId, state);
-      return [true, plan];
-    });
+    return [false, null];
   }
 
   // ── 版本历史 ─────────────────────────────────────────────
@@ -994,24 +1206,6 @@ export class PlanStore {
       return plan;
     });
   }
-}
-
-/** 按 (course_code, seq_code) 去重真实课表，避免重复课程项。 */
-function uniqueScheduleItems(
-  courses: readonly ScheduleCourse[],
-  convert: (course: ScheduleCourse) => PlanItem,
-): PlanItem[] {
-  const seen = new Set<string>();
-  const items: PlanItem[] = [];
-  for (const course of courses) {
-    const key = `${course.course_code}\u0000${course.seq_code}`;
-    if (seen.has(key)) {
-      continue;
-    }
-    seen.add(key);
-    items.push(convert(course));
-  }
-  return items;
 }
 
 const store = new PlanStore();

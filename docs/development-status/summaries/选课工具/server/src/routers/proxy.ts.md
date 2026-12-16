@@ -40,3 +40,8 @@
 - `parseFilterOptionsFromHtml` / `parseCampusesFromHtml`
 - `FilterOptionsProvider` / `hardcodedFilterOptions`（任务 012 s5）
 - 类型 `FilterOptionsManager` / `FilterOptionsClient` / `FilterOptionsProviderOptions`
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

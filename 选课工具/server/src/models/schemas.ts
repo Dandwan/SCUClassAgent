@@ -291,6 +291,14 @@ export const planSettingsSchema = z.object({
 });
 export type PlanSettings = z.infer<typeof planSettingsSchema>;
 
+/** 模拟课表类型：临时草稿 / 候选方案 / 恒定基线。 */
+export const planKindSchema = z.enum(["temporary", "candidate", "constant"]);
+export type PlanKind = z.infer<typeof planKindSchema>;
+
+/** 用户可主动切换的方案类型（恒定课表仅由系统管理，不在此列）。 */
+export const editablePlanKindSchema = z.enum(["temporary", "candidate"]);
+export type EditablePlanKind = z.infer<typeof editablePlanKindSchema>;
+
 export const planItemSchema = z.object({
   course_code: z.string(),
   seq_code: z.string().default(""),
@@ -318,7 +326,10 @@ export const planItemSchema = z.object({
   selectable: z.boolean().default(true),
   select_reasons: z.array(z.string()).default(() => []),
   forced: z.boolean().default(false),
+  /** 旧「预制课程」标记，仅保留兼容；新逻辑改用 `constant`。 */
   prefab: z.boolean().default(false),
+  /** 课程来自恒定课表（快照标记），Agent 不得编辑。 */
+  constant: z.boolean().default(false),
 });
 export type PlanItem = z.infer<typeof planItemSchema>;
 
@@ -336,6 +347,7 @@ export type PlanItemEligibility = z.infer<typeof planItemEligibilitySchema>;
 export const planSchema = z.object({
   id: z.string(),
   name: z.string(),
+  kind: planKindSchema.default("candidate"),
   items: z.array(planItemSchema).default(() => []),
   created_at: z.string(),
   updated_at: z.string(),
@@ -345,11 +357,61 @@ export type Plan = z.infer<typeof planSchema>;
 export const planSummarySchema = z.object({
   id: z.string(),
   name: z.string(),
+  kind: planKindSchema.default("candidate"),
   item_count: z.number().int().default(0),
   total_credit: z.number().default(0.0),
   updated_at: z.string(),
 });
 export type PlanSummary = z.infer<typeof planSummarySchema>;
+
+// ── 恒定课表状态与同步 ─────────────────────────────────────
+
+export const constantMissingCourseSchema = z.object({
+  course_code: z.string(),
+  seq_code: z.string().default(""),
+  name: z.string().default(""),
+});
+export type ConstantMissingCourse = z.infer<
+  typeof constantMissingCourseSchema
+>;
+
+export const constantPlanStatusSchema = z.object({
+  /** 恒定课表是否存在。 */
+  exists: z.boolean().default(false),
+  /** 恒定课表不存在或为空，且本会话尚未拒绝建立。 */
+  needs_bootstrap: z.boolean().default(false),
+  /** 当前会话是否可访问教务课表（决定能否建立/比对）。 */
+  schedule_available: z.boolean().default(false),
+  /** 恒定课表中已不在教务已选课程里的课程（只减不增的候选）。 */
+  missing_from_schedule: z.array(constantMissingCourseSchema).default(() => []),
+  /** 本进程内本 client 已选择「暂不更新」。 */
+  dismissed: z.boolean().default(false),
+});
+export type ConstantPlanStatus = z.infer<typeof constantPlanStatusSchema>;
+
+export const constantPlanSyncResultSchema = z.object({
+  removed: z.array(constantMissingCourseSchema).default(() => []),
+  plan: planSchema.nullable().optional().default(null),
+});
+export type ConstantPlanSyncResult = z.infer<
+  typeof constantPlanSyncResultSchema
+>;
+
+export const constantPlanBootstrapResultSchema = z.object({
+  created: z.boolean().default(false),
+  plan: planSchema.nullable().optional().default(null),
+});
+export type ConstantPlanBootstrapResult = z.infer<
+  typeof constantPlanBootstrapResultSchema
+>;
+
+export const cleanupTemporaryResultSchema = z.object({
+  deleted: z.number().int().default(0),
+  plan_ids: z.array(z.string()).default(() => []),
+});
+export type CleanupTemporaryResult = z.infer<
+  typeof cleanupTemporaryResultSchema
+>;
 
 export const dayAnalysisSchema = z.object({
   weekday: z.number().int().min(1).max(7),
@@ -432,6 +494,13 @@ export const planRenameRequestSchema = z.object({
   name: planNameSchema,
 });
 export type PlanRenameRequest = z.infer<typeof planRenameRequestSchema>;
+
+export const planKindUpdateRequestSchema = z.object({
+  kind: editablePlanKindSchema,
+});
+export type PlanKindUpdateRequest = z.infer<
+  typeof planKindUpdateRequestSchema
+>;
 
 export const planItemAddRequestSchema = z.object({
   course_code: z.string().min(1),

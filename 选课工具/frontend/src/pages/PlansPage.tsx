@@ -16,10 +16,15 @@ import type { MouseEvent as ReactMouseEvent } from 'react'
 import { Link } from 'react-router-dom'
 import {
   useAddPlanItem,
+  useBootstrapConstantPlan,
+  useCleanupTemporaryPlans,
+  useConstantPlanStatus,
+  useConstantPlanSummary,
   useCreatePlan,
   useDeletePlan,
+  useDismissConstantBootstrap,
+  useDismissConstantUpdate,
   useDuplicatePlan,
-  useEnsureDefaultPlan,
   usePatchPlanItem,
   usePlan,
   usePlanAnalysis,
@@ -30,6 +35,8 @@ import {
   useRemovePlanItem,
   useRenamePlan,
   useRestorePlanVersion,
+  useSyncConstantPlan,
+  useUpdatePlanKind,
 } from '../hooks/usePlans'
 import { useCourses } from '../hooks/useCourses'
 import { useOneClickSelect, type OneClickSelectResult } from '../hooks/useOneClickSelect'
@@ -37,13 +44,17 @@ import ScheduleGrid, { type GridCourse } from '../components/ScheduleGrid'
 import CourseDetailDrawer from '../components/CourseDetailDrawer'
 import { ApiError } from '../api/client'
 import type {
+  ConstantMissingCourse,
   CourseInfo,
+  EditablePlanKind,
   PlanItem,
+  PlanKind,
   PlanSeries,
   PlanSeriesDay,
   PlanSeriesMetric,
   PlanSeriesPeriod,
   PlanSeriesResponse,
+  PlanSummary,
   PlanVersionSummary,
   SelectPreflightItem,
 } from '../api/client'
@@ -65,15 +76,42 @@ const SOURCE_TONE: Record<PlanItem['source'], string> = {
   manual: 'warning',
 }
 
+const KIND_LABEL: Record<PlanKind, string> = {
+  temporary: '临时',
+  candidate: '候选',
+  constant: '恒定',
+}
+
+const KIND_TAG_CLASS: Record<PlanKind, string> = {
+  temporary: 'tag warning',
+  candidate: 'tag',
+  constant: 'tag blue',
+}
+
+/** 旧计划数据没有 kind 时按候选课表处理。 */
+function normalizeKind(value: { kind?: PlanKind } | null | undefined): PlanKind {
+  return value?.kind ?? 'candidate'
+}
+
+function planOptionLabel(summary: PlanSummary): string {
+  const prefix = normalizeKind(summary) === 'temporary' ? '临时 · ' : ''
+  return `${prefix}${summary.name}（${summary.item_count} 门 / ${summary.total_credit} 分）`
+}
+
+function missingCourseLabel(course: ConstantMissingCourse): string {
+  const code = course.seq_code ? `${course.course_code}/${course.seq_code}` : course.course_code
+  return course.name ? `${course.name}（${code}）` : code
+}
+
 const SERIES_COLORS = ['#0b57d0', '#188038', '#b06000', '#7627bb']
 
 const METRIC_META: Record<
   PlanSeriesMetric,
-  { label: string; max: number; digits: number; unit: string }
+  { label: string; digits: number; unit: string }
 > = {
-  stress: { label: '压力指数', max: 100, digits: 0, unit: '' },
-  periods: { label: '期望课时', max: 12, digits: 1, unit: ' 节' },
-  full_probability: { label: '满课概率', max: 100, digits: 0, unit: '%' },
+  stress: { label: '压力指数', digits: 0, unit: '' },
+  periods: { label: '期望课时', digits: 1, unit: ' 节' },
+  full_probability: { label: '满课概率', digits: 0, unit: '%' },
 }
 
 const DAY_LABEL: Record<PlanSeriesDay, string> = {
@@ -206,10 +244,167 @@ function formatMetricValue(metric: PlanSeriesMetric, raw: number): string {
 
 const CHART_WIDTH = 760
 const CHART_HEIGHT = 280
-const CHART_PAD_LEFT = 48
+const CHART_PAD_LEFT = 52
 const CHART_PAD_TOP = 28
 const CHART_PAD_BOTTOM = 34
-const TICK_PCTS = [0, 25, 50, 75, 100]
+
+const AXIS_FLOOR = 0
+const PROBABILITY_CEILING = 100
+
+// 数据退化（空、单点、全等、全 0）时至少保留的可读跨度。
+const MIN_SPAN: Record<PlanSeriesMetric, number> = {
+  stress: 10,
+  periods: 2,
+  full_probability: 10,
+}
+
+interface AxisDomain {
+  min: number
+  max: number
+  step: number
+  ticks: number[]
+}
+
+// 把任意正数取整到 1/2/5×10^n 的“好看”量级。
+function niceStep(rough: number): number {
+  if (!Number.isFinite(rough) || rough <= 0) return 1
+  const exponent = Math.floor(Math.log10(rough))
+  const magnitude = Math.pow(10, exponent)
+  const fraction = rough / magnitude
+  if (fraction <= 1) return magnitude
+  if (fraction <= 2) return 2 * magnitude
+  if (fraction <= 5) return 5 * magnitude
+  return 10 * magnitude
+}
+
+function nextNiceStep(step: number): number {
+  const exponent = Math.floor(Math.log10(step))
+  const magnitude = Math.pow(10, exponent)
+  const fraction = step / magnitude
+  if (fraction < 1.5) return 2 * magnitude
+  if (fraction < 3.5) return 5 * magnitude
+  return 10 * magnitude
+}
+
+function previousNiceStep(step: number): number {
+  const exponent = Math.floor(Math.log10(step))
+  const magnitude = Math.pow(10, exponent)
+  const fraction = step / magnitude
+  if (fraction > 3.5) return 2 * magnitude
+  if (fraction > 1.5) return magnitude
+  return 5 * Math.pow(10, exponent - 1)
+}
+
+function roundToStep(value: number, step: number): number {
+  const rounded = Math.round(value / step) * step
+  // 消除 -0 与浮点尾差，保证刻度值有限且稳定。
+  return Math.abs(rounded) < step * 1e-6 ? 0 : rounded
+}
+
+function buildAxisTicks(
+  lo: number,
+  hi: number,
+  step: number,
+  ceiling: number | null,
+): number[] {
+  if (!Number.isFinite(step) || step <= 0) return [AXIS_FLOOR, AXIS_FLOOR + 1]
+  let start = Math.floor(lo / step + 1e-9) * step
+  let end = Math.ceil(hi / step - 1e-9) * step
+  if (start < AXIS_FLOOR) start = AXIS_FLOOR
+  if (ceiling !== null && end > ceiling) end = ceiling
+  if (!(end > start)) {
+    end = start + step
+    if (ceiling !== null && end > ceiling) end = ceiling
+  }
+  const intervals = Math.max(1, Math.round((end - start) / step))
+  const ticks: number[] = []
+  for (let index = 0; index <= intervals; index += 1) {
+    ticks.push(roundToStep(start + index * step, step))
+  }
+  return ticks
+}
+
+// 在 1/2/5 步长序列中挑选能产生 4–5 个刻度（否则最接近 5 个）的方案。
+function chooseAxisTicks(
+  lo: number,
+  hi: number,
+  ceiling: number | null,
+): { step: number; ticks: number[] } {
+  const rough = (hi - lo) / 4
+  let step = previousNiceStep(previousNiceStep(niceStep(rough)))
+  let bestStep = step
+  let bestTicks = buildAxisTicks(lo, hi, step, ceiling)
+  let bestDiff = Math.abs(bestTicks.length - 5) + (bestTicks.length < 3 ? 10 : 0)
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    step = nextNiceStep(step)
+    const ticks = buildAxisTicks(lo, hi, step, ceiling)
+    if (ticks.length >= 4 && ticks.length <= 5) {
+      return { step, ticks }
+    }
+    const diff = Math.abs(ticks.length - 5) + (ticks.length < 3 ? 10 : 0)
+    if (diff < bestDiff) {
+      bestStep = step
+      bestTicks = ticks
+      bestDiff = diff
+    }
+  }
+  return { step: bestStep, ticks: bestTicks }
+}
+
+// 按轴所属统计量的可见值计算自适应域：边界留白 + 好看的步长。
+// 概率轴限制在 0–100%，压力/课时下限不低于 0。
+function computeAxisDomain(values: number[], metric: PlanSeriesMetric): AxisDomain {
+  const ceiling = metric === 'full_probability' ? PROBABILITY_CEILING : null
+  const minSpan = MIN_SPAN[metric]
+  let dataMin = Infinity
+  let dataMax = -Infinity
+  values.forEach((value) => {
+    if (!Number.isFinite(value)) return
+    if (value < dataMin) dataMin = value
+    if (value > dataMax) dataMax = value
+  })
+  const hasData = Number.isFinite(dataMin) && Number.isFinite(dataMax)
+
+  let lo = hasData ? dataMin : AXIS_FLOOR
+  let hi = hasData ? dataMax : minSpan
+  if (hi - lo < minSpan) {
+    const middle = (lo + hi) / 2
+    lo = middle - minSpan / 2
+    hi = middle + minSpan / 2
+  }
+
+  const padding = (hi - lo) * 0.1
+  lo = Math.max(AXIS_FLOOR, lo - padding)
+  hi += padding
+  if (ceiling !== null) hi = Math.min(ceiling, hi)
+
+  if (hi - lo < minSpan) {
+    if (lo <= AXIS_FLOOR) {
+      hi = ceiling === null ? AXIS_FLOOR + minSpan : Math.min(ceiling, AXIS_FLOOR + minSpan)
+    } else if (ceiling !== null && hi >= ceiling) {
+      lo = Math.max(AXIS_FLOOR, ceiling - minSpan)
+    }
+  }
+  if (!(hi > lo)) {
+    lo = AXIS_FLOOR
+    hi = ceiling === null ? AXIS_FLOOR + minSpan : ceiling
+  }
+
+  const { step, ticks } = chooseAxisTicks(lo, hi, ceiling)
+  const finiteTicks = ticks.filter((tick) => Number.isFinite(tick))
+  const safeTicks = finiteTicks.length >= 2 ? finiteTicks : [lo, hi]
+  return {
+    min: safeTicks[0],
+    max: safeTicks[safeTicks.length - 1],
+    step,
+    ticks: safeTicks,
+  }
+}
+
+function formatAxisTick(value: number): string {
+  const rounded = Math.abs(value) < 1e-9 ? 0 : Math.round(value * 10) / 10
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)
+}
 
 function PlanStatsChart({
   planId,
@@ -254,23 +449,43 @@ function PlanStatsChart({
   const rightMetric = metrics[1]
   const dual = Boolean(rightMetric)
 
-  const padRight = dual ? 58 : 18
+  const padRight = dual ? 60 : 18
   const plotWidth = CHART_WIDTH - CHART_PAD_LEFT - padRight
   const plotHeight = CHART_HEIGHT - CHART_PAD_TOP - CHART_PAD_BOTTOM
   const plotRight = CHART_WIDTH - padRight
   const groupWidth = count > 0 ? plotWidth / count : plotWidth
 
+  // 汇总某一统计量在全部可见序列上的取值（概率转为百分比显示值）。
+  const metricValues = (metric: PlanSeriesMetric | undefined): number[] => {
+    if (!metric) return []
+    const result: number[] = []
+    selections.forEach((selection) => {
+      if (selection.metric !== metric) return
+      const series = seriesMap.get(selectionKey(selection))
+      if (!series) return
+      series.values.slice(0, count).forEach((raw) => {
+        const value = scaledValue(metric, raw)
+        if (Number.isFinite(value)) result.push(value)
+      })
+    })
+    return result
+  }
+
+  // 左右两轴各自按所属统计量独立计算量程。
+  const leftDomain = leftMetric ? computeAxisDomain(metricValues(leftMetric), leftMetric) : null
+  const rightDomain =
+    dual && rightMetric ? computeAxisDomain(metricValues(rightMetric), rightMetric) : null
+
   const xCenter = (index: number) => CHART_PAD_LEFT + groupWidth * (index + 0.5)
-  const yFor = (raw: number, metric: PlanSeriesMetric) => {
-    const meta = METRIC_META[metric]
-    const ratio = Math.min(1, Math.max(0, scaledValue(metric, raw) / meta.max))
-    return CHART_PAD_TOP + plotHeight * (1 - ratio)
+  const yForDomain = (domain: AxisDomain | null, value: number): number => {
+    if (!domain) return CHART_PAD_TOP + plotHeight / 2
+    const span = domain.max - domain.min
+    const ratio = span > 0 ? (value - domain.min) / span : 0.5
+    const clamped = Math.min(1, Math.max(0, Number.isFinite(ratio) ? ratio : 0.5))
+    return CHART_PAD_TOP + plotHeight * (1 - clamped)
   }
-  const axisTickLabel = (metric: PlanSeriesMetric | undefined, pct: number): string => {
-    if (!metric) return ''
-    const value = (METRIC_META[metric].max * pct) / 100
-    return Number.isInteger(value) ? String(value) : value.toFixed(1)
-  }
+  const yFor = (raw: number, metric: PlanSeriesMetric) =>
+    yForDomain(metric === rightMetric ? rightDomain ?? leftDomain : leftDomain, scaledValue(metric, raw))
 
   const xTickIndices = useMemo(() => {
     if (count === 0) return [] as number[]
@@ -357,24 +572,29 @@ function PlanStatsChart({
             role="img"
             aria-label="每周统计变化图"
           >
-            {TICK_PCTS.map((pct) => {
-              const y = CHART_PAD_TOP + plotHeight * (1 - pct / 100)
+            {leftDomain?.ticks.map((tick) => {
+              const y = yForDomain(leftDomain, tick)
               return (
-                <g key={`tick-${pct}`}>
+                <g key={`left-tick-${tick}`}>
                   <line className="grid-line" x1={CHART_PAD_LEFT} y1={y} x2={plotRight} y2={y} />
-                  {leftMetric && (
-                    <text className="axis-text" x={CHART_PAD_LEFT - 7} y={y + 3} textAnchor="end">
-                      {axisTickLabel(leftMetric, pct)}
-                    </text>
-                  )}
-                  {dual && (
-                    <text className="axis-text" x={plotRight + 7} y={y + 3} textAnchor="start">
-                      {axisTickLabel(rightMetric, pct)}
-                    </text>
-                  )}
+                  <text className="axis-text" x={CHART_PAD_LEFT - 7} y={y + 3} textAnchor="end">
+                    {formatAxisTick(tick)}
+                  </text>
                 </g>
               )
             })}
+            {dual &&
+              rightDomain?.ticks.map((tick) => (
+                <text
+                  key={`right-tick-${tick}`}
+                  className="axis-text"
+                  x={plotRight + 7}
+                  y={yForDomain(rightDomain, tick) + 3}
+                  textAnchor="start"
+                >
+                  {formatAxisTick(tick)}
+                </text>
+              ))}
 
             {xTickIndices.map((index) => (
               <text
@@ -625,17 +845,23 @@ export default function PlansPage() {
   const [searchTerm, setSearchTerm] = useState('')
   const [message, setMessage] = useState<{ kind: 'error' | 'info'; text: string } | null>(null)
   const [newPlanName, setNewPlanName] = useState('')
-  const [newFromSchedule, setNewFromSchedule] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [renameValue, setRenameValue] = useState('')
   const [oneClickConfirmOpen, setOneClickConfirmOpen] = useState(false)
   const [captchaCode, setCaptchaCode] = useState('')
   const [detailCourse, setDetailCourse] = useState<PlanItem | null>(null)
-  const ensuredRef = useRef(false)
+  const [constantPrompt, setConstantPrompt] = useState<'bootstrap' | 'update' | null>(null)
+  const [constantPromptError, setConstantPromptError] = useState<string | null>(null)
+  const [cleanupOpen, setCleanupOpen] = useState(false)
+  const bootstrapIgnoredRef = useRef(false)
+  const updateIgnoredRef = useRef(false)
   const oneClick = useOneClickSelect()
 
   const plansQuery = usePlans()
-  const plans = useMemo(() => plansQuery.data ?? [], [plansQuery.data])
+  const plans = useMemo(
+    () => (plansQuery.data ?? []).filter((item) => normalizeKind(item) !== 'constant'),
+    [plansQuery.data],
+  )
   const planQuery = usePlan(selectedPlanId)
   const plan = planQuery.data
   const analysisQuery = usePlanAnalysis(selectedPlanId)
@@ -646,7 +872,12 @@ export default function PlansPage() {
   const settingsQuery = usePlanSettings()
   const settings = settingsQuery.data
 
-  const ensureDefault = useEnsureDefaultPlan()
+  const constantSummaryQuery = useConstantPlanSummary()
+  const constantSummary = constantSummaryQuery.data ?? null
+  const constantStatusQuery = useConstantPlanStatus()
+  const constantStatus = constantStatusQuery.data
+  const constantMissing = constantStatus?.missing_from_schedule ?? []
+
   const createPlanMutation = useCreatePlan()
   const renamePlanMutation = useRenamePlan()
   const deletePlanMutation = useDeletePlan()
@@ -655,28 +886,33 @@ export default function PlansPage() {
   const removeItemMutation = useRemovePlanItem()
   const patchItemMutation = usePatchPlanItem()
   const restoreVersionMutation = useRestorePlanVersion()
+  const bootstrapConstantMutation = useBootstrapConstantPlan()
+  const dismissConstantBootstrapMutation = useDismissConstantBootstrap()
+  const dismissConstantUpdateMutation = useDismissConstantUpdate()
+  const syncConstantMutation = useSyncConstantPlan()
+  const cleanupTemporaryMutation = useCleanupTemporaryPlans()
+  const updatePlanKindMutation = useUpdatePlanKind()
 
   const showError = (error: unknown, fallback: string) => {
     setMessage({ kind: 'error', text: error instanceof Error ? error.message : fallback })
   }
 
-  // 首次进入调用一次 ensure-default（幂等，失败不阻塞页面）
-  const ensureDefaultMutate = ensureDefault.mutate
+  // 计划列表 / 恒定摘要变化时保持有效选中：优先普通方案，其次恒定课表。
+  // 新建、建立恒定等操作后列表尚未刷新时先等待，避免覆盖刚选中的 id。
+  const selectionPending = plansQuery.isFetching || constantSummaryQuery.isFetching
   useEffect(() => {
-    if (ensuredRef.current) return
-    ensuredRef.current = true
-    ensureDefaultMutate(undefined, {
-      onError: (error) => showError(error, '初始化模拟课表失败'),
-    })
-  }, [ensureDefaultMutate])
-
-  // 计划列表变化时自动选择最近更新的计划；选中项被删除则回退到首个
-  useEffect(() => {
-    if (plans.length === 0) return
-    if (!selectedPlanId || !plans.some((item) => item.id === selectedPlanId)) {
+    const selectedIsEditable = plans.some((item) => item.id === selectedPlanId)
+    const selectedIsConstant = Boolean(constantSummary && constantSummary.id === selectedPlanId)
+    if (selectedIsEditable || selectedIsConstant) return
+    if (selectedPlanId && selectionPending) return
+    if (plans.length > 0) {
       setSelectedPlanId(plans[0].id)
+    } else if (constantSummary) {
+      setSelectedPlanId(constantSummary.id)
+    } else {
+      setSelectedPlanId(null)
     }
-  }, [plans, selectedPlanId])
+  }, [plans, constantSummary, selectedPlanId, selectionPending])
 
   // 关键词防抖
   useEffect(() => {
@@ -703,6 +939,64 @@ export default function PlansPage() {
   )
   const searchResults = searchQuery.data?.data?.items ?? []
 
+  const temporaryPlans = useMemo(
+    () => plans.filter((item) => normalizeKind(item) === 'temporary'),
+    [plans],
+  )
+  const candidatePlans = useMemo(
+    () => plans.filter((item) => normalizeKind(item) === 'candidate'),
+    [plans],
+  )
+  const selectedConstant = Boolean(
+    constantSummary && selectedPlanId === constantSummary.id,
+  )
+  const selectedPlanSummary = plans.find((item) => item.id === selectedPlanId)
+  const selectedKind: PlanKind = selectedConstant
+    ? 'constant'
+    : normalizeKind(selectedPlanSummary ?? plan)
+  const constantEmpty = !constantSummary || constantSummary.item_count === 0
+  const constantQueriesLoading = constantSummaryQuery.isLoading || constantStatusQuery.isLoading
+
+  // 只对「未被本进程忽略」的两种情况自动询问；教务不可用时不弹 bootstrap。
+  const shouldOfferBootstrap = Boolean(
+    constantStatus &&
+      constantStatus.needs_bootstrap &&
+      constantStatus.schedule_available &&
+      constantEmpty &&
+      !constantQueriesLoading &&
+      !bootstrapIgnoredRef.current,
+  )
+  const shouldOfferUpdate = Boolean(
+    constantStatus &&
+      constantStatus.schedule_available &&
+      constantMissing.length > 0 &&
+      !constantStatus.dismissed &&
+      !constantQueriesLoading &&
+      !updateIgnoredRef.current,
+  )
+
+  // 打开恒定课表询问前，让位于一键选课 / 清理确认等已有弹窗。
+  useEffect(() => {
+    if (constantPrompt) return
+    if (cleanupOpen || oneClickConfirmOpen || oneClick.captcha) return
+    if (shouldOfferBootstrap) {
+      setConstantPromptError(null)
+      setConstantPrompt('bootstrap')
+      return
+    }
+    if (shouldOfferUpdate) {
+      setConstantPromptError(null)
+      setConstantPrompt('update')
+    }
+  }, [
+    constantPrompt,
+    cleanupOpen,
+    oneClickConfirmOpen,
+    oneClick.captcha,
+    shouldOfferBootstrap,
+    shouldOfferUpdate,
+  ])
+
   const itemByKey = useMemo(() => {
     const map = new Map<string, PlanItem>()
     plan?.items.forEach((item) => map.set(`${item.course_code}/${item.seq_code}`, item))
@@ -721,7 +1015,9 @@ export default function PlansPage() {
   const courseMeta = (course: GridCourse) => {
     const item = itemByKey.get(`${course.course_code}/${course.seq_code ?? ''}`)
     if (!item) return undefined
-    const tags = [SOURCE_LABELS[item.source]]
+    const tags: string[] = []
+    if (item.constant) tags.push('恒定')
+    tags.push(SOURCE_LABELS[item.source])
     if (item.locked) tags.push('锁定')
     if (item.required) tags.push('必选')
     return { tags }
@@ -741,13 +1037,18 @@ export default function PlansPage() {
       return
     }
     createPlanMutation.mutate(
-      { name, fromSchedule: newFromSchedule },
+      { name },
       {
         onSuccess: (created) => {
           setNewPlanName('')
-          setNewFromSchedule(false)
           setSelectedPlanId(created.id)
-          setMessage({ kind: 'info', text: `已创建计划「${created.name}」` })
+          const constantCount = created.items.filter((item) => item.constant).length
+          setMessage({
+            kind: 'info',
+            text: constantCount > 0
+              ? `已创建计划「${created.name}」，自动带入 ${constantCount} 门恒定课程`
+              : `已创建计划「${created.name}」`,
+          })
         },
         onError: (error) => showError(error, '新建模拟课表失败'),
       },
@@ -850,7 +1151,7 @@ export default function PlansPage() {
     )
   }
 
-  const handleToggleItem = (item: PlanItem, field: 'locked' | 'required' | 'forced' | 'prefab') => {
+  const handleToggleItem = (item: PlanItem, field: 'locked' | 'required' | 'forced') => {
     if (!selectedPlanId) return
     patchItemMutation.mutate(
       {
@@ -878,6 +1179,121 @@ export default function PlansPage() {
       {
         onSuccess: () => setMessage({ kind: 'info', text: `已回滚到 ${when} 的版本` }),
         onError: (error) => showError(error, '回滚版本失败'),
+      },
+    )
+  }
+
+  // ── 恒定课表 / 临时课表 ──
+
+  const closeConstantPrompt = () => {
+    setConstantPrompt(null)
+    setConstantPromptError(null)
+  }
+
+  const errorText = (error: unknown, fallback: string) =>
+    error instanceof Error ? error.message : fallback
+
+  const runBootstrapConstant = (inPrompt: boolean) => {
+    setConstantPromptError(null)
+    bootstrapConstantMutation.mutate(undefined, {
+      onSuccess: (result) => {
+        if (result.plan) {
+          setSelectedPlanId(result.plan.id)
+          setMessage({
+            kind: 'info',
+            text: `已建立恒定课表（${result.plan.items.length} 门课程）`,
+          })
+        } else {
+          setMessage({
+            kind: 'info',
+            text: '教务已选课程为空，暂时无法建立恒定课表；可稍后重试。',
+          })
+        }
+        if (inPrompt) closeConstantPrompt()
+      },
+      onError: (error) => {
+        const text = error instanceof ApiError && error.status === 401
+          ? '请先登录教务后再建立恒定课表。'
+          : errorText(error, '建立恒定课表失败')
+        if (inPrompt) {
+          setConstantPromptError(text)
+        } else {
+          setMessage({ kind: 'error', text })
+        }
+      },
+    })
+  }
+
+  const handleDismissBootstrap = () => {
+    bootstrapIgnoredRef.current = true
+    dismissConstantBootstrapMutation.mutate(undefined, {
+      onSuccess: () => closeConstantPrompt(),
+      onError: (error) => {
+        bootstrapIgnoredRef.current = false
+        setConstantPromptError(errorText(error, '忽略建立引导失败'))
+      },
+    })
+  }
+
+  const handleSyncConstant = () => {
+    setConstantPromptError(null)
+    syncConstantMutation.mutate(undefined, {
+      onSuccess: (result) => {
+        setMessage({
+          kind: 'info',
+          text: result.removed.length > 0
+            ? `已按教务课表更新恒定课表，移除 ${result.removed.length} 门课程`
+            : '恒定课表已是最新，无需更新',
+        })
+        closeConstantPrompt()
+      },
+      onError: (error) => setConstantPromptError(errorText(error, '同步恒定课表失败')),
+    })
+  }
+
+  const handleDismissUpdate = () => {
+    updateIgnoredRef.current = true
+    dismissConstantUpdateMutation.mutate(undefined, {
+      onSuccess: () => closeConstantPrompt(),
+      onError: (error) => {
+        updateIgnoredRef.current = false
+        setConstantPromptError(errorText(error, '忽略更新失败'))
+      },
+    })
+  }
+
+  const handleCleanupTemporary = () => {
+    cleanupTemporaryMutation.mutate(undefined, {
+      onSuccess: (result) => {
+        setCleanupOpen(false)
+        if (selectedPlanId && result.plan_ids.includes(selectedPlanId)) {
+          const fallback =
+            constantSummary?.id ??
+            candidatePlans.find((item) => !result.plan_ids.includes(item.id))?.id ??
+            null
+          setSelectedPlanId(fallback)
+        }
+        setMessage({
+          kind: 'info',
+          text: result.deleted > 0
+            ? `已清理 ${result.deleted} 张临时课表`
+            : '没有可清理的临时课表',
+        })
+      },
+    })
+  }
+
+  const handleSetPlanKind = (kind: EditablePlanKind) => {
+    if (!plan || selectedConstant || normalizeKind(plan) === kind) return
+    updatePlanKindMutation.mutate(
+      { planId: plan.id, kind },
+      {
+        onSuccess: () =>
+          setMessage({
+            kind: 'info',
+            text: `已将「${plan.name}」设为${KIND_LABEL[kind]}课表`,
+          }),
+        onError: (error) => showError(error, '修改方案类型失败'),
       },
     )
   }
@@ -960,21 +1376,6 @@ export default function PlansPage() {
           </p>
         </div>
         <div className="head-actions">
-          <label className="select-field plan-picker">
-            <span>方案</span>
-            <select
-              value={selectedPlanId ?? ''}
-              onChange={(event) => setSelectedPlanId(event.target.value || null)}
-              disabled={plansQuery.isLoading || plans.length === 0 || oneClick.isRunning}
-            >
-              {plans.length === 0 && <option value="">暂无计划</option>}
-              {plans.map((summary) => (
-                <option key={summary.id} value={summary.id}>
-                  {summary.name}（{summary.item_count} 门 / {summary.total_credit} 分）
-                </option>
-              ))}
-            </select>
-          </label>
           <button
             type="button"
             className="btn outline"
@@ -992,6 +1393,166 @@ export default function PlansPage() {
             {oneClick.isRunning ? '运行中…' : oneClick.preflightLoading ? '预检中…' : '一键选课'}
           </button>
         </div>
+      </div>
+
+      {/* 恒定课表置顶区：位于方案选择器上方，与普通方案共用编辑能力。 */}
+      <section
+        className={`card constant-panel${selectedConstant ? ' selected' : ''}`}
+        role={constantSummary ? 'button' : undefined}
+        tabIndex={constantSummary ? 0 : undefined}
+        onClick={constantSummary ? () => setSelectedPlanId(constantSummary.id) : undefined}
+        onKeyDown={constantSummary
+          ? (event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault()
+              setSelectedPlanId(constantSummary.id)
+            }
+          }
+          : undefined}
+        aria-label={constantSummary ? '选择恒定课表' : '恒定课表'}
+      >
+        <div className="constant-panel-main">
+          <span className="constant-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" className="icon">
+              <path d="M4 7l8-4 8 4-8 4-8-4Z" />
+              <path d="M4 12l8 4 8-4" />
+              <path d="M4 17l8 4 8-4" />
+            </svg>
+          </span>
+          <div className="constant-copy">
+            <div className="constant-title">
+              恒定课表
+              <em className="tag blue">恒定</em>
+              {selectedConstant && <em className="tag success">当前编辑</em>}
+            </div>
+            <p className="card-sub">
+              以教务已选课程建立的基线；新方案会自动带入，Agent 只读。
+            </p>
+          </div>
+        </div>
+        <div className="constant-panel-meta">
+          {constantSummaryQuery.isLoading ? (
+            <span className="muted">加载恒定课表…</span>
+          ) : constantSummary ? (
+            <>
+              <span className="constant-count">
+                <strong>{constantSummary.item_count}</strong> 门 ·{' '}
+                {constantSummary.total_credit} 学分
+              </span>
+              {!selectedConstant && <span className="muted">点击编辑</span>}
+            </>
+          ) : (
+            <button
+              type="button"
+              className="btn outline sm"
+              onClick={(event) => {
+                event.stopPropagation()
+                runBootstrapConstant(false)
+              }}
+              disabled={bootstrapConstantMutation.isPending}
+            >
+              {bootstrapConstantMutation.isPending ? '建立中…' : '以教务已选课程建立'}
+            </button>
+          )}
+          {!constantSummaryQuery.isLoading && constantSummary && constantEmpty && (
+            <button
+              type="button"
+              className="btn outline sm"
+              onClick={(event) => {
+                event.stopPropagation()
+                runBootstrapConstant(false)
+              }}
+              disabled={bootstrapConstantMutation.isPending}
+            >
+              {bootstrapConstantMutation.isPending ? '建立中…' : '用教务课程填充'}
+            </button>
+          )}
+        </div>
+      </section>
+      {constantStatus &&
+        !constantQueriesLoading &&
+        !constantStatus.schedule_available && (
+        <p className="constant-panel-hint">
+          {constantSummary
+            ? '当前未登录教务或课表暂不可用，暂时无法检查恒定课程是否缺失。'
+            : '当前未登录教务或课表暂不可用；登录后可建立恒定课表。'}
+        </p>
+      )}
+
+      <div className="plans-toolbar">
+        <div className="plans-toolbar-main">
+          <label className="select-field plan-picker">
+            <span>方案</span>
+            <select
+              value={selectedPlanId ?? ''}
+              onChange={(event) => setSelectedPlanId(event.target.value || null)}
+              disabled={plansQuery.isLoading || oneClick.isRunning}
+            >
+              {selectedConstant && constantSummary && (
+                <option value={constantSummary.id} disabled>
+                  恒定课表（编辑中）
+                </option>
+              )}
+              {selectedPlanId &&
+                !selectedConstant &&
+                !plans.some((item) => item.id === selectedPlanId) && (
+                  <option value={selectedPlanId}>方案加载中…</option>
+                )}
+              {plans.length === 0 && !selectedConstant && <option value="">暂无方案</option>}
+              {plans.map((summary) => (
+                <option key={summary.id} value={summary.id}>
+                  {planOptionLabel(summary)}
+                </option>
+              ))}
+            </select>
+          </label>
+          {selectedPlanId && (
+            <em className={KIND_TAG_CLASS[selectedKind]}>{KIND_LABEL[selectedKind]}</em>
+          )}
+          {!selectedConstant && plan && normalizeKind(plan) !== 'constant' && (
+            <div className="plan-kind-switch">
+              <span className="plan-kind-label">类型</span>
+              <div className="segmented small" role="group" aria-label="方案类型">
+                <button
+                  type="button"
+                  className={normalizeKind(plan) === 'temporary' ? 'active' : ''}
+                  onClick={() => handleSetPlanKind('temporary')}
+                  aria-label="设为临时课表"
+                  title="设为临时课表"
+                  disabled={
+                    updatePlanKindMutation.isPending || normalizeKind(plan) === 'temporary'
+                  }
+                >
+                  临时
+                </button>
+                <button
+                  type="button"
+                  className={normalizeKind(plan) === 'candidate' ? 'active' : ''}
+                  onClick={() => handleSetPlanKind('candidate')}
+                  aria-label="设为候选课表"
+                  title="设为候选课表"
+                  disabled={
+                    updatePlanKindMutation.isPending || normalizeKind(plan) === 'candidate'
+                  }
+                >
+                  候选
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+        {temporaryPlans.length > 0 && (
+          <button
+            type="button"
+            className="btn ghost danger sm"
+            onClick={() => {
+              cleanupTemporaryMutation.reset()
+              setCleanupOpen(true)
+            }}
+          >
+            清理临时课表（{temporaryPlans.length}）
+          </button>
+        )}
       </div>
 
       {message && <div className={`plan-message ${message.kind}`}>{message.text}</div>}
@@ -1106,7 +1667,7 @@ export default function PlansPage() {
                         </span>
                         <span className="cd-tags">
                           <em className={`tag ${status.className}`}>{status.label}</em>
-                          {item.prefab && <em className="tag">预制</em>}
+                          {item.constant && <em className="tag blue">恒定</em>}
                           {item.weeks.length === 0 && <em className="tag danger">周次未解析</em>}
                         </span>
                       </div>
@@ -1133,15 +1694,6 @@ export default function PlansPage() {
                             disabled={patchItemMutation.isPending}
                           />
                           必选
-                        </label>
-                        <label className="switch" title="预制课程：新建计划时默认带入真实课表中的必修课">
-                          <input
-                            type="checkbox"
-                            checked={item.prefab}
-                            onChange={() => handleToggleItem(item, 'prefab')}
-                            disabled={patchItemMutation.isPending}
-                          />
-                          预制
                         </label>
                         {item.forced && (
                           <button
@@ -1185,14 +1737,6 @@ export default function PlansPage() {
                 onChange={(event) => setNewPlanName(event.target.value)}
                 placeholder="新计划名称"
               />
-              <label className="switch">
-                <input
-                  type="checkbox"
-                  checked={newFromSchedule}
-                  onChange={(event) => setNewFromSchedule(event.target.checked)}
-                />
-                用当前真实课表预置
-              </label>
               <button
                 type="button"
                 className="btn primary sm"
@@ -1202,6 +1746,11 @@ export default function PlansPage() {
                 新建计划
               </button>
             </div>
+            <p className="form-hint plan-create-hint">
+              {constantSummary && constantSummary.item_count > 0
+                ? '新方案会自动带入当前恒定课程（标为「恒定」），之后可自由调整；不再使用教务课表预置。'
+                : '新方案会以空课表开始；建立恒定课表后，新建方案会自动带入恒定课程。'}
+            </p>
             {renaming && plan ? (
               <div className="form-row plan-rename-row">
                 <input
@@ -1634,6 +2183,184 @@ export default function PlansPage() {
               >
                 {oneClick.captchaSubmitting ? '提交中…' : '提交验证码'}
               </button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {cleanupOpen && (
+        <>
+          <div
+            className="modal-scrim open"
+            onClick={() => {
+              if (!cleanupTemporaryMutation.isPending) setCleanupOpen(false)
+            }}
+            aria-hidden="true"
+          />
+          <div className="modal open compact" role="dialog" aria-modal="true" aria-label="清理临时课表">
+            <div className="modal-head">
+              <div>
+                <p className="overline">不可撤销</p>
+                <h2>清理临时课表</h2>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setCleanupOpen(false)}
+                disabled={cleanupTemporaryMutation.isPending}
+                aria-label="关闭"
+              >
+                <svg viewBox="0 0 24 24" className="icon" aria-hidden="true">
+                  <path d="M6 6l12 12M18 6L6 18" />
+                </svg>
+              </button>
+            </div>
+            <div className="modal-body">
+              <div className="callout danger">
+                将永久删除以下 {temporaryPlans.length} 张临时课表及其版本历史。
+                候选课表与恒定课表不受影响，操作不可撤销。
+              </div>
+              <ul className="cleanup-plan-list">
+                {temporaryPlans.map((summary) => (
+                  <li key={summary.id}>
+                    <span>{summary.name}</span>
+                    <span className="muted">
+                      {summary.item_count} 门 · {summary.total_credit} 学分
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {cleanupTemporaryMutation.error && (
+                <div className="callout danger">
+                  {errorText(cleanupTemporaryMutation.error, '清理临时课表失败')}
+                </div>
+              )}
+            </div>
+            <div className="modal-foot">
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={() => setCleanupOpen(false)}
+                disabled={cleanupTemporaryMutation.isPending}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="btn danger"
+                onClick={handleCleanupTemporary}
+                disabled={cleanupTemporaryMutation.isPending || temporaryPlans.length === 0}
+              >
+                {cleanupTemporaryMutation.isPending
+                  ? '清理中…'
+                  : `确认清理（${temporaryPlans.length} 张）`}
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {constantPrompt && (
+        <>
+          <div className="modal-scrim open" aria-hidden="true" />
+          <div
+            className="modal open compact"
+            role="dialog"
+            aria-modal="true"
+            aria-label={constantPrompt === 'bootstrap' ? '建立恒定课表' : '更新恒定课表'}
+          >
+            <div className="modal-head">
+              <div>
+                <p className="overline">
+                  {constantPrompt === 'bootstrap' ? '恒定课表' : '只减不增更新'}
+                </p>
+                <h2>
+                  {constantPrompt === 'bootstrap' ? '以教务已选课程建立恒定课表？' : '恒定课表需要更新'}
+                </h2>
+              </div>
+            </div>
+            <div className="modal-body">
+              {constantPrompt === 'bootstrap' ? (
+                <>
+                  <p className="note">
+                    当前恒定课表为空。是否以你教务中已选的课程建立恒定课表？
+                  </p>
+                  <p className="note">
+                    恒定课表会作为新方案的默认基线，自动带入新方案并标记为「恒定」；
+                    Agent 只能读取，不能新增、删除或修改其中的课程。
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="note">
+                    教务已选课程中缺少以下 {constantMissing.length} 门恒定课程：
+                  </p>
+                  <ul className="constant-missing-list">
+                    {constantMissing.map((course) => (
+                      <li key={`${course.course_code}/${course.seq_code}`}>
+                        {missingCourseLabel(course)}
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="callout warning">
+                    更新只会从恒定课表中移除这些课程，不会新增课程，也不会改动其它方案。
+                  </div>
+                </>
+              )}
+              {constantPromptError && (
+                <div className="callout danger">{constantPromptError}</div>
+              )}
+            </div>
+            <div className="modal-foot">
+              {constantPrompt === 'bootstrap' ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    onClick={handleDismissBootstrap}
+                    disabled={
+                      dismissConstantBootstrapMutation.isPending ||
+                      bootstrapConstantMutation.isPending
+                    }
+                  >
+                    {dismissConstantBootstrapMutation.isPending ? '处理中…' : '暂不建立'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn primary"
+                    onClick={() => runBootstrapConstant(true)}
+                    disabled={
+                      bootstrapConstantMutation.isPending ||
+                      dismissConstantBootstrapMutation.isPending
+                    }
+                  >
+                    {bootstrapConstantMutation.isPending ? '建立中…' : '以教务课程建立'}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    onClick={handleDismissUpdate}
+                    disabled={
+                      dismissConstantUpdateMutation.isPending || syncConstantMutation.isPending
+                    }
+                  >
+                    {dismissConstantUpdateMutation.isPending ? '处理中…' : '暂不更新'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn primary"
+                    onClick={handleSyncConstant}
+                    disabled={
+                      syncConstantMutation.isPending || dismissConstantUpdateMutation.isPending
+                    }
+                  >
+                    {syncConstantMutation.isPending ? '更新中…' : '移除这些课程'}
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </>

@@ -56,6 +56,7 @@ import {
 } from "../models/schemas.js";
 import {
   PlanTools,
+  ConstantReadOnlyError,
   CourseResolutionError,
   IneligibleItemError,
   LoginRequiredError,
@@ -384,7 +385,11 @@ export const TOOL_SPECS: readonly ToolSpec[] = Object.freeze([
     obj({ keyword: STR, teacher: STR, course: STR, limit: INT }, ["keyword"]),
   ),
   tool("plan_list", "列出当前用户的全部模拟计划（只读）。", obj({})),
-  tool("plan_create", "新建一个空的模拟计划并设为当前计划。", obj({ name: STR }, ["name"])),
+  tool(
+    "plan_create",
+    "新建一个空白的临时模拟计划并设为当前计划；会自动带入恒定课程（对 Agent 只读）。",
+    obj({ name: STR }, ["name"]),
+  ),
   tool(
     "plan_duplicate",
     "复制指定模拟计划为副本，并设为当前计划。",
@@ -397,8 +402,19 @@ export const TOOL_SPECS: readonly ToolSpec[] = Object.freeze([
   ),
   tool(
     "plan_delete",
-    "删除指定模拟计划（模拟数据，不影响真实选课）。",
+    "删除指定模拟计划（模拟数据，不影响真实选课）；恒定课表不可删除。",
     obj({ plan_id: STR }, ["plan_id"]),
+  ),
+  tool(
+    "plan_set_kind",
+    "修改模拟计划类型，仅支持「临时」与「候选」互转；恒定课表不可修改。" +
+      "用户满意草稿时可把临时计划转为候选。",
+    obj({ plan_id: STR, kind: STR }, ["plan_id", "kind"]),
+  ),
+  tool(
+    "plan_cleanup_temporary",
+    "一键清理当前用户的全部临时计划（不可撤销）；不影响候选与恒定课表。",
+    obj({}),
   ),
   tool(
     "plan_add_items",
@@ -705,6 +721,7 @@ function planBrief(plan: Plan): Record<string, unknown> {
   return {
     plan_id: plan.id,
     name: plan.name,
+    kind: plan.kind,
     item_count: plan.items.length,
     total_credit: round2(total),
     updated_at: plan.updated_at,
@@ -729,6 +746,7 @@ function itemBrief(item: PlanItem): Record<string, unknown> {
     locked: item.locked,
     required: item.required,
     forced: item.forced,
+    constant: item.constant,
   };
 }
 
@@ -1335,6 +1353,7 @@ async function toolPlanCreate(
   const plan = await ctx.runtime.planTools.createPlan(ctx.client_id, name, [], {
     source: "ai",
     label: "AI 新建计划",
+    kind: "temporary",
   });
   activate(ctx, plan);
   return planDetail(plan);
@@ -1364,9 +1383,17 @@ async function toolPlanRename(
   if (!name) {
     return { error: "计划名称不能为空" };
   }
+  const planId = String(args.plan_id ?? "");
+  const existing = await ctx.runtime.planTools.getPlan(ctx.client_id, planId);
+  if (existing === null) {
+    return { error: "计划不存在" };
+  }
+  if (existing.kind === "constant") {
+    return { error: "恒定课表仅用户可编辑，Agent 不能重命名" };
+  }
   const plan = await ctx.runtime.planStore.renamePlan(
     ctx.client_id,
-    String(args.plan_id ?? ""),
+    planId,
     name,
     "ai",
     "AI 重命名计划",
@@ -1380,11 +1407,55 @@ async function toolPlanDelete(
   args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
   const planId = String(args.plan_id ?? "");
+  const existing = await ctx.runtime.planTools.getPlan(ctx.client_id, planId);
+  if (existing === null) {
+    return { deleted: false, plan_id: planId };
+  }
+  if (existing.kind === "constant") {
+    return { error: "恒定课表仅用户可编辑，Agent 不能删除" };
+  }
   const deleted = await ctx.runtime.planStore.deletePlan(ctx.client_id, planId);
   if (deleted && ctx.conversation.active_plan_id === planId) {
     ctx.conversation.active_plan_id = null;
   }
   return { deleted, plan_id: planId };
+}
+
+async function toolPlanSetKind(
+  ctx: ToolContext,
+  args: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const kind = String(args.kind ?? "");
+  if (kind !== "temporary" && kind !== "candidate") {
+    return { error: "只能改为「临时」或「候选」；恒定课表不可修改类型" };
+  }
+  const plan = await ctx.runtime.planTools.setPlanKind(
+    ctx.client_id,
+    String(args.plan_id ?? ""),
+    kind,
+    { source: "ai", label: "AI 修改课表类型" },
+  );
+  if (plan === null) {
+    return { error: "计划不存在" };
+  }
+  activate(ctx, plan);
+  return planBrief(plan);
+}
+
+async function toolPlanCleanupTemporary(
+  ctx: ToolContext,
+  _args: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const result = await ctx.runtime.planTools.cleanupTemporaryPlans(
+    ctx.client_id,
+  );
+  if (
+    ctx.conversation.active_plan_id !== null &&
+    result.plan_ids.includes(ctx.conversation.active_plan_id)
+  ) {
+    ctx.conversation.active_plan_id = null;
+  }
+  return { deleted: result.deleted, plan_ids: result.plan_ids };
 }
 
 async function toolPlanAddItems(
@@ -1652,6 +1723,8 @@ const HANDLERS = new Map<string, ToolHandler>([
   ["plan_duplicate", toolPlanDuplicate],
   ["plan_rename", toolPlanRename],
   ["plan_delete", toolPlanDelete],
+  ["plan_set_kind", toolPlanSetKind],
+  ["plan_cleanup_temporary", toolPlanCleanupTemporary],
   ["plan_add_items", toolPlanAddItems],
   ["plan_remove_items", toolPlanRemoveItems],
   ["plan_replace_item", toolPlanReplaceItem],
@@ -1703,6 +1776,9 @@ export async function executeTool(
     }
     if (error instanceof IneligibleItemError) {
       return { error: error.message, reasons: [...error.reasons] };
+    }
+    if (error instanceof ConstantReadOnlyError) {
+      return { error: error.message };
     }
     if (error instanceof LoginRequiredError) {
       return { error: error.message };

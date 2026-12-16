@@ -18,3 +18,8 @@
 ### 被依赖
 
 - `选课工具/desktop/package.json` — `prepare:package` 脚本
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

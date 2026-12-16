@@ -38,6 +38,5 @@
 
 ## 被依赖
 
-- `pages/RatingsPage.tsx`
-- `components/RatingDrawer.tsx`
-- `components/RatingBadge.tsx`
+<!-- 无已知消费者 -->
+

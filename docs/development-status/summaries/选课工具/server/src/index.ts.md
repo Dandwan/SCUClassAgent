@@ -29,3 +29,8 @@
 
 - `resolveListenHost()` / `startServer(options?)` / `stopServer(app)` / `main()`
 - 类型 `StartServerOptions` — `host?` / `port?` / `logger?` / `staticDir?`
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

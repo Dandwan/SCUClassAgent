@@ -38,3 +38,8 @@
 - `hostForLanAccess(lanAccess)` / `lanAccessForHost(host)`
 - `rebindListeningHost(server, host)`
 - `NetworkSettingsController` — `create()` / `get()` / `setLanAccess(lanAccess)`
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

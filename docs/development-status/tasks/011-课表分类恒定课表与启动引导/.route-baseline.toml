@@ -4,24 +4,25 @@ task = "011-课表分类恒定课表与启动引导"
 
 [[stages]]
 id = "s1"
-title = "后端：课表类型与恒定课表数据层"
+title = "服务端：课表类型与恒定课表数据层"
 instruction = """
-先读提案 §1、§3（后端契约与数据层）、§4、§6、§8，以及现有 `backend/models/schemas.py`、`backend/plans/store.py`、`backend/plans/course_resolver.py`、`backend/tests/test_plan_store.py`。
+先读提案 §1、§3（服务端契约与数据层）、§4、§6、§8，以及现有 `选课工具/server/src/models/schemas.ts`、`server/src/plans/store.ts`、`server/src/plans/courseResolver.ts`、`server/tests/plans.store.test.ts`。
 
-目标：建立三类课表（temporary / candidate / constant）与恒定课表的数据层，不接路由、不改前端。
+目标：在 TypeScript/Fastify 服务端建立三类课表（temporary / candidate / constant）与恒定课表的数据层，不接路由、不改前端。
 
-1. `models/schemas.py`：新增 `PlanKind`（temporary/candidate/constant）；`Plan.kind` 默认 `candidate`；`PlanSummary.kind`；`PlanItem.constant: bool = False`。保留 `prefab` 字段以兼容旧 JSON，但新逻辑不再写入或据其过滤。新增 `PlanKindUpdateRequest`（只接受 temporary/candidate）、恒定课表状态与同步响应模型（exists、needs_bootstrap、schedule_available、missing_from_schedule、dismissed 等）。
-2. `plans/store.py`：
-   - 解析旧状态时 `kind` 缺省 candidate、`constant` 缺省 false；不得删除既有字段或清空旧计划/历史。
-   - `list_plans` 默认排除 constant；新增恒定摘要/详情读取；同 client 最多一张恒定课表，名称「恒定课表」。
-   - `create_plan` 不再依据 `prefab` 或 `from_schedule` 过滤，默认复制当时恒定课表的课程并标记 `constant=True`；复制恒定课表得到候选方案，复制临时方案仍为临时。
-   - 向非恒定方案加课/替换时，若 `(course_code, seq_code)` 存在于恒定课表则置 `constant=True`；向恒定课表加课一律 `constant=True`。
-   - 新增原子操作：删除所有 temporary 方案（含历史，只删该类型）、只减不增移除恒定课程、修改方案类型（仅 temporary⇄candidate，禁止改为 constant）、以教务课表建立恒定课表（幂等）。
-   - `ensure_default_plan` 不再自动创建「当前课表」，保留函数签名并返回未创建；调用方兼容。
-3. 新增 `plans/constant.py`：依赖 store 与 `course_resolver.schedule_items`，实现恒定课表引导/状态/只减不增同步，以及「本进程内本 client 已忽略更新 / 已拒绝引导」的内存状态（后端重启自动清空）。教务未登录或抓取失败返回可读状态，不写数据。涉及课表的读写复用 store 的 client 锁与原子写。
-4. 测试：扩充 `tests/test_plan_store.py`，新增 `tests/test_plan_constant.py`。覆盖旧 JSON 兼容、恒定单例、新建方案种子与恒定标记、临时清理只删临时、只减不增、重复建立/同步幂等、类型修改、会话内存隔离。测试存储目录全部用项目外临时目录。
+1. `server/src/models/schemas.ts`：新增 `planKindSchema = z.enum(["temporary","candidate","constant"])`；`planSchema` 增加 `kind` 默认 `candidate`；`planSummarySchema` 增加 `kind`；`planItemSchema` 增加 `constant: z.boolean().default(false)`。保留 `prefab` 字段以兼容旧 JSON，但新逻辑不再写入或据其过滤。新增 `planKindUpdateRequestSchema`（只接受 temporary/candidate）、恒定课表状态与同步响应 zod 模型（exists、needs_bootstrap、schedule_available、missing_from_schedule、dismissed 等）。
+2. `server/src/plans/store.ts`：
+   - `PlanStore` 解析旧状态时由 zod 补齐 `kind`/`constant`；不得删除既有字段或清空旧计划/历史。
+   - `listPlans` 默认排除 constant；新增恒定摘要/详情读取；同 client 最多一张恒定课表，名称「恒定课表」。
+   - `createPlan` 不再依据 `prefab` 或 `from_schedule` 过滤，默认复制当时恒定课表的课程并标记 `constant=true`；复制恒定课表得到候选方案，复制临时方案仍为临时。
+   - 向非恒定方案加课/替换时，若 `(course_code, seq_code)` 存在于恒定课表则置 `constant=true`；向恒定课表加课一律 `constant=true`。
+   - 新增原子操作：删除所有 temporary 方案（含历史，只删该类型）、只减不增移除恒定课程、修改方案类型（仅 temporary⇄candidate，禁止改为 constant）。
+   - `ensureDefaultPlan` 不再自动创建「当前课表」，保留函数签名并返回未创建；调用方兼容。
+   - 所有新增写操作继续走 `KeyedMutex` 与 `writeJsonFileAtomic`，不绕开每 client 锁。
+3. 新增 `server/src/plans/constant.ts`：依赖 `PlanStore` 与 `courseResolver.scheduleItems`，实现恒定课表引导/状态/只减不增同步，以及「本进程内本 client 已忽略更新 / 已拒绝引导」的内存状态（后端重启自动清空）。教务未登录或抓取失败返回可读状态，不写数据。依赖通过构造参数注入，测试用 mock。
+4. 测试：扩充 `server/tests/plans.store.test.ts`，新增 `server/tests/plans.constant.test.ts`（Vitest）。覆盖旧 JSON 兼容、恒定单例、新建方案种子与恒定标记、临时清理只删临时、只减不增、重复建立/同步幂等、类型修改、会话内存隔离。测试存储目录全部用系统临时目录。
 
-边界：不改路由、AI、前端；不引入依赖；不访问真实教务（mock schedule_items）；不删除既有能力。完成后运行相关 unittest。
+边界：不改路由、AI、前端；不引入依赖；不访问真实教务（mock scheduleItems）；不删除既有能力。完成后运行 `npm test --workspace server` 中相关用例。
 """
 
   [[stages.gates]]
@@ -38,20 +39,20 @@ instruction = """
 
 [[stages]]
 id = "s2"
-title = "后端：恒定课表 API、Agent 权限与启动状态"
+title = "服务端：恒定课表 API、Agent 权限与启动状态"
 instruction = """
-先读提案 §1、§3（后端路由/工具/Agent）、§4、§6、§8，以及 s1 产出的 `plans/constant.py`、`plans/store.py`、`plans/tools.py`、`routers/plans.py`、`ai/agent.py`、`ai/prompt.py`。
+先读提案 §1、§3（服务端路由/工具/Agent）、§4、§6、§8，以及 s1 产出的 `server/src/plans/constant.ts`、`plans/store.ts`、`plans/tools.ts`、`routers/plans.ts`、`ai/agent.ts`、`ai/prompt.ts`、`app.ts`。
 
 目标：暴露恒定课表/临时清理/类型修改/启动状态接口，并在服务层强制 Agent 的恒定只读权限。
 
-1. `routers/plans.py`：新增 `GET /plans/constant`、`POST /plans/constant/from-schedule`（需登录、幂等）、`GET /plans/constant/status`（未登录时 schedule_available=false 且不报错）、`POST /plans/constant/dismiss-update`、`POST /plans/constant/dismiss-bootstrap`、`POST /plans/constant/sync`（需登录、只减不增、失败不写）、`POST /plans/cleanup-temporary`、`PATCH /plans/{id}/kind`（仅 temporary/candidate）。静态路径声明在 `/plans/{plan_id}` 之前。`GET /plans` 继续排除恒定。所有返回 Plan 的端点按当前设置重算资格。
-2. 新增 `routers/intro.py` 并在 `main.py` 注册：`GET /api/intro/status` 按 client 标识在进程内存原子记录并返回本次是否首次；同进程第二次起 false；后端重启恢复。不写磁盘、不读会话 Cookie 以外敏感信息。补 `tests/test_intro_api.py`。
-3. `plans/tools.py`：封装恒定状态/建立/同步/临时清理/类型修改；新增统一守卫：`source="ai"` 时拒绝对恒定课表执行任何写操作，拒绝新增/删除/patch/替换 `constant=True` 的课程项；优化写回保留恒定课程；版本回滚若涉及恒定课程则拒绝 AI 执行。错误信息用可读中文。
-4. `ai/agent.py`：新增 `plan_set_kind`（仅临时⇄候选）与 `plan_cleanup_temporary` 工具；所有计划写工具接入上述守卫；工具结果带 kind 与恒定标记。白名单继续自检不含 select/grab。
-5. `ai/prompt.py`：课表约定更新为三类——恒定课表对 Agent 只读、恒定课程不可编辑、临时课表用于草稿并可用清理工具、候选课表由用户维护；保持长度上限与注入防护。
-6. 测试：更新 `tests/test_plans_api.py`、`tests/test_plan_tools.py`、`tests/test_ai_agent.py`、`tests/test_ai_prompt.py`。必须逐个断言 AI 的 create/rename/delete/duplicate/add/remove/patch/batch/replace/optimize/restore 写路径在恒定课表或恒定课程上被拒绝，并断言新增工具已注册。
+1. `server/src/routers/plans.ts`：新增 `GET /plans/constant`、`POST /plans/constant/from-schedule`（需登录、幂等）、`GET /plans/constant/status`（未登录时 schedule_available=false 且不报错）、`POST /plans/constant/dismiss-update`、`POST /plans/constant/dismiss-bootstrap`、`POST /plans/constant/sync`（需登录、只减不增、失败不写）、`POST /plans/cleanup-temporary`、`PATCH /plans/{id}/kind`（仅 temporary/candidate）。静态路径声明在 `/plans/{plan_id}` 之前。`GET /plans` 继续排除恒定。所有返回 Plan 的端点继续调用 `withCurrentEligibility`。
+2. 新增 `server/src/routers/intro.ts` 并在 `server/src/app.ts` 注册（prefix `/api`）：`GET /api/intro/status` 按 client 标识在进程内存原子记录并返回本次是否首次；同进程第二次起 false；后端重启恢复。不写磁盘、不含敏感信息。补 `server/tests/routers.intro.test.ts`。
+3. `server/src/plans/tools.ts`：`PlanTools` 封装恒定状态/建立/同步/临时清理/类型修改；新增统一守卫：`source="ai"` 时拒绝对恒定课表执行任何写操作，拒绝新增/删除/patch/替换 `constant=true` 的课程项；优化写回保留恒定课程；版本回滚若涉及恒定课程则拒绝 AI 执行。错误信息用可读中文。
+4. `server/src/ai/agent.ts`：新增 `plan_set_kind`（仅临时⇄候选）与 `plan_cleanup_temporary` 工具；所有计划写工具接入上述守卫；工具结果带 kind 与恒定标记。`TOOL_NAMES` 继续自检不含 select/grab。
+5. `server/src/ai/prompt.ts`：课表约定更新为三类——恒定课表对 Agent 只读、恒定课程不可编辑、临时课表用于草稿并可用清理工具、候选课表由用户维护；保持长度上限与注入防护。
+6. 测试：更新 `server/tests/routers.plans.test.ts`、`server/tests/plans.tools.test.ts`、`server/tests/ai.agent.test.ts`、`server/tests/ai.prompt.test.ts`。必须逐个断言 AI 的 create/rename/delete/duplicate/add/remove/patch/batch/replace/optimize/restore 写路径在恒定课表或恒定课程上被拒绝，并断言新增工具已注册。
 
-边界：不改前端；不让恒定权限只依赖提示词；不新增真实选课/抢课工具；测试 mock 教务与上游。完成后运行相关 unittest。
+边界：不改前端；不让恒定权限只依赖提示词；不新增真实选课/抢课工具；测试 mock 教务与上游。完成后运行相关 Vitest 与 `npm run typecheck --workspace server`。
 """
 
   [[stages.gates]]
@@ -70,15 +71,15 @@ instruction = """
 id = "s3"
 title = "前端：计划类型与恒定课表数据层"
 instruction = """
-先读提案 §3（前端数据层）、§4、§6 与 s1/s2 新增的接口契约，参考现有 `frontend/src/api/client.ts`、`hooks/usePlans.ts`。
+先读提案 §3（前端数据层）、§4、§6 与 s1/s2 新增的接口契约，参考现有 `选课工具/frontend/src/api/client.ts`、`hooks/usePlans.ts`。
 
 目标：只改数据层，不改页面视觉。
 
-1. `api/client.ts`：同步 `PlanKind`、`Plan.kind`、`PlanSummary.kind`、`PlanItem.constant`；新增恒定摘要/状态/建立/忽略更新/忽略引导/同步、临时清理、类型修改接口与类型；`createPlan` 不再依赖 `from_schedule`；保持既有 401 语义与请求封装。
-2. `hooks/usePlans.ts`：新增恒定摘要与状态查询（无登录/无数据时优雅禁用）、建立/忽略/同步/清理临时/修改类型 mutation；成功后统一失效 plans、plan、planAnalysis、planSeries、planSettings、planVersions 与恒定相关 query。
+1. `frontend/src/api/client.ts`：同步 `PlanKind`、`Plan.kind`、`PlanSummary.kind`、`PlanItem.constant`；新增恒定摘要/状态/建立/忽略更新/忽略引导/同步、临时清理、类型修改接口与类型；`createPlan` 不再依赖 `from_schedule`；保持既有 401 语义与请求封装。
+2. `frontend/src/hooks/usePlans.ts`：新增恒定摘要与状态查询（无登录/无数据时优雅禁用）、建立/忽略/同步/清理临时/修改类型 mutation；成功后统一失效 plans、plan、planAnalysis、planSeries、planSettings、planVersions 与恒定相关 query。
 3. 确保所有现有 hooks 的返回类型仍兼容旧数据（kind/constant 缺失时按 candidate/false 兜底不作为崩溃来源）。
 
-边界：不改 `PlansPage.tsx`、样式、后端；不引入依赖。完成后运行 `npm run build` 与 `npm run lint`。
+边界：不改 `PlansPage.tsx`、样式、服务端；不引入依赖。完成后运行 `npm run build --workspace frontend` 与 `npm run lint --workspace frontend`。
 """
 
   [[stages.gates]]
@@ -99,17 +100,17 @@ title = "前端：双轴统计图自适应量程"
 parallel_group = "group-a"
 scope = ["选课工具/frontend/src/pages/PlansPage.tsx", "选课工具/frontend/src/styles/pages.css"]
 instruction = """
-先读提案 §1、§3（统计图）、§6 与现有 `frontend/src/pages/PlansPage.tsx` 中的 `PlanStatsChart`、`styles/pages.css`。
+先读提案 §1、§3（统计图）、§6 与现有 `选课工具/frontend/src/pages/PlansPage.tsx` 中的 `PlanStatsChart`、`METRIC_META`、`TICK_PCTS`、`styles/pages.css`。
 
 目标：只改统计图自适应与相关样式，不改其它页面逻辑。
 
-1. 移除左右轴写死的 0–100（压力）、0–12（课时）、0–100%（满课概率）量程。
-2. 按轴所属统计量对当前可见序列计算自适应域：数据最小/最大值、10% 左右留白、按 1/2/5×10^n 取好看的刻度步长，生成 4–5 个刻度；两轴独立计算。概率轴限制在 0–100%，压力/课时下限不低于 0；空序列、单点、全等值、全 0 都要有稳定可读量程。
+1. 移除左右轴写死的 0–100（压力）、0–12（课时）、0–100%（满课概率）量程，以及固定 `TICK_PCTS` 百分比坐标。
+2. 按轴所属统计量对当前可见序列计算自适应域：数据最小/最大值、约 10% 留白、按 1/2/5×10^n 取好看的刻度步长，生成 4–5 个刻度；两轴独立计算。概率轴限制在 0–100%，压力/课时下限不低于 0；空序列、单点、全等值、全 0 都要有稳定可读量程。
 3. 折线、柱状、网格线、左右轴标签、悬停提示全部使用新比例尺；图例与最多 4 条曲线/两类统计量规则不变；不得出现 NaN/Infinity。
 4. 图例删除、折线/柱状切换、空计划/401 降级提示等现有行为保持不变。
 5. 样式只调整轴标签宽度、网格与响应式，视觉风格与现有页面一致，不引入依赖、不写内联布局。
 
-边界：不改计划 CRUD/恒定/临时逻辑（后续阶段负责）；不改后端。完成后运行 `npm run build` 与 `npm run lint`。
+边界：不改计划 CRUD/恒定/临时逻辑（后续阶段负责）；不改服务端。完成后运行 `npm run build --workspace frontend` 与 `npm run lint --workspace frontend`。
 """
 
   [[stages.gates]]
@@ -130,17 +131,17 @@ title = "前端：启动弹窗与 Markdown 渲染"
 parallel_group = "group-a"
 scope = ["选课工具/frontend/src/App.tsx", "选课工具/frontend/src/main.tsx", "选课工具/frontend/src/api/client.ts", "选课工具/frontend/src/hooks/useIntro.ts", "选课工具/frontend/src/components/IntroModal.tsx", "选课工具/frontend/src/utils/markdown.tsx", "选课工具/frontend/src/styles/intro.css"]
 instruction = """
-先读提案 §1、§3（启动弹窗）、§6 与 s2 的 `GET /api/intro/status`，参考 `frontend/src/App.tsx`、`main.tsx`、`api/client.ts` 与 `index.css` / `styles/layout.css` 的设计 token。
+先读提案 §1、§3（启动弹窗）、§6 与 s2 的 `GET /api/intro/status`，参考 `选课工具/frontend/src/App.tsx`、`main.tsx`、`api/client.ts` 与 `index.css` / `styles/layout.css` 的设计 token。
 
-目标：实现每后端进程、每 client 只弹一次的启动弹窗。
+目标：实现每 Node 服务进程、每 client 只弹一次的启动弹窗。
 
-1. 新增 `utils/markdown.tsx`：零依赖安全渲染标题、粗体、斜体、行内代码、代码块、有序/无序列表、链接（`rel=\"noopener noreferrer\"`）、分隔线、段落；只生成 React 元素，禁止 `dangerouslySetInnerHTML`，不执行原始 HTML。
-2. 新增 `components/IntroModal.tsx`：Markdown 正文；首行为加粗免责声明「本工具只提供信息检索功能，不保证信息绝对准确，请注意核实。本工具不提供任何选课建议。」；教程覆盖登录、可选课程、我的课表、模拟课表的临时/候选/恒定、评价库、AI 助手与风险提示；右下角唯一「确认」按钮；`role=\"dialog\"`、`aria-modal=\"true\"`、初始焦点在弹窗/确认按钮、确认后关闭并归还焦点；移动端正文可滚动。
-3. `api/client.ts` 增加 `fetchIntroStatus()`；新增 `hooks/useIntro.ts` 在 App 挂载时只请求一次。
-4. `App.tsx` 挂载弹窗（登录前后都可显示，不遮挡路由功能）；`main.tsx` 引入新 `styles/intro.css`。
-5. `styles/intro.css`：复用设计 token，白色卡片、16px 圆角、细边框、克制阴影、系统字体、`#0b57d0` 主色确认按钮、最大宽约 620px、正文 max-height 滚动、390px 下自适应；不写页面级内联样式。
+1. 新增 `frontend/src/utils/markdown.tsx`：零依赖安全渲染标题、粗体、斜体、行内代码、代码块、有序/无序列表、链接（`rel="noopener noreferrer"`）、分隔线、段落；只生成 React 元素，禁止 `dangerouslySetInnerHTML`，不执行原始 HTML。
+2. 新增 `frontend/src/components/IntroModal.tsx`：Markdown 正文；首行为加粗免责声明「本工具只提供信息检索功能，不保证信息绝对准确，请注意核实。本工具不提供任何选课建议。」；教程覆盖登录、可选课程、我的课表、模拟课表的临时/候选/恒定、评价库、AI 助手与风险提示；右下角唯一「确认」按钮；`role="dialog"`、`aria-modal="true"`、初始焦点在弹窗/确认按钮、确认后关闭并归还焦点；移动端正文可滚动。
+3. `frontend/src/api/client.ts` 增加 `fetchIntroStatus()`；新增 `frontend/src/hooks/useIntro.ts` 在 App 挂载时只请求一次。
+4. `frontend/src/App.tsx` 挂载弹窗（登录前后都可显示，不遮挡路由功能）；`frontend/src/main.tsx` 引入新 `styles/intro.css`。
+5. `frontend/src/styles/intro.css`：复用设计 token，白色卡片、16px 圆角、细边框、克制阴影、系统字体、`#0b57d0` 主色确认按钮、最大宽约 620px、正文 max-height 滚动、390px 下自适应；不写页面级内联样式。
 
-边界：不改 `PlansPage.tsx`、`pages.css`、后端；不引入第三方 Markdown/UI 库；不使用 localStorage/sessionStorage 记录弹窗状态。完成后运行 `npm run build` 与 `npm run lint`。
+边界：不改 `PlansPage.tsx`、`pages.css`、服务端；不引入第三方 Markdown/UI 库；不使用 localStorage/sessionStorage 记录弹窗状态。完成后运行 `npm run build --workspace frontend` 与 `npm run lint --workspace frontend`。
 """
 
   [[stages.gates]]
@@ -159,7 +160,7 @@ instruction = """
 id = "s6"
 title = "前端：恒定置顶区、临时清理与类型切换"
 instruction = """
-先读提案 §3（恒定/临时 UI）、§4、§6 与 s1–s3 的接口与 hooks，参考现有 `PlansPage.tsx`、`ScheduleGrid.tsx`、`styles/pages.css`。
+先读提案 §3（恒定/临时 UI）、§4、§6 与 s1–s3 的接口与 hooks，参考现有 `选课工具/frontend/src/pages/PlansPage.tsx`、`components/ScheduleGrid.tsx`、`styles/pages.css`。
 
 目标：把三类课表语义落到模拟课表页面。
 
@@ -171,7 +172,7 @@ instruction = """
 6. 两种询问弹窗：恒定课表为空且未忽略时询问是否以当前教务已选课程建立；恒定课表存在且教务课表缺少其课程时列出缺失课程并询问是否更新（文案明确只减不增）；选择暂不更新时调用忽略接口，本后端进程内不再询问。教务未登录时给出可读提示，不反复弹窗。
 7. 样式写入 `styles/pages.css`，复用 `.card`、`.modal`、`.tag`、`.btn`、`.segmented` 等共享类；保持 Apple/Google 风格、AI 侧栏挤压与 1440/1024/390 布局。
 
-边界：不改后端、启动弹窗、统计图核心算法；不丢失计划 CRUD/分析/版本/一键选课/添加课程强选能力；不引入依赖。完成后运行 `npm run build` 与 `npm run lint`。
+边界：不改服务端、启动弹窗、统计图核心算法；不丢失计划 CRUD/分析/版本/一键选课/添加课程强选能力；不引入依赖。完成后运行 `npm run build --workspace frontend` 与 `npm run lint --workspace frontend`。
 """
 
   [[stages.gates]]
@@ -192,9 +193,9 @@ title = "全量回归、文档与提交"
 instruction = """
 只做收尾，不新增功能。
 
-1. 运行后端全套 unittest（测试目录与数据全在项目外），运行前端 `npm run build` 与 `npm run lint`。
+1. 运行 `npm test --workspace server`、`npm run typecheck --workspace server`、`npm run build --workspace frontend`、`npm run lint --workspace frontend`（测试与数据全部使用系统临时目录）。
 2. 手工/浏览器检查：启动弹窗只弹一次且 Markdown/免责声明/确认按钮正确；恒定置顶区与两种询问；临时清理二次确认且不误删；临时⇄候选切换；新建方案带入恒定课程；统计图空/单点/多曲线自适应；AI 侧栏在恒定课表上执行写操作被拒绝；旧计划数据仍可打开。
-3. 更新稳定知识 `knowledge/架构.md`、`模块设计.md`、`背景.md`、`规范.md` 与所有改动源码摘要（经 `omd edit` 草稿通道），记录三类课表、恒定生命周期、AI 只读边界、会话语义、自适应图表。
+3. 更新稳定知识 `docs/development-status/knowledge/架构.md`、`模块设计.md`、`背景.md`、`规范.md` 与所有改动源码摘要（经 `omd edit` 草稿通道），记录三类课表、恒定生命周期、AI 只读边界、会话语义、自适应图表。
 4. 写实现报告 `tasks/011/report.md`：逐项验证、风险与遗留。
 5. 检查 `git status`：只含本任务文件；无测试残留、无用户数据、无本机绝对路径、无临时文件。
 6. 不手工 commit；由 sub_repo 门禁统一提交，答案填 `.`。

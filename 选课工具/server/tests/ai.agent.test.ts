@@ -29,8 +29,10 @@ import {
 import { activateProvider, createProvider } from "../src/ai/providers.js";
 import {
   courseInfoSchema,
+  planItemSchema,
   planSettingsSchema,
   type CourseInfo,
+  type Plan,
 } from "../src/models/schemas.js";
 import { PlanStore } from "../src/plans/store.js";
 import { PlanTools } from "../src/plans/tools.js";
@@ -696,6 +698,174 @@ describe("Agent 循环", () => {
   });
 });
 
+// ── AI 恒定只读边界 ─────────────────────────────────────────
+
+describe("AI 恒定只读写路径全部拒绝", () => {
+  function constantItem(code = "C1"): ReturnType<typeof planItemSchema.parse> {
+    return planItemSchema.parse({
+      course_code: code,
+      seq_code: "01",
+      name: `恒定课程${code}`,
+      credit: 3.0,
+      source: "schedule",
+      time_slots: [{ weekday: 1, start_period: 1, duration: 2 }],
+    });
+  }
+
+  async function seedConstant(): Promise<Plan> {
+    const [created, plan] = await harness.planStore.createConstantPlan(CID, [
+      constantItem(),
+    ]);
+    expect(created).toBe(true);
+    return plan!;
+  }
+
+  it("恒定课表上的改名/删除/复制/增删改/优化/回滚/改类型被拒绝", async () => {
+    const constant = await seedConstant();
+    expect(constant.kind).toBe("constant");
+    const ctx = context("conv-constant-write");
+    const planId = constant.id;
+
+    const cases: Array<[string, Record<string, unknown>]> = [
+      ["plan_rename", { plan_id: planId, name: "新名字" }],
+      ["plan_delete", { plan_id: planId }],
+      ["plan_duplicate", { plan_id: planId }],
+      [
+        "plan_add_items",
+        { plan_id: planId, items: [{ course_code: "A", seq_code: "01" }] },
+      ],
+      [
+        "plan_remove_items",
+        { plan_id: planId, items: [{ course_code: "C1", seq_code: "01" }] },
+      ],
+      [
+        "plan_replace_item",
+        {
+          plan_id: planId,
+          old_course_code: "C1",
+          old_seq_code: "01",
+          new_course_code: "B",
+          new_seq_code: "01",
+        },
+      ],
+      [
+        "plan_patch_item",
+        { plan_id: planId, course_code: "C1", seq_code: "01", locked: true },
+      ],
+      ["plan_optimize", { plan_id: planId, apply: true }],
+      [
+        "plan_restore_version",
+        { plan_id: planId, version_id: "missing-version" },
+      ],
+      ["plan_set_kind", { plan_id: planId, kind: "temporary" }],
+    ];
+
+    for (const [name, args] of cases) {
+      const result = await executeTool(ctx, name, args);
+      expect(result.error, `${name} 应被拒绝`).toBeTruthy();
+      expect(String(result.error)).toContain("恒定");
+    }
+
+    // 恒定课表本身未被改动。
+    const stored = await harness.planStore.getConstantPlan(CID);
+    expect(stored!.items.map((item) => item.course_code)).toEqual(["C1"]);
+  });
+
+  it("候选方案中的恒定课程拒绝 AI 删除/patch/替换/整体替换/回滚", async () => {
+    await seedConstant();
+    const candidate = await harness.planStore.createPlan(CID, "候选方案");
+    expect(candidate.items[0]!.constant).toBe(true);
+    const ctx = context("conv-constant-item");
+    const planId = candidate.id;
+
+    const cases: Array<[string, Record<string, unknown>]> = [
+      [
+        "plan_remove_items",
+        { plan_id: planId, items: [{ course_code: "C1", seq_code: "01" }] },
+      ],
+      [
+        "plan_patch_item",
+        { plan_id: planId, course_code: "C1", seq_code: "01", required: true },
+      ],
+      [
+        "plan_replace_item",
+        {
+          plan_id: planId,
+          old_course_code: "C1",
+          old_seq_code: "01",
+          new_course_code: "B",
+          new_seq_code: "01",
+        },
+      ],
+      [
+        "plan_add_items",
+        {
+          plan_id: planId,
+          items: [{ course_code: "B", seq_code: "01" }],
+          replace: true,
+        },
+      ],
+    ];
+    for (const [name, args] of cases) {
+      const result = await executeTool(ctx, name, args);
+      expect(result.error, `${name} 应被拒绝`).toBeTruthy();
+      expect(String(result.error)).toContain("恒定");
+    }
+
+    const versions = await harness.planStore.listVersions(CID, planId);
+    const restore = await executeTool(ctx, "plan_restore_version", {
+      plan_id: planId,
+      version_id: versions[0]!.version_id,
+    });
+    expect(String(restore.error)).toContain("恒定");
+
+    // 恒定课程仍在候选方案中。
+    const stored = await harness.planStore.getPlan(CID, planId);
+    expect(stored!.items.find((item) => item.course_code === "C1")!.constant).toBe(
+      true,
+    );
+  });
+
+  it("AI 可新增临时方案、切换类型并清理临时方案", async () => {
+    const ctx = context("conv-temp-lifecycle");
+
+    const created = await executeTool(ctx, "plan_create", {
+      name: "AI 草稿",
+    });
+    expect(created.error).toBeUndefined();
+    expect(created.kind).toBe("temporary");
+    expect(created.constant).toBeUndefined();
+
+    const planId = String(created.plan_id);
+    const converted = await executeTool(ctx, "plan_set_kind", {
+      plan_id: planId,
+      kind: "candidate",
+    });
+    expect(converted.error).toBeUndefined();
+    expect(converted.kind).toBe("candidate");
+
+    await harness.planStore.createPlan(CID, "另一个临时", [], "manual", "", "temporary");
+    const cleaned = await executeTool(
+      ctx,
+      "plan_cleanup_temporary",
+      {},
+    );
+    expect(cleaned.error).toBeUndefined();
+    expect(cleaned.deleted).toBe(1);
+    expect(Array.isArray(cleaned.plan_ids)).toBe(true);
+    expect(ctx.conversation.active_plan_id).toBe(planId);
+  });
+
+  it("AI 不能把计划改为恒定或非法类型", async () => {
+    const candidate = await harness.planStore.createPlan(CID, "候选");
+    const result = await executeTool(context("conv-kind-invalid"), "plan_set_kind", {
+      plan_id: candidate.id,
+      kind: "constant",
+    });
+    expect(String(result.error)).toContain("恒定");
+  });
+});
+
 // ── 评价库工具 ───────────────────────────────────────────────
 
 describe("评价库工具", () => {
@@ -810,6 +980,8 @@ describe("工具注册表", () => {
       "search_reviews",
       "plan_list",
       "plan_create",
+      "plan_set_kind",
+      "plan_cleanup_temporary",
       "plan_add_items",
       "plan_get",
       "plan_metrics",

@@ -17,3 +17,8 @@ server 的 Vitest 配置：Node 环境、仅收集 `tests/**/*.test.ts`、关闭
 - `include` — `tests/**/*.test.ts`
 - `environment` — `node`
 - `restoreMocks` / `clearMocks` — 用例隔离
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

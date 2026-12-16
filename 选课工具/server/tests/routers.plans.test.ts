@@ -174,32 +174,26 @@ describe("计划 CRUD", () => {
     expect(listingB.json().data).toEqual([]);
   });
 
-  it("从课表创建只带入预制课程", async () => {
-    const prefab = makeItem("CS101", [], {
-      name: "程序设计",
-      credit: 4.0,
-      course_property: "必修",
-      source: "schedule",
-      prefab: true,
-    });
-    const nonPrefab = makeItem("ART200", [], {
-      name: "艺术鉴赏",
-      credit: 2.0,
-      course_property: "选修",
-      source: "schedule",
-      prefab: false,
-    });
-    scheduleItemsImpl = async () => [prefab, nonPrefab];
+  it("新建方案自动带入恒定课程，忽略 from_schedule", async () => {
+    const cid = HEADERS_A["x-client-id"];
+    await store.createConstantPlan(cid, [
+      makeItem("CS101", [], { name: "程序设计", credit: 4.0 }),
+    ]);
+    // from_schedule 已忽略：即使教务可用也不走抓取。
+    scheduleItemsImpl = async () => {
+      throw new Error("should not fetch schedule");
+    };
 
     const response = await request("POST", "/api/plans", {
       name: "新计划",
       from_schedule: true,
     });
     expect(response.statusCode).toBe(200);
-    const items = response.json().data.items as PlanItem[];
+    const data = response.json().data;
+    expect(data.kind).toBe("candidate");
+    const items = data.items as PlanItem[];
     expect(items.map((item) => item.course_code)).toEqual(["CS101"]);
-    expect(items[0].prefab).toBe(true);
-    expect(items[0].course_property).toBe("必修");
+    expect(items[0].constant).toBe(true);
   });
 });
 
@@ -424,7 +418,7 @@ describe("计划课程项", () => {
 });
 
 describe("ensure-default", () => {
-  it("幂等创建当前课表", async () => {
+  it("不再自动创建当前课表", async () => {
     const course = scheduleCourseSchema.parse({
       course_code: "CS101",
       seq_code: "01",
@@ -442,8 +436,8 @@ describe("ensure-default", () => {
     );
     expect(first.statusCode).toBe(200);
     const body = first.json().data;
-    expect(body.created).toBe(true);
-    expect(body.plan.name).toBe("当前课表");
+    expect(body.created).toBe(false);
+    expect(body.plan).toBeNull();
 
     const second = await request(
       "POST",
@@ -457,7 +451,228 @@ describe("ensure-default", () => {
     expect(body2.plan).toBeNull();
 
     const listing = await request("GET", "/api/plans", undefined, HEADERS_C);
-    expect(listing.json().data).toHaveLength(1);
+    expect(listing.json().data).toHaveLength(0);
+  });
+});
+
+describe("恒定课表 API", () => {
+  const cid = HEADERS_A["x-client-id"];
+
+  it("未建立时摘要为 null 且不被当作计划 ID", async () => {
+    const response = await request("GET", "/api/plans/constant");
+    expect(response.statusCode).toBe(200);
+    expect(response.json().data).toBeNull();
+  });
+
+  it("未登录：建立返回 401，状态不报错且 schedule_available=false", async () => {
+    loggedIn = false;
+
+    const bootstrap = await request(
+      "POST",
+      "/api/plans/constant/from-schedule",
+    );
+    expect(bootstrap.statusCode).toBe(401);
+
+    const status = await request("GET", "/api/plans/constant/status");
+    expect(status.statusCode).toBe(200);
+    const data = status.json().data;
+    expect(data.exists).toBe(false);
+    expect(data.schedule_available).toBe(false);
+    expect(data.needs_bootstrap).toBe(false);
+  });
+
+  it("以教务课表建立恒定课表并幂等", async () => {
+    scheduleItemsImpl = async () => [
+      makeItem("CS101", [], {
+        name: "程序设计",
+        credit: 4.0,
+        source: "schedule",
+      }),
+    ];
+
+    const first = await request(
+      "POST",
+      "/api/plans/constant/from-schedule",
+    );
+    expect(first.statusCode).toBe(200);
+    const created = first.json().data;
+    expect(created.created).toBe(true);
+    expect(created.plan.kind).toBe("constant");
+    expect(created.plan.name).toBe("恒定课表");
+    expect(created.plan.items[0].constant).toBe(true);
+
+    const second = await request(
+      "POST",
+      "/api/plans/constant/from-schedule",
+    );
+    expect(second.statusCode).toBe(200);
+    expect(second.json().data.created).toBe(false);
+    expect(second.json().data.plan.id).toBe(created.plan.id);
+
+    const summary = await request("GET", "/api/plans/constant");
+    expect(summary.statusCode).toBe(200);
+    expect(summary.json().data).toMatchObject({
+      id: created.plan.id,
+      kind: "constant",
+      item_count: 1,
+    });
+
+    // GET /plans 继续排除恒定课表。
+    const listing = await request("GET", "/api/plans");
+    expect(listing.json().data).toHaveLength(0);
+
+    const status = (await request("GET", "/api/plans/constant/status")).json()
+      .data;
+    expect(status.exists).toBe(true);
+    expect(status.schedule_available).toBe(true);
+    expect(status.missing_from_schedule).toEqual([]);
+  });
+
+  it("教务课表抓取失败时建立返回 502 且不写数据", async () => {
+    scheduleItemsImpl = async () => {
+      throw new Error("schedule down");
+    };
+    const response = await request(
+      "POST",
+      "/api/plans/constant/from-schedule",
+    );
+    expect(response.statusCode).toBe(502);
+    expect(await store.getConstantPlan(cid)).toBeNull();
+  });
+
+  it("状态在教务抓取失败时返回可读状态而非 500", async () => {
+    await store.createConstantPlan(cid, [makeItem("CS101", [])]);
+    scheduleItemsImpl = async () => {
+      throw new Error("schedule down");
+    };
+    const response = await request("GET", "/api/plans/constant/status");
+    expect(response.statusCode).toBe(200);
+    const data = response.json().data;
+    expect(data.exists).toBe(true);
+    expect(data.schedule_available).toBe(false);
+    expect(data.missing_from_schedule).toEqual([]);
+  });
+
+  it("忽略更新/引导标记为已处理", async () => {
+    const dismissUpdate = await request(
+      "POST",
+      "/api/plans/constant/dismiss-update",
+    );
+    expect(dismissUpdate.json().data).toEqual({ dismissed: true });
+    const dismissBootstrap = await request(
+      "POST",
+      "/api/plans/constant/dismiss-bootstrap",
+    );
+    expect(dismissBootstrap.json().data).toEqual({ dismissed: true });
+
+    // 空恒定课表 + 已拒绝建立：needs_bootstrap=false。
+    const status = (await request("GET", "/api/plans/constant/status")).json()
+      .data;
+    expect(status.needs_bootstrap).toBe(false);
+
+    await store.createConstantPlan(cid, [makeItem("CS101", [])]);
+    scheduleItemsImpl = async () => [makeItem("CS101", [])];
+    const after = (await request("GET", "/api/plans/constant/status")).json()
+      .data;
+    expect(after.dismissed).toBe(true);
+  });
+
+  it("只减不增同步：移除缺失课程，需登录", async () => {
+    await store.createConstantPlan(cid, [
+      makeItem("CS101", []),
+      makeItem("CS102", []),
+    ]);
+    scheduleItemsImpl = async () => [makeItem("CS101", [])];
+
+    const sync = await request("POST", "/api/plans/constant/sync");
+    expect(sync.statusCode).toBe(200);
+    const data = sync.json().data;
+    expect(data.removed.map((item: { course_code: string }) => item.course_code)).toEqual([
+      "CS102",
+    ]);
+    expect(
+      (data.plan.items as PlanItem[]).map((item) => item.course_code),
+    ).toEqual(["CS101"]);
+    // 不新增：常量课表课程数没有回到两条。
+    expect(data.plan.items).toHaveLength(1);
+
+    loggedIn = false;
+    expect(
+      (await request("POST", "/api/plans/constant/sync")).statusCode,
+    ).toBe(401);
+  });
+
+  it("同步失败返回 502 且不改动恒定课表", async () => {
+    await store.createConstantPlan(cid, [
+      makeItem("CS101", []),
+      makeItem("CS102", []),
+    ]);
+    const before = await store.getConstantPlan(cid);
+    scheduleItemsImpl = async () => {
+      throw new Error("schedule down");
+    };
+    const response = await request("POST", "/api/plans/constant/sync");
+    expect(response.statusCode).toBe(502);
+    expect(await store.getConstantPlan(cid)).toEqual(before);
+  });
+
+  it("清理临时课表只删临时方案", async () => {
+    await store.createPlan(cid, "临时一", [], "manual", "", "temporary");
+    await store.createPlan(cid, "临时二", [], "manual", "", "temporary");
+    const candidate = await store.createPlan(cid, "候选");
+    await store.createConstantPlan(cid, [makeItem("CS101", [])]);
+
+    const response = await request("POST", "/api/plans/cleanup-temporary");
+    expect(response.statusCode).toBe(200);
+    const data = response.json().data;
+    expect(data.deleted).toBe(2);
+    expect(data.plan_ids).toHaveLength(2);
+
+    const remaining = (await request("GET", "/api/plans")).json().data as Array<{
+      id: string;
+      kind: string;
+    }>;
+    expect(remaining.map((plan) => plan.id)).toEqual([candidate.id]);
+    expect(await store.getConstantPlan(cid)).not.toBeNull();
+  });
+
+  it("修改方案类型：临时⇄候选；恒定返回 400；缺失 404", async () => {
+    const plan = await createPlan("类型计划");
+    const updated = await request(
+      "PATCH",
+      `/api/plans/${plan.id}/kind`,
+      { kind: "temporary" },
+    );
+    expect(updated.statusCode).toBe(200);
+    expect(updated.json().data.kind).toBe("temporary");
+
+    const back = await request(
+      "PATCH",
+      `/api/plans/${plan.id}/kind`,
+      { kind: "candidate" },
+    );
+    expect(back.statusCode).toBe(200);
+    expect(back.json().data.kind).toBe("candidate");
+
+    expect(
+      (
+        await request("PATCH", "/api/plans/missing/kind", {
+          kind: "temporary",
+        })
+      ).statusCode,
+    ).toBe(404);
+
+    const [created, constant] = await store.createConstantPlan(cid, [
+      makeItem("CS101", []),
+    ]);
+    expect(created).toBe(true);
+    const rejected = await request(
+      "PATCH",
+      `/api/plans/${constant!.id}/kind`,
+      { kind: "temporary" },
+    );
+    expect(rejected.statusCode).toBe(400);
+    expect(rejected.json().error).toContain("恒定");
   });
 });
 

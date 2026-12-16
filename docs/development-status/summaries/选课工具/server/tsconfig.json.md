@@ -20,3 +20,8 @@ server 的类型检查配置。继承根 `tsconfig.base.json`，启用 `types: [
 
 - `include` — src、tests、vitest 配置
 - `noEmit` — 仅类型检查
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

@@ -494,6 +494,11 @@ export interface PlanSettings {
 
 export type PlanItemSource = 'catalog' | 'schedule' | 'manual'
 
+/** 模拟课表类型：临时草稿 / 候选方案 / 恒定基线。 */
+export type PlanKind = 'temporary' | 'candidate' | 'constant'
+/** 用户可主动切换的方案类型；恒定课表仅由系统管理。 */
+export type EditablePlanKind = 'temporary' | 'candidate'
+
 export interface PlanItem {
   course_code: string
   seq_code: string
@@ -521,7 +526,10 @@ export interface PlanItem {
   selectable: boolean
   select_reasons: string[]
   forced: boolean
+  /** 旧「预制课程」标记，仅保留兼容；新逻辑改用 `constant`。 */
   prefab: boolean
+  /** 课程来自恒定课表（快照标记），Agent 不得编辑；旧数据缺失时按 false 处理。 */
+  constant?: boolean
 }
 
 export interface PlanItemEligibility {
@@ -537,6 +545,8 @@ export interface PlanItemEligibility {
 export interface Plan {
   id: string
   name: string
+  /** 方案类型；旧数据缺失时按 candidate 处理。 */
+  kind?: PlanKind
   items: PlanItem[]
   created_at: string
   updated_at: string
@@ -545,6 +555,8 @@ export interface Plan {
 export interface PlanSummary {
   id: string
   name: string
+  /** 方案类型；旧数据缺失时按 candidate 处理。 */
+  kind?: PlanKind
   item_count: number
   total_credit: number
   updated_at: string
@@ -631,6 +643,51 @@ export interface EnsureDefaultResult {
   plan: Plan | null
 }
 
+// ── 恒定课表 / 临时清理 / 类型修改（任务 011 s3）──────────────
+
+/** 恒定课表中已不在教务已选课程里的课程（只减不增的候选）。 */
+export interface ConstantMissingCourse {
+  course_code: string
+  seq_code: string
+  name: string
+}
+
+/** 恒定课表状态；未登录时 `schedule_available=false`，接口本身不报错。 */
+export interface ConstantPlanStatus {
+  exists: boolean
+  needs_bootstrap: boolean
+  schedule_available: boolean
+  missing_from_schedule: ConstantMissingCourse[]
+  dismissed: boolean
+}
+
+/** 以教务已选课程建立恒定课表的结果；幂等，已存在时 `created=false`。 */
+export interface ConstantPlanBootstrapResult {
+  created: boolean
+  plan: Plan | null
+}
+
+/** 恒定课表只减不增同步的结果。 */
+export interface ConstantPlanSyncResult {
+  removed: ConstantMissingCourse[]
+  plan: Plan | null
+}
+
+/** 清理临时课表的结果。 */
+export interface CleanupTemporaryResult {
+  deleted: number
+  plan_ids: string[]
+}
+
+/** 修改方案类型的请求体；仅允许 temporary ⇄ candidate。 */
+export interface PlanKindUpdate {
+  kind: EditablePlanKind
+}
+
+export interface DismissResult {
+  dismissed: boolean
+}
+
 function planPath(planId: string): string {
   return `/plans/${encodeURIComponent(planId)}`
 }
@@ -643,16 +700,92 @@ export function fetchPlans(): Promise<ApiResponse<PlanSummary[]>> {
   return request<ApiResponse<PlanSummary[]>>('/plans')
 }
 
-export function createPlan(name: string, fromSchedule = false): Promise<ApiResponse<Plan>> {
+/**
+ * 新建模拟课表。
+ *
+ * 服务端已忽略 `from_schedule`，新方案会自动带入当前恒定课程；
+ * 保留可选参数仅为兼容旧调用方，默认不再发送该字段。
+ */
+export function createPlan(name: string, fromSchedule?: boolean): Promise<ApiResponse<Plan>> {
+  const body: { name: string; from_schedule?: boolean } = { name }
+  if (fromSchedule) body.from_schedule = true
   return request<ApiResponse<Plan>>('/plans', {
     method: 'POST',
-    body: JSON.stringify({ name, from_schedule: fromSchedule }),
+    body: JSON.stringify(body),
   })
 }
 
 export function ensureDefaultPlan(): Promise<ApiResponse<EnsureDefaultResult>> {
   return request<ApiResponse<EnsureDefaultResult>>('/plans/ensure-default', {
     method: 'POST',
+  })
+}
+
+// ── 恒定课表 / 临时清理 / 类型修改（任务 011 s3）──────────────
+// 恒定摘要与状态查询不得触发全局 401 跳转，未登录时由调用方优雅降级。
+
+/** 获取恒定课表摘要；不存在时返回 `data: null`。 */
+export function fetchConstantPlanSummary(): Promise<ApiResponse<PlanSummary | null>> {
+  return request<ApiResponse<PlanSummary | null>>(
+    '/plans/constant',
+    undefined,
+    { redirectOn401: false },
+  )
+}
+
+/** 以当前教务已选课程建立恒定课表；幂等，需登录。 */
+export function bootstrapConstantPlan(): Promise<ApiResponse<ConstantPlanBootstrapResult>> {
+  return request<ApiResponse<ConstantPlanBootstrapResult>>('/plans/constant/from-schedule', {
+    method: 'POST',
+  })
+}
+
+/** 读取恒定课表状态；教务未登录时 `schedule_available=false`，不报错。 */
+export function fetchConstantPlanStatus(): Promise<ApiResponse<ConstantPlanStatus>> {
+  return request<ApiResponse<ConstantPlanStatus>>(
+    '/plans/constant/status',
+    undefined,
+    { redirectOn401: false },
+  )
+}
+
+/** 本进程内不再询问「教务课表缺少恒定课程」。 */
+export function dismissConstantUpdate(): Promise<ApiResponse<DismissResult>> {
+  return request<ApiResponse<DismissResult>>('/plans/constant/dismiss-update', {
+    method: 'POST',
+  })
+}
+
+/** 本进程内不再询问「以教务课表建立恒定课表」。 */
+export function dismissConstantBootstrap(): Promise<ApiResponse<DismissResult>> {
+  return request<ApiResponse<DismissResult>>('/plans/constant/dismiss-bootstrap', {
+    method: 'POST',
+  })
+}
+
+/** 恒定课表只减不增同步；需登录，教务失败返回 502 且不写数据。 */
+export function syncConstantPlan(): Promise<ApiResponse<ConstantPlanSyncResult>> {
+  return request<ApiResponse<ConstantPlanSyncResult>>('/plans/constant/sync', {
+    method: 'POST',
+  })
+}
+
+/** 一键清理全部临时课表（含版本历史）；仅删除 `kind=temporary`。 */
+export function cleanupTemporaryPlans(): Promise<ApiResponse<CleanupTemporaryResult>> {
+  return request<ApiResponse<CleanupTemporaryResult>>('/plans/cleanup-temporary', {
+    method: 'POST',
+  })
+}
+
+/** 修改方案类型；仅允许临时 ⇄ 候选，恒定课表由系统管理。 */
+export function updatePlanKind(
+  planId: string,
+  kind: EditablePlanKind,
+): Promise<ApiResponse<Plan>> {
+  const body: PlanKindUpdate = { kind }
+  return request<ApiResponse<Plan>>(`${planPath(planId)}/kind`, {
+    method: 'PATCH',
+    body: JSON.stringify(body),
   })
 }
 
@@ -1315,4 +1448,21 @@ export function updateNetworkSettings(lanAccess: boolean): Promise<NetworkSettin
     method: 'PUT',
     body: JSON.stringify({ lanAccess }),
   })
+}
+
+// ── 启动弹窗状态（任务 011 s5）──────────────────────────────
+
+/** 启动状态：每后端进程、每 client 仅首次返回 `show: true`。 */
+export interface IntroStatus {
+  show: boolean
+}
+
+/**
+ * 查询是否展示启动使用指南。
+ *
+ * 后端在首次查询时即记录已展示，同进程后续查询返回 `false`；
+ * 因此只应在 App 挂载时请求一次（见 `hooks/useIntro.ts` 的模块级缓存）。
+ */
+export function fetchIntroStatus(): Promise<ApiResponse<IntroStatus>> {
+  return request<ApiResponse<IntroStatus>>('/intro/status')
 }

@@ -22,7 +22,9 @@ import SchedulePage from './pages/SchedulePage'
 import PlansPage from './pages/PlansPage'
 import RatingsPage from './pages/RatingsPage'
 import SettingsPage from './pages/SettingsPage'
+import IntroModal from './components/IntroModal'
 import { useAuth } from './hooks/useAuth'
+import { useIntro } from './hooks/useIntro'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -59,6 +61,8 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 }
 
 export default function App() {
+  const intro = useIntro()
+
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
@@ -81,6 +85,7 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>
+      {intro.show && <IntroModal onConfirm={intro.dismiss} />}
     </QueryClientProvider>
   )
 }

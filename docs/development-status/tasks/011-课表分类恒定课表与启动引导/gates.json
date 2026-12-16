@@ -94,6 +94,206 @@
       "at": 1797415042.2764328,
       "results": [],
       "title": "收尾"
+    },
+    "s1": {
+      "at": 1797446212.2617223,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "否",
+          "auto": true,
+          "explain": "文档或摘要未同步。请注意：本阶段任务的产出不包含文档更新，属于未完成。",
+          "id": "g3",
+          "passed": false,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge",
+          "waive_reason": "g3 的缺失摘要清单全部是任务 012 已删除的 Python 后端/scripts 文件（选课工具/backend/**、scripts/watch_ds.py 等），其对应摘要也已随 012 一并删除；本任务 s1 未触碰这些文件，无法为不存在的源码补摘要。s1 实际修改的 TS 源码与测试摘要、稳定知识均已通过 omd edit 更新。此为任务 011 规划基线早于 012 迁移造成的陈旧基线，非 s1 文档缺失。",
+          "waived": true
+        }
+      ],
+      "title": "服务端：课表类型与恒定课表数据层"
+    },
+    "s2": {
+      "at": 1797447337.7328546,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "服务端：恒定课表 API、Agent 权限与启动状态"
+    },
+    "s3": {
+      "at": 1797447632.5483823,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "前端：计划类型与恒定课表数据层"
+    },
+    "s4": {
+      "at": 1797448191.2573187,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "前端：双轴统计图自适应量程"
+    },
+    "s5": {
+      "at": 1797450381.489372,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "前端：启动弹窗与 Markdown 渲染"
+    },
+    "s6": {
+      "at": 1797451307.5074072,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "前端：恒定置顶区、临时清理与类型切换"
     }
   }
 }

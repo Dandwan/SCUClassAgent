@@ -25,3 +25,8 @@ SSE 编码与增量解析。
 
 - `encodeSseEvent` / `encodeSseComment` / `parseSseText`
 - `SseParser.feed` / `SseParser.flush`
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

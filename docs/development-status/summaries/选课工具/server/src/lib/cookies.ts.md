@@ -32,3 +32,8 @@
 - `cookieDomainMatches(host, cookie)`
 - `cookiePathMatches(requestPath, cookiePath)`
 - `defaultCookiePath(requestUrl)`
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

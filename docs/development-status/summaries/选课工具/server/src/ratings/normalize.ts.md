@@ -31,3 +31,8 @@
 - `splitTeachers`
 - `normalizeName`
 - `normCourseName`
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

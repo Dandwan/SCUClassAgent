@@ -46,4 +46,5 @@
 
 ## 被依赖
 
-- `components/Layout.tsx` — 全局挂载 AI 侧栏
+<!-- 无已知消费者 -->
+

@@ -32,3 +32,8 @@
 
 - `CourseCache` / `courseCache` / `EnrollmentPatch` / `CourseCacheInfo` / `CourseCacheEntry`
 - `COURSE_CACHE_VERSION` / `COURSE_CACHE_TTL_SECONDS`
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

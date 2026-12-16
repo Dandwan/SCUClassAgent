@@ -22,3 +22,8 @@
 
 - `isAppError(error)` / `errorMessage(error)` — 类型守卫与消息提取
 - `badRequest` / `unauthorized` / `forbidden` / `notFound` / `conflict` / `unprocessable` / `upstreamError` — 常用错误构造
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

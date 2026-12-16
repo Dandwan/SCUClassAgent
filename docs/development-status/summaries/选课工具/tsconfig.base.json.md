@@ -18,3 +18,8 @@ server 与后续 desktop 共用的 TypeScript 基线配置。目标 `ES2022`、�
 - `module` / `moduleResolution` — `NodeNext`，相对导入需带 `.js` 扩展名
 - `target` / `lib` — `ES2022` / `ES2023`
 - `strict` — 开启严格模式
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

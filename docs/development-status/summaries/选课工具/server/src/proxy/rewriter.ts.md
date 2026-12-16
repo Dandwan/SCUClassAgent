@@ -30,3 +30,8 @@
 - `pythonQuote(value)`
 - `rewriteUrl(rawUrl, pageUrl, { proxyPrefix?, usePath? })`
 - `rewriteHtml(html, baseUrl, { attrPrefixes?, defaultPrefix?, usePath? })`
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

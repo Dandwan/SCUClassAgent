@@ -221,6 +221,7 @@ describe("存储", () => {
       "created_at",
       "id",
       "items",
+      "kind",
       "name",
       "updated_at",
     ]);
@@ -232,7 +233,7 @@ describe("存储", () => {
     const after = await readStateFile(cid);
     const items = (after.plans as Array<Record<string, unknown>>)[0]
       .items as Array<Record<string, unknown>>;
-    expect(Object.keys(items[0])).toHaveLength(27);
+    expect(Object.keys(items[0])).toHaveLength(28);
     for (const key of [
       "course_code",
       "seq_code",
@@ -261,6 +262,7 @@ describe("存储", () => {
       "select_reasons",
       "forced",
       "prefab",
+      "constant",
     ]) {
       expect(items[0]).toHaveProperty(key);
     }
@@ -452,84 +454,193 @@ describe("旧格式完整状态读取", () => {
   });
 });
 
-describe("默认计划预置", () => {
-  it("只创建一次且幂等", async () => {
+describe("旧「当前课表」预置已停用", () => {
+  it("ensureDefaultPlan 不再写任何计划", async () => {
     const cid = "client-test-0009";
-    const fakeClient = {};
     const deps = {
       fetchSchedule: async () => [makeScheduleCourse()],
       scheduleCourseToItem,
     };
 
-    const [created, plan] = await store.ensureDefaultPlan(
-      cid,
-      fakeClient,
-      deps,
-    );
-    expect(created).toBe(true);
-    expect(plan).not.toBeNull();
-    expect(plan!.name).toBe("当前课表");
-    expect(plan!.items[0].source).toBe("schedule");
-    expect(plan!.items[0].capacity).toBe(0);
-    expect(plan!.items[0].weeks).toEqual(
-      Array.from({ length: 16 }, (_, index) => index + 1),
-    );
-
-    const [createdAgain, planAgain] = await store.ensureDefaultPlan(
-      cid,
-      fakeClient,
-      deps,
-    );
-    expect(createdAgain).toBe(false);
-    expect(planAgain).toBeNull();
-    expect(await store.listPlans(cid)).toHaveLength(1);
+    const [created, plan] = await store.ensureDefaultPlan(cid, {}, deps);
+    expect(created).toBe(false);
+    expect(plan).toBeNull();
+    expect(await store.listPlans(cid)).toEqual([]);
+    expect(await store.getConstantPlan(cid)).toBeNull();
   });
+});
 
-  it("当前课表保留全部并标记必修为预制", async () => {
-    const cid = "client-test-0009b";
-    const required = makeScheduleCourse({ course_property: "必修" });
-    const elective = scheduleCourseSchema.parse({
-      course_code: "ART200",
-      seq_code: "02",
-      name: "艺术鉴赏",
-      credit: 2.0,
-      course_property: "选修",
-      time_slots: [
-        timeSlotSchema.parse({ weekday: 2, start_period: 3, duration: 2 }),
+describe("课表类型与恒定课表", () => {
+  function constantItem(
+    code = "CS101",
+    seq = "01",
+    overrides: Record<string, unknown> = {},
+  ): PlanItem {
+    return makeItem(code, seq, { constant: true, ...overrides });
+  }
+
+  it("旧计划缺少 kind/constant 时按候选/非恒定补齐", async () => {
+    const cid = "client-test-kind-legacy";
+    await writeStateFile(cid, {
+      settings: {},
+      plans: [
+        {
+          id: "legacy",
+          name: "旧计划",
+          items: [{ course_code: "MATH101", seq_code: "01", name: "旧课程" }],
+          created_at: "2026-01-01T00:00:00.000000+00:00",
+          updated_at: "2026-01-01T00:00:00.000000+00:00",
+        },
       ],
-      week_desc: "1-16周",
-    });
-    const [created, plan] = await store.ensureDefaultPlan(cid, {}, {
-      fetchSchedule: async () => [required, elective],
-      scheduleCourseToItem,
+      history: {},
     });
 
+    const plan = await store.getPlan(cid, "legacy");
+    expect(plan!.kind).toBe("candidate");
+    expect(plan!.items[0].constant).toBe(false);
+    const summaries = await store.listPlans(cid);
+    expect(summaries[0].kind).toBe("candidate");
+  });
+
+  it("恒定课表单例、固定名称并排除在普通列表外", async () => {
+    const cid = "client-test-constant-1";
+    const [created, plan] = await store.createConstantPlan(cid, [
+      constantItem(),
+    ]);
     expect(created).toBe(true);
-    expect(plan!.items).toHaveLength(2);
-    const byCode = new Map(plan!.items.map((item) => [item.course_code, item]));
-    expect(byCode.get("CS101")!.prefab).toBe(true);
-    expect(byCode.get("CS101")!.course_property).toBe("必修");
-    expect(byCode.get("ART200")!.prefab).toBe(false);
-    expect(byCode.get("ART200")!.course_property).toBe("选修");
+    expect(plan!.name).toBe("恒定课表");
+    expect(plan!.kind).toBe("constant");
+    expect(plan!.items[0].constant).toBe(true);
+
+    const [createdAgain, planAgain] = await store.createConstantPlan(cid, [
+      constantItem("ART200", "02"),
+    ]);
+    expect(createdAgain).toBe(false);
+    expect(planAgain!.id).toBe(plan!.id);
+    expect(planAgain!.items.map((item) => item.course_code)).toEqual([
+      "CS101",
+    ]);
+
+    expect(await store.listPlans(cid)).toEqual([]);
+    expect((await store.getConstantSummary(cid))!.kind).toBe("constant");
   });
 
-  it("空课表不写空计划", async () => {
-    const cid = "client-test-0010";
-    const [created, plan] = await store.ensureDefaultPlan(cid, {}, {
-      fetchSchedule: async () => [],
-      scheduleCourseToItem,
-    });
-    expect(created).toBe(false);
-    expect(plan).toBeNull();
-    expect(await store.listPlans(cid)).toEqual([]);
+  it("新建方案自动带入恒定课程并标记，显式课程去重", async () => {
+    const cid = "client-test-constant-2";
+    await store.createConstantPlan(cid, [constantItem("CS101", "01")]);
+    const plan = await store.createPlan(cid, "候选方案", [
+      constantItem("CS101", "01"),
+      makeItem("MATH101", "01"),
+    ]);
+
+    expect(plan.kind).toBe("candidate");
+    expect(plan.items.map((item) => item.course_code).sort()).toEqual([
+      "CS101",
+      "MATH101",
+    ]);
+    expect(plan.items.find((item) => item.course_code === "CS101")!.constant).toBe(
+      true,
+    );
+    expect(plan.items.find((item) => item.course_code === "MATH101")!.constant).toBe(
+      false,
+    );
   });
 
-  it("未登录返回未创建", async () => {
-    const cid = "client-test-0011";
-    const [created, plan] = await store.ensureDefaultPlan(cid, null);
-    expect(created).toBe(false);
-    expect(plan).toBeNull();
-    expect(await store.listPlans(cid)).toEqual([]);
+  it("向普通方案加入恒定课程时自动标记恒定", async () => {
+    const cid = "client-test-constant-3";
+    // 先建普通方案（此时无恒定课表，不会自动带入），再建立恒定课表后加课。
+    const plan = await store.createPlan(cid, "方案");
+    await store.createConstantPlan(cid, [constantItem("CS101", "01")]);
+    const updated = await store.addItem(cid, plan.id, makeItem("CS101", "01"));
+    expect(updated.items[0].constant).toBe(true);
+  });
+
+  it("临时方案复制后仍为临时，恒定方案复制为候选", async () => {
+    const cid = "client-test-constant-4";
+    const [, constant] = await store.createConstantPlan(cid, [
+      constantItem("CS101", "01"),
+    ]);
+    const temporary = await store.createPlan(
+      cid,
+      "临时",
+      [],
+      "manual",
+      "",
+      "temporary",
+    );
+    const copiedTemp = await store.duplicatePlan(cid, temporary.id);
+    expect(copiedTemp!.kind).toBe("temporary");
+
+    const copiedConstant = await store.duplicatePlan(cid, constant!.id);
+    expect(copiedConstant!.kind).toBe("candidate");
+    expect(copiedConstant!.items[0].constant).toBe(true);
+  });
+
+  it("临时清理只删临时方案，不动候选/恒定", async () => {
+    const cid = "client-test-constant-5";
+    const [, constant] = await store.createConstantPlan(cid, [
+      constantItem("CS101", "01"),
+    ]);
+    const candidate = await store.createPlan(cid, "候选");
+    const tempA = await store.createPlan(
+      cid,
+      "临时 A",
+      [],
+      "manual",
+      "",
+      "temporary",
+    );
+    const tempB = await store.createPlan(
+      cid,
+      "临时 B",
+      [],
+      "manual",
+      "",
+      "temporary",
+    );
+
+    const result = await store.cleanupTemporaryPlans(cid);
+    expect(result.deleted).toBe(2);
+    expect(result.plan_ids.sort()).toEqual([tempA.id, tempB.id].sort());
+
+    const summaries = await store.listPlans(cid);
+    expect(summaries.map((plan) => plan.id)).toEqual([candidate.id]);
+    expect(await store.getConstantPlan(cid)).not.toBeNull();
+    expect(await store.getPlan(cid, constant!.id)).not.toBeNull();
+    expect(await store.getPlan(cid, tempA.id)).toBeNull();
+  });
+
+  it("只减不增同步只移除缺失恒定课程", async () => {
+    const cid = "client-test-constant-6";
+    await store.createConstantPlan(cid, [
+      constantItem("CS101", "01"),
+      constantItem("ART200", "02"),
+    ]);
+    const result = await store.removeConstantCourses(cid, [["CS101", "01"]]);
+    expect(result.removed.map((item) => item.course_code)).toEqual(["CS101"]);
+    expect(result.plan!.items.map((item) => item.course_code)).toEqual([
+      "ART200",
+    ]);
+    expect(result.plan!.items[0].constant).toBe(true);
+
+    const again = await store.removeConstantCourses(cid, [["CS101", "01"]]);
+    expect(again.removed).toEqual([]);
+  });
+
+  it("修改类型仅限临时与候选，恒定课表拒绝", async () => {
+    const cid = "client-test-constant-7";
+    const [, constant] = await store.createConstantPlan(cid, [
+      constantItem("CS101", "01"),
+    ]);
+    const plan = await store.createPlan(cid, "方案");
+    const promoted = await store.setPlanKind(cid, plan.id, "temporary");
+    expect(promoted!.kind).toBe("temporary");
+    const demoted = await store.setPlanKind(cid, plan.id, "candidate");
+    expect(demoted!.kind).toBe("candidate");
+
+    await expect(
+      store.setPlanKind(cid, constant!.id, "candidate"),
+    ).rejects.toThrow("恒定课表不可修改类型");
   });
 });
 

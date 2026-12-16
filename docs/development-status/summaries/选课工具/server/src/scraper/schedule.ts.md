@@ -32,3 +32,8 @@
 ### 导出
 
 - `fetchUserSchedule` / `parseScheduleResponse` / `parseScheduleItemFromApi` / `resetScheduleCache`
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

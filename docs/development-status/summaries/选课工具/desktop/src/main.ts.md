@@ -32,3 +32,8 @@ Electron 主进程（任务 012 s10），不创建 BrowserWindow：
 - `bootServer()` — 端口顺序尝试后返回实例与端口
 - `buildTray(port)` — 创建托盘与菜单
 - `openWebUi()` / `shutdown(code)` / `bootstrap()` / `handleStartupError(error)`
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

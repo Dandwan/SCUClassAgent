@@ -21,3 +21,8 @@
 - `sha256Hex(input)` — SHA-256 hex
 - `md5Hex(input)` — MD5 hex（教务 encodePass 规则复用）
 - `clientHash(clientId, length=32)` — 客户端隔离哈希
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

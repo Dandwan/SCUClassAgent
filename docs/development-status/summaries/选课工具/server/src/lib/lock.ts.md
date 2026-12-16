@@ -20,3 +20,8 @@
 
 - `withKeyLock(key, task, mutex?)` — 默认锁表上的串行执行
 - `keyedLock` — 全局默认锁表
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

@@ -29,3 +29,8 @@
 - `forwardRequest(client, { method, url, data?, headers? })`
 - `detectLoginSuccess(response, cookies)`
 - `TooManyRedirects`
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

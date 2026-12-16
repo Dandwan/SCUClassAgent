@@ -28,3 +28,8 @@
 - `test` — server Vitest
 - `typecheck` — server + desktop
 - `dist` — 构建并打包桌面应用
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

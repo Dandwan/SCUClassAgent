@@ -27,3 +27,8 @@
 
 - `scheduleRoutes` — FastifyPluginAsync，接收 `{ manager?, baseUrl? }`
 - 类型 `ScheduleSessionManager` / `ScheduleRoutesOptions`
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

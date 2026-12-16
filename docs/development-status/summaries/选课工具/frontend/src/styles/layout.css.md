@@ -13,8 +13,7 @@
 
 ## 被依赖
 
-- `frontend/src/main.tsx` — 入口统一引入
-- `frontend/src/components/Layout.tsx` — 使用 `.app-shell`/`.topbar`/`.nav-item`/`.ai-scrim` 等类
+<!-- 无已知消费者 -->
 
 ## 任务 010 s12（收尾修复）
 

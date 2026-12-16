@@ -27,3 +27,8 @@
 
 - `forwardTransparent(client, { path, query?, method?, body?, contentType? })`
 - 再导出 `isDomainAllowed` / `rewriteUrl` / `rewriteHtml` / `TooManyRedirects` / `fetchAndRewrite` / `forwardRequest` / `detectLoginSuccess`
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

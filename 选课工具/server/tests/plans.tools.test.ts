@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   courseInfoSchema,
   courseQuerySchema,
+  optimizeRequestSchema,
   planItemAddRequestSchema,
   planItemReplaceRequestSchema,
   planItemSchema,
@@ -24,6 +25,7 @@ import {
   ItemNotFoundError,
 } from "../src/plans/store.js";
 import {
+  ConstantReadOnlyError,
   CourseResolutionError,
   IneligibleItemError,
   LoginRequiredError,
@@ -408,6 +410,228 @@ describe("批量写操作", () => {
     const metrics = await tools.planMetrics("cid", plan.id);
     expect(metrics.days[0].occupied_periods).toEqual([1, 2]);
     expect(metrics.total_credit).toBeCloseTo(3.0, 6);
+  });
+});
+
+describe("AI 恒定只读守卫", () => {
+  async function seedConstant(
+    items: PlanItem[] = [makeItem("C1", [slot(1, 1, 2)])],
+  ): Promise<Plan> {
+    const [created, plan] = await store.createConstantPlan("cid", items);
+    expect(created).toBe(true);
+    return plan!;
+  }
+
+  it("恒定课表上的所有 AI 写操作被拒绝，手动仍可编辑", async () => {
+    const constant = await seedConstant();
+    const tools = makeTools();
+    const addRequest = planItemAddRequestSchema.parse({
+      course_code: "A",
+      seq_code: "01",
+    });
+
+    await expect(
+      tools.addItems("cid", constant.id, [addRequest], {
+        client: {},
+        source: "ai",
+      }),
+    ).rejects.toBeInstanceOf(ConstantReadOnlyError);
+    await expect(
+      tools.addItems("cid", constant.id, [addRequest], {
+        client: {},
+        source: "ai",
+        replace: true,
+      }),
+    ).rejects.toBeInstanceOf(ConstantReadOnlyError);
+    await expect(
+      tools.removeItems("cid", constant.id, [["C1", "01"]], {
+        source: "ai",
+      }),
+    ).rejects.toBeInstanceOf(ConstantReadOnlyError);
+    await expect(
+      tools.patchItem(
+        "cid",
+        constant.id,
+        "C1",
+        "01",
+        { locked: true },
+        { source: "ai" },
+      ),
+    ).rejects.toBeInstanceOf(ConstantReadOnlyError);
+    await expect(
+      tools.replaceItem(
+        "cid",
+        constant.id,
+        "C1",
+        "01",
+        planItemReplaceRequestSchema.parse({
+          old_course_code: "C1",
+          old_seq_code: "01",
+          new_course_code: "A",
+          new_seq_code: "01",
+        }),
+        { client: {}, source: "ai" },
+      ),
+    ).rejects.toBeInstanceOf(ConstantReadOnlyError);
+    await expect(
+      tools.duplicatePlan("cid", constant.id, { source: "ai" }),
+    ).rejects.toBeInstanceOf(ConstantReadOnlyError);
+    await expect(
+      tools.setPlanKind("cid", constant.id, "candidate", { source: "ai" }),
+    ).rejects.toBeInstanceOf(ConstantReadOnlyError);
+    await expect(
+      tools.optimizePlan(
+        "cid",
+        constant.id,
+        optimizeRequestSchema.parse({ candidate_limit: 10, apply: false }),
+        { client: {}, source: "ai" },
+      ),
+    ).rejects.toBeInstanceOf(ConstantReadOnlyError);
+
+    // 手动来源不受守卫限制。
+    const manual = await tools.patchItem("cid", constant.id, "C1", "01", {
+      locked: true,
+    });
+    expect(manual.items[0].locked).toBe(true);
+  });
+
+  it("候选方案中的恒定课程项拒绝 AI 删除/patch/替换/整体替换", async () => {
+    await seedConstant();
+    const candidate = await store.createPlan("cid", "候选");
+    expect(candidate.items[0].constant).toBe(true);
+    const tools = makeTools();
+
+    await expect(
+      tools.removeItems("cid", candidate.id, [["C1", "01"]], {
+        source: "ai",
+      }),
+    ).rejects.toBeInstanceOf(ConstantReadOnlyError);
+    await expect(
+      tools.patchItem(
+        "cid",
+        candidate.id,
+        "C1",
+        "01",
+        { required: true },
+        { source: "ai" },
+      ),
+    ).rejects.toBeInstanceOf(ConstantReadOnlyError);
+    await expect(
+      tools.replaceItem(
+        "cid",
+        candidate.id,
+        "C1",
+        "01",
+        planItemReplaceRequestSchema.parse({
+          old_course_code: "C1",
+          old_seq_code: "01",
+          new_course_code: "B",
+          new_seq_code: "01",
+        }),
+        { client: {}, source: "ai" },
+      ),
+    ).rejects.toBeInstanceOf(ConstantReadOnlyError);
+    await expect(
+      tools.addItems(
+        "cid",
+        candidate.id,
+        [planItemAddRequestSchema.parse({ course_code: "B", seq_code: "01" })],
+        { client: {}, source: "ai", replace: true },
+      ),
+    ).rejects.toBeInstanceOf(ConstantReadOnlyError);
+  });
+
+  it("AI 加课命中恒定课表课程时拒绝", async () => {
+    // 先建候选（此时没有恒定课表，不会被种子课程占位），再建含 C1 的恒定课表。
+    const candidate = await store.createPlan("cid", "候选");
+    await seedConstant();
+    const tools = makeTools({
+      resolvePlanItem: resolver(
+        new Map([["C1/01", makeItem("C1", [slot(2, 5, 2)])]]),
+      ),
+    });
+    await expect(
+      tools.addItems(
+        "cid",
+        candidate.id,
+        [planItemAddRequestSchema.parse({ course_code: "C1", seq_code: "01" })],
+        { client: {}, source: "ai" },
+      ),
+    ).rejects.toBeInstanceOf(ConstantReadOnlyError);
+  });
+
+  it("AI 回滚涉及恒定课程时拒绝", async () => {
+    await seedConstant();
+    const candidate = await store.createPlan("cid", "候选");
+    const versions = await store.listVersions("cid", candidate.id);
+    const versionId = versions[0]!.version_id;
+
+    await expect(
+      makeTools().restoreVersion("cid", candidate.id, versionId, {
+        source: "ai",
+      }),
+    ).rejects.toBeInstanceOf(ConstantReadOnlyError);
+
+    // 手动回滚仍允许。
+    const restored = await makeTools().restoreVersion(
+      "cid",
+      candidate.id,
+      versionId,
+    );
+    expect(restored.items.some((item) => item.constant)).toBe(true);
+  });
+
+  it("优化写回保留恒定课程并计入约束占用", async () => {
+    await seedConstant([makeItem("C1", [slot(1, 1, 2)], { credit: 3.0 })]);
+    const candidate = await store.createPlan("cid", "候选");
+    expect(candidate.items[0].constant).toBe(true);
+
+    const tools = makeTools({
+      fetchAvailableCourses: async () => [
+        courseInfoSchema.parse({
+          course_code: "D1",
+          seq_code: "01",
+          name: "新课程",
+          credit: 2.0,
+          time_slots: [slot(3, 5, 2)],
+          capacity: 10,
+          remaining: 5,
+        }),
+      ],
+    });
+
+    const result = await tools.optimizePlan(
+      "cid",
+      candidate.id,
+      optimizeRequestSchema.parse({ candidate_limit: 10, apply: true }),
+      { client: {}, source: "ai" },
+    );
+    expect(result.applied).toBe(true);
+    expect(result.notes.some((note) => note.includes("恒定课程"))).toBe(true);
+
+    const stored = await store.getPlan("cid", candidate.id);
+    const codes = stored!.items.map((item) => item.course_code).sort();
+    expect(codes).toEqual(["C1", "D1"]);
+    expect(stored!.items.find((item) => item.course_code === "C1")!.constant).toBe(
+      true,
+    );
+  });
+
+  it("临时清理只删临时方案", async () => {
+    const temporary = await store.createPlan(
+      "cid",
+      "临时",
+      [],
+      "manual",
+      "",
+      "temporary",
+    );
+    const candidate = await store.createPlan("cid", "候选");
+    const tools = makeTools();
+    const result = await tools.cleanupTemporaryPlans("cid");
+    expect(result.deleted).toBe(1);
+    expect(result.plan_ids).toEqual([temporary.id]);
+    expect(await store.getPlan("cid", candidate.id)).not.toBeNull();
   });
 });
 

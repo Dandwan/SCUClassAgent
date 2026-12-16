@@ -24,6 +24,7 @@ import type {
 } from "fastify";
 
 import { settings } from "../config.js";
+import { clientIdFromRequest } from "../lib/clientId.js";
 import { errorMessage } from "../lib/errors.js";
 import {
   optimizeRequestSchema,
@@ -32,6 +33,7 @@ import {
   planItemsBatchRequestSchema,
   planItemPatchRequestSchema,
   planItemReplaceRequestSchema,
+  planKindUpdateRequestSchema,
   planPreviewRequestSchema,
   planRenameRequestSchema,
   planSettingsSchema,
@@ -43,11 +45,17 @@ import {
   type PlanItemsBatchRequest,
   type PlanItemPatchRequest,
   type PlanItemReplaceRequest,
+  type PlanKindUpdateRequest,
   type PlanPreviewRequest,
   type PlanRenameRequest,
   type PlanSettings,
   type ScheduleCourse,
 } from "../models/schemas.js";
+import {
+  ConstantLoginRequiredError,
+  ConstantManager,
+  ConstantScheduleError,
+} from "../plans/constant.js";
 import { buildPlanSeries } from "../plans/series.js";
 import {
   resolvePlanItem as defaultResolvePlanItem,
@@ -97,6 +105,8 @@ export interface PlanRoutesOptions {
   store?: PlanStore;
   manager?: PlansSessionManager;
   tools?: PlanTools;
+  /** 恒定课表生命周期管理器；默认使用本 app 实例注入的 store/scheduleItems 创建。 */
+  constantManager?: ConstantManager;
   resolvePlanItem?: ResolvePlanItemFn;
   scheduleItems?: ScheduleItemsFn;
   fetchAvailableCourses?: FetchAvailableCoursesFn;
@@ -104,8 +114,6 @@ export interface PlanRoutesOptions {
   analysisIterations?: number;
   baseUrl?: string;
 }
-
-const CLIENT_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 
 // ── 辅助函数 ─────────────────────────────────────────────────
 
@@ -119,19 +127,6 @@ function sendError(
 
 function ok<T>(data: T): { success: true; data: T } {
   return { success: true, data };
-}
-
-/** 优先使用合法格式的 `X-Client-Id`，否则回退浏览器会话 id。 */
-function clientIdFromRequest(
-  request: FastifyRequest,
-  reply: FastifyReply,
-): string {
-  const raw = request.headers["x-client-id"];
-  const header = Array.isArray(raw) ? raw[0] : raw;
-  if (typeof header === "string" && CLIENT_ID_PATTERN.test(header)) {
-    return header;
-  }
-  return ensureSessionId(request, reply);
 }
 
 /** 返回已登录的教务客户端；未登录返回 `null`。 */
@@ -213,6 +208,11 @@ export const plansRoutes: FastifyPluginAsync<PlanRoutesOptions> = async (
       fetchAvailableCourses: fetchCourses,
     });
 
+  // 每个 app 实例一个恒定课表管理器：会话内「已忽略」状态随实例存活。
+  const constantManager =
+    options.constantManager ??
+    new ConstantManager({ store, scheduleItems });
+
   // ── 计划 CRUD（静态路径优先于 /plans/:plan_id）────────────
 
   app.get("/plans", async (request, reply) => {
@@ -221,35 +221,13 @@ export const plansRoutes: FastifyPluginAsync<PlanRoutesOptions> = async (
   });
 
   app.post("/plans", async (request, reply) => {
+    // `from_schedule` 保留字段但忽略；新方案由 store 自动带入恒定课程。
     const body = planCreateRequestSchema.parse(
       request.body,
     ) as PlanCreateRequest;
     const clientId = clientIdFromRequest(request, reply);
 
-    let items: PlanItem[] | null = null;
-    if (body.from_schedule) {
-      const client = await loggedInClient(request, reply, manager);
-      if (client === null) {
-        return sendError(reply, 401, "未登录，无法从课表创建计划");
-      }
-      try {
-        items = await scheduleItems(client);
-      } catch (error) {
-        request.log.warn(
-          { err: error },
-          "failed to load schedule for new plan",
-        );
-        return sendError(
-          reply,
-          502,
-          "课表数据获取失败，教务系统暂时无法访问",
-        );
-      }
-      // 新建计划只带入预制课程（含「必修」的真实课表课程）。
-      items = items.filter((item) => item.prefab);
-    }
-
-    const plan = await store.createPlan(clientId, body.name, items ?? []);
+    const plan = await store.createPlan(clientId, body.name);
     return ok(await withCurrentEligibility(store, plan, clientId));
   });
 
@@ -276,6 +254,119 @@ export const plansRoutes: FastifyPluginAsync<PlanRoutesOptions> = async (
     const clientId = clientIdFromRequest(request, reply);
     return ok(await store.saveSettings(clientId, body));
   });
+
+  // ── 恒定课表 / 临时清理 / 类型修改（静态路径必须在 /plans/:plan_id 之前）──
+
+  app.get("/plans/constant", async (request, reply) => {
+    const clientId = clientIdFromRequest(request, reply);
+    return ok(await store.getConstantSummary(clientId));
+  });
+
+  app.post("/plans/constant/from-schedule", async (request, reply) => {
+    const clientId = clientIdFromRequest(request, reply);
+    const client = await loggedInClient(request, reply, manager);
+    if (client === null) {
+      return sendError(reply, 401, "未登录，无法访问教务课表");
+    }
+
+    let result;
+    try {
+      result = await constantManager.bootstrap(clientId, client);
+    } catch (error) {
+      if (error instanceof ConstantLoginRequiredError) {
+        return sendError(reply, 401, error.message);
+      }
+      if (error instanceof ConstantScheduleError) {
+        request.log.warn({ err: error }, "constant bootstrap failed");
+        return sendError(reply, 502, error.message);
+      }
+      throw error;
+    }
+
+    if (result.plan !== null) {
+      await withCurrentEligibility(store, result.plan, clientId);
+    }
+    return ok(result);
+  });
+
+  app.get("/plans/constant/status", async (request, reply) => {
+    const clientId = clientIdFromRequest(request, reply);
+    const client = await loggedInClient(request, reply, manager);
+    // 未登录时把 client 传 null：状态返回 schedule_available=false，不报错。
+    const status = await constantManager.status(clientId, client);
+    return ok(status);
+  });
+
+  app.post("/plans/constant/dismiss-update", async (request, reply) => {
+    const clientId = clientIdFromRequest(request, reply);
+    constantManager.dismissUpdate(clientId);
+    return ok({ dismissed: true });
+  });
+
+  app.post("/plans/constant/dismiss-bootstrap", async (request, reply) => {
+    const clientId = clientIdFromRequest(request, reply);
+    constantManager.dismissBootstrap(clientId);
+    return ok({ dismissed: true });
+  });
+
+  app.post("/plans/constant/sync", async (request, reply) => {
+    const clientId = clientIdFromRequest(request, reply);
+    const client = await loggedInClient(request, reply, manager);
+    if (client === null) {
+      return sendError(reply, 401, "未登录，无法访问教务课表");
+    }
+
+    let result;
+    try {
+      result = await constantManager.sync(clientId, client);
+    } catch (error) {
+      if (error instanceof ConstantLoginRequiredError) {
+        return sendError(reply, 401, error.message);
+      }
+      if (error instanceof ConstantScheduleError) {
+        request.log.warn({ err: error }, "constant sync failed");
+        return sendError(reply, 502, error.message);
+      }
+      throw error;
+    }
+
+    if (result.plan !== null) {
+      await withCurrentEligibility(store, result.plan, clientId);
+    }
+    return ok(result);
+  });
+
+  app.post("/plans/cleanup-temporary", async (request, reply) => {
+    const clientId = clientIdFromRequest(request, reply);
+    return ok(await store.cleanupTemporaryPlans(clientId));
+  });
+
+  app.patch<{ Params: { plan_id: string } }>(
+    "/plans/:plan_id/kind",
+    async (request, reply) => {
+      const body = planKindUpdateRequestSchema.parse(
+        request.body,
+      ) as PlanKindUpdateRequest;
+      const clientId = clientIdFromRequest(request, reply);
+      const existing = await store.getPlan(clientId, request.params.plan_id);
+      if (existing === null) {
+        return sendError(reply, 404, "计划不存在");
+      }
+      if (existing.kind === "constant") {
+        return sendError(reply, 400, "恒定课表仅用户可编辑，不能修改类型");
+      }
+
+      const plan = await store.setPlanKind(
+        clientId,
+        request.params.plan_id,
+        body.kind,
+      );
+      if (plan === null) {
+        return sendError(reply, 404, "计划不存在");
+      }
+      return ok(await withCurrentEligibility(store, plan, clientId));
+    },
+  );
 
   app.get<{ Params: { plan_id: string } }>(
     "/plans/:plan_id/select-preflight",

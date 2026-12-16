@@ -40,5 +40,5 @@
 
 ## 被依赖
 
-- `pages/RatingsPage.tsx`
-- `components/RatingDrawer.tsx`
+<!-- 无已知消费者 -->
+

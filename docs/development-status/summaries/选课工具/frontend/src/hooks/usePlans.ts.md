@@ -58,7 +58,13 @@
 
 <!-- 无已知消费者 -->
 
-
 ## 任务 007 s3
 
 - `usePatchPlanItem` 的 patch 类型补充 `prefab`，供课程项预制开关使用；失效键无需新增。
+
+## 任务 011 s3（恒定课表与临时清理 hooks）
+
+- 新增查询 `useConstantPlanSummary()`（`['planConstant']`）与 `useConstantPlanStatus()`（`['planConstantStatus']`）：`retry: false`，未登录/失败时分别降级为 `null` 与空状态 `EMPTY_CONSTANT_STATUS`，不触发全局 401 跳转。
+- 新增 mutation：`useBootstrapConstantPlan`、`useDismissConstantUpdate`、`useDismissConstantBootstrap`、`useSyncConstantPlan`、`useCleanupTemporaryPlans`、`useUpdatePlanKind`（仅临时⇄候选）。
+- `useCreatePlan` 的 `fromSchedule` 改为可选；新字段不再默认发送。
+- `useInvalidatePlanQueries` 追加失效 `['planConstant']` 与 `['planConstantStatus']`，所有 mutation 成功后统一刷新。

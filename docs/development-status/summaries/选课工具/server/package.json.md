@@ -29,3 +29,8 @@ Node 22 + TypeScript 的 server workspace 清单。运行时依赖：`fastify`�
 - `cheerio` — 教务 HTML 解析
 - `undici` — 教务 HTTP 访问
 - `fflate` — 纯 JS zip 读取
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

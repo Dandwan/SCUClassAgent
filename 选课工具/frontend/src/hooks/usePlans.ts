@@ -9,10 +9,16 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   addPlanItem,
+  bootstrapConstantPlan,
+  cleanupTemporaryPlans,
   createPlan,
   deletePlan,
+  dismissConstantBootstrap,
+  dismissConstantUpdate,
   duplicatePlan,
   ensureDefaultPlan,
+  fetchConstantPlanStatus,
+  fetchConstantPlanSummary,
   fetchPlan,
   fetchPlanAnalysis,
   fetchPlanSeries,
@@ -23,7 +29,11 @@ import {
   removePlanItem,
   renamePlan,
   restorePlanVersion,
+  syncConstantPlan,
+  updatePlanKind,
   updatePlanSettings,
+  type ConstantPlanStatus,
+  type EditablePlanKind,
   type PlanSettings,
 } from '../api/client'
 
@@ -46,7 +56,18 @@ function useInvalidatePlanQueries() {
     queryClient.invalidateQueries({ queryKey: ['planSeries'] })
     queryClient.invalidateQueries({ queryKey: ['planSettings'] })
     queryClient.invalidateQueries({ queryKey: ['planVersions'] })
+    queryClient.invalidateQueries({ queryKey: ['planConstant'] })
+    queryClient.invalidateQueries({ queryKey: ['planConstantStatus'] })
   }
+}
+
+/** 恒定状态查询失败（含未登录）时的安全空值，避免页面崩溃。 */
+const EMPTY_CONSTANT_STATUS: ConstantPlanStatus = {
+  exists: false,
+  needs_bootstrap: false,
+  schedule_available: false,
+  missing_from_schedule: [],
+  dismissed: false,
 }
 
 // ── 查询 ─────────────────────────────────────────────────
@@ -103,6 +124,52 @@ export function usePlanVersions(planId: string | null) {
   })
 }
 
+/**
+ * 恒定课表摘要（任务 011 s3）。
+ *
+ * 不存在恒定课表时后端返回 `data: null`；未登录或请求失败时同样降级为
+ * `null`，不触发全局 401 跳转，也不让页面崩溃。
+ */
+export function useConstantPlanSummary(enabled = true) {
+  return useQuery({
+    queryKey: ['planConstant'],
+    queryFn: async () => {
+      try {
+        const res = await fetchConstantPlanSummary()
+        if (!res.success) return null
+        return res.data ?? null
+      } catch {
+        return null
+      }
+    },
+    enabled,
+    retry: false,
+  })
+}
+
+/**
+ * 恒定课表状态（任务 011 s3）。
+ *
+ * 查询失败或未登录时返回空状态（`schedule_available=false`），
+ * 让 UI 优雅降级而不是抛错。
+ */
+export function useConstantPlanStatus(enabled = true) {
+  return useQuery({
+    queryKey: ['planConstantStatus'],
+    queryFn: async () => {
+      try {
+        const res = await fetchConstantPlanStatus()
+        if (!res.success || !res.data) return EMPTY_CONSTANT_STATUS
+        return res.data
+      } catch {
+        return EMPTY_CONSTANT_STATUS
+      }
+    },
+    enabled,
+    retry: false,
+  })
+}
+
 // ── Mutation ─────────────────────────────────────────────
 
 export function useEnsureDefaultPlan() {
@@ -116,7 +183,7 @@ export function useEnsureDefaultPlan() {
 export function useCreatePlan() {
   const invalidate = useInvalidatePlanQueries()
   return useMutation({
-    mutationFn: async (vars: { name: string; fromSchedule: boolean }) =>
+    mutationFn: async (vars: { name: string; fromSchedule?: boolean }) =>
       unwrap(await createPlan(vars.name, vars.fromSchedule), '新建模拟课表失败'),
     onSuccess: () => invalidate(),
   })
@@ -212,6 +279,68 @@ export function useRestorePlanVersion() {
   return useMutation({
     mutationFn: async (vars: { planId: string; versionId: string }) =>
       unwrap(await restorePlanVersion(vars.planId, vars.versionId), '回滚版本失败'),
+    onSuccess: () => invalidate(),
+  })
+}
+
+// ── 恒定课表 / 临时清理 / 类型修改（任务 011 s3）──────────────
+
+/** 以当前教务已选课程建立恒定课表（幂等）。 */
+export function useBootstrapConstantPlan() {
+  const invalidate = useInvalidatePlanQueries()
+  return useMutation({
+    mutationFn: async () =>
+      unwrap(await bootstrapConstantPlan(), '建立恒定课表失败'),
+    onSuccess: () => invalidate(),
+  })
+}
+
+/** 本进程内忽略「教务课表缺少恒定课程」的更新询问。 */
+export function useDismissConstantUpdate() {
+  const invalidate = useInvalidatePlanQueries()
+  return useMutation({
+    mutationFn: async () =>
+      unwrap(await dismissConstantUpdate(), '忽略更新失败'),
+    onSuccess: () => invalidate(),
+  })
+}
+
+/** 本进程内忽略「以教务课表建立恒定课表」的引导询问。 */
+export function useDismissConstantBootstrap() {
+  const invalidate = useInvalidatePlanQueries()
+  return useMutation({
+    mutationFn: async () =>
+      unwrap(await dismissConstantBootstrap(), '忽略建立引导失败'),
+    onSuccess: () => invalidate(),
+  })
+}
+
+/** 恒定课表只减不增同步。 */
+export function useSyncConstantPlan() {
+  const invalidate = useInvalidatePlanQueries()
+  return useMutation({
+    mutationFn: async () =>
+      unwrap(await syncConstantPlan(), '同步恒定课表失败'),
+    onSuccess: () => invalidate(),
+  })
+}
+
+/** 一键清理全部临时课表；仅删除 `kind=temporary`。 */
+export function useCleanupTemporaryPlans() {
+  const invalidate = useInvalidatePlanQueries()
+  return useMutation({
+    mutationFn: async () =>
+      unwrap(await cleanupTemporaryPlans(), '清理临时课表失败'),
+    onSuccess: () => invalidate(),
+  })
+}
+
+/** 修改方案类型（仅临时 ⇄ 候选）。 */
+export function useUpdatePlanKind() {
+  const invalidate = useInvalidatePlanQueries()
+  return useMutation({
+    mutationFn: async (vars: { planId: string; kind: EditablePlanKind }) =>
+      unwrap(await updatePlanKind(vars.planId, vars.kind), '修改方案类型失败'),
     onSuccess: () => invalidate(),
   })
 }

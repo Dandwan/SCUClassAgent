@@ -27,3 +27,8 @@
 
 - `settingsRoutes` — `FastifyPluginAsync<SettingsRoutesOptions>`
 - 类型 `SettingsRoutesOptions` — `controller?` / `store?` / `rebind?` / `appSettingsFile?`
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

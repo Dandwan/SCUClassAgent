@@ -115,6 +115,19 @@ API 客户端模块。封装所有后端 API 调用：登录/代理、课表、�
 - 新增 `NetworkSettings` 类型（`{ lanAccess: boolean }`）与 `fetchNetworkSettings()`（GET `/api/settings/network`）、`updateNetworkSettings(lanAccess)`（PUT 同路径，body `{lanAccess}`）。
 - 保持既有函数与 401 语义不变；网络设置请求同样经 `request()` 附加 `X-Client-Id`。
 
+## 任务 011 s3（计划类型与恒定课表数据层）
+
+- 新增 `PlanKind`（`temporary`/`candidate`/`constant`）与 `EditablePlanKind`（仅临时⇄候选）；`Plan.kind`、`PlanSummary.kind`、`PlanItem.constant` 以可选字段同步，旧数据缺失时分别按 `candidate` / `false` 兜底。
+- 新增类型 `ConstantMissingCourse`、`ConstantPlanStatus`、`ConstantPlanBootstrapResult`、`ConstantPlanSyncResult`、`CleanupTemporaryResult`、`PlanKindUpdate`、`DismissResult`。
+- 新增函数：`fetchConstantPlanSummary()`（GET `/api/plans/constant`，可为 `null`）、`fetchConstantPlanStatus()`（GET `/api/plans/constant/status`）、`bootstrapConstantPlan()`、`dismissConstantUpdate()`、`dismissConstantBootstrap()`、`syncConstantPlan()`、`cleanupTemporaryPlans()`、`updatePlanKind(planId, kind)`。
+- 恒定摘要/状态查询传 `redirectOn401=false`，未登录时不触发全局跳转；其余请求保持既有 401 语义。
+- `createPlan(name, fromSchedule?)` 不再默认发送 `from_schedule`，仅在旧调用方显式传 `true` 时保留该字段；服务端会忽略。
+
+## 任务 011 s5（启动状态接口）
+
+- 新增 `IntroStatus` 类型（`{show: boolean}`）与 `fetchIntroStatus()`，调用 `GET /api/intro/status`。
+- 端点按 `X-Client-Id` 在 Node 进程内存记录首次展示，同一进程后续返回 `show=false`；前端只应在 App 挂载时请求一次（见 `hooks/useIntro.ts` 的模块级 Promise 缓存）。
+
 ## 被依赖
 
 <!-- 无已知消费者 -->

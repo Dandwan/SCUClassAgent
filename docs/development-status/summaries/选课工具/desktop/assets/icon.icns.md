@@ -16,3 +16,8 @@ macOS 安装包图标（任务 012 s10），由 `frontend/public/favicon.svg` �
 
 - `icon.png` / `icon.ico` / `icons/*.png` — 其它平台图标
 - `tray.png` / `tray@2x.png` — 托盘图标
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

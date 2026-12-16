@@ -19,3 +19,8 @@
 ### 内容
 
 - 脱敏课表数据 / timeAndPlaceList / teachingTime 兜底
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

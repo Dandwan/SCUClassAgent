@@ -23,3 +23,8 @@ electron-builder 打包配置（任务 012 s10）：
 ### 目标平台
 
 - Windows NSIS / macOS dmg+zip / Linux AppImage+deb
+
+## 被依赖
+
+- `选课工具/README.md`
+

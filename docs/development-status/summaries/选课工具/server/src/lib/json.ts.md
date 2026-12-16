@@ -40,3 +40,8 @@
 - `AtomicWriteOptions.dirMode` — 默认 0700
 - `AtomicWriteOptions.indent` — 默认 2
 - `AtomicWriteOptions.trailingNewline` — 默认 false
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

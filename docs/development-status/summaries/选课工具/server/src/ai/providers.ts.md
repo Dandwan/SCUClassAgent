@@ -43,3 +43,8 @@ AI 上游配置存储与连接测试（任务 012 s7），对齐原 Python `ai/p
 ### 安全
 
 - Key 仅存密文 / 响应只暴露 `has_api_key` / `ActiveProvider` 序列化与 inspect 隐藏 Key / 注入 fetch 不访问真实上游 / 无 Key 日志 / 损坏文件隔离
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

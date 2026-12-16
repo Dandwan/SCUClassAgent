@@ -23,8 +23,7 @@ undici HTTP 请求封装，对齐原 Python httpx 用法：
 
 ## 被依赖
 
-- `选课工具/server/src/index.ts` — 退出时关闭 Agent
-- `选课工具/server/src/proxy/session.ts` — 会话客户端请求
+<!-- 无已知消费者 -->
 
 ## 关键词
 

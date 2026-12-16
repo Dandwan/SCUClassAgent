@@ -58,3 +58,8 @@ JSON 型环境变量缺失、非法或为空时回退默认值；标量数字非
 - `courseCacheDir` — `COURSE_CACHE_DIR`
 - `appSettingsFile` — `APP_SETTINGS_FILE`
 - `planStoreDir` / `ratingsDir` / `aiConfigDir` — 项目外运行数据目录
+
+## 被依赖
+
+- `选课工具/README.md`
+

@@ -40,3 +40,8 @@ AI 上游设置与 Agent 对话 API（任务 012 s9），对齐原 Python `route
 ### 规则
 
 - SSE 事件与字段对齐旧版 / prepareChat 409 / prepareAnswer 原子 404-409 / 断开销毁流 / 不泄漏 Key / 依赖注入可测
+
+## 被依赖
+
+<!-- 无已知消费者 -->
+

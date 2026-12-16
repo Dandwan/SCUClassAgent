@@ -33,6 +33,7 @@ import { aiRoutes } from "./routers/ai.js";
 import { courseRoutes } from "./routers/courses.js";
 import { debugSelectRoutes } from "./routers/debugSelect.js";
 import { grabRoutes } from "./routers/grab.js";
+import { introRoutes } from "./routers/intro.js";
 import { plansRoutes } from "./routers/plans.js";
 import { ensureSessionId, proxyRoutes } from "./routers/proxy.js";
 import { ratingsRoutes } from "./routers/ratings.js";
@@ -391,6 +392,7 @@ export async function createApp(
   await app.register(scheduleRoutes, { prefix: "/api" });
   await app.register(courseRoutes, { prefix: "/api" });
   await app.register(plansRoutes, { prefix: "/api" });
+  await app.register(introRoutes, { prefix: "/api" });
   await app.register(aiRoutes, { prefix: "/api" });
   await app.register(ratingsRoutes, { prefix: "/api" });
   await app.register(debugSelectRoutes, { prefix: "/api" });
