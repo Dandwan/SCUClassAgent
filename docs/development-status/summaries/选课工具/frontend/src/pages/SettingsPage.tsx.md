@@ -47,3 +47,9 @@ AI 上游设置页（任务 006 s5 新增），位于受保护路由 `/settings`
 - 三页签：AI 上游 / 模拟课表分析 / 评价数据；URL `?tab=ai|plan|ratings` 定位。
 - AI 上游保留 CRUD/启用/测试/Key 不回显；分析设置迁移 12 节作息、换校区用时、睡眠/午觉参数并以服务端最新设置为底合并保存。
 - 评价数据页签接 status/import/toggle/delete：状态/统计/生成导入时间、zip 上传、启停、删除二次确认、错误提示；成功后失效评价 query。
+
+## 任务 012 s10（网络访问页签）
+
+- 新增第四个页签「网络访问」（`?tab=network`），`SettingsTab` 与 `isSettingsTab` 同步扩展。
+- `NetworkPanel` 读取 `fetchNetworkSettings()` 并展示「允许局域网访问」开关（默认关）；切换调用 `updateNetworkSettings()`，成功/失败显示 banner，切换中禁用开关。
+- 说明默认仅监听 `127.0.0.1`、开启后同网段可访问、安全风险与失败自动回滚；复用既有 `.card`/`.switch`/`.banner`/`.security-banner`/`.note` 样式，不改其它页签与页面布局。

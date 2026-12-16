@@ -65,6 +65,407 @@
         }
       ],
       "title": "用户确认"
+    },
+    "P6": {
+      "at": 1797419007.1777644,
+      "results": [
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "commit",
+          "passed": true,
+          "question": "规划提交是否已创建？",
+          "type": "judge"
+        },
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "isolation",
+          "passed": true,
+          "question": "提交是否仅含本次规划产出？",
+          "type": "judge"
+        }
+      ],
+      "title": "提交规划产出"
+    },
+    "P7": {
+      "at": 1797419023.5258055,
+      "results": [],
+      "title": "收尾"
+    },
+    "s1": {
+      "at": 1797420607.483595,
+      "results": [
+        {
+          "answer": "10",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "10",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "工程骨架、依赖、配置与契约层"
+    },
+    "s10": {
+      "at": 1797440728.442948,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "应用装配、Electron 托盘、局域网开关与打包"
+    },
+    "s11": {
+      "at": 1797442288.379321,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        },
+        {
+          "answer": ".",
+          "auto": false,
+          "explain": ".: SHA 00ec691516b418039d1992cdac34c52a91c0939f，文件数 376",
+          "id": "g4",
+          "passed": true,
+          "question": "在哪个子仓库提交？",
+          "type": "text"
+        }
+      ],
+      "title": "双跑比对、删除 Python 与最终收尾"
+    },
+    "s2": {
+      "at": 1797421899.1571,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "教务代理与会话层"
+    },
+    "s3": {
+      "at": 1797423064.1263099,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "教师评价库模块与路由"
+    },
+    "s4": {
+      "at": 1797425649.1111505,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "计划数据层与纯计算模块"
+    },
+    "s5": {
+      "at": 1797427463.3271363,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "课程抓取、缓存与课程/课表路由"
+    },
+    "s6": {
+      "at": 1797429191.5561004,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "计划工具层、优化器与计划路由"
+    },
+    "s7": {
+      "at": 1797431435.9359634,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "AI 基础：Fernet、供应商配置与提示词"
+    },
+    "s8": {
+      "at": 1797435468.7475533,
+      "results": [
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "抢课路由与轮询循环"
+    },
+    "s9": {
+      "at": 1797438371.0997033,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "AI Agent 循环与聊天 SSE 路由"
     }
   }
 }

@@ -1,0 +1,7 @@
+{
+  "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+  "token": "gAAAAABrIpnhg-Ah91U_9Pn0QPFpmqkUcAT66qoSk_kOxFCEO_K-iG49AMGM8UBegF1iKbNLSxfU49jra-Xu9-lBR6CQLy66Z8p9AkpyFVs3OawLLOeg30i7SlFTGJIxmu6LJPxz7SRp",
+  "plaintext": "unit-test-api-key-fixture-abc123",
+  "generated_by": "Python cryptography 50.0.2",
+  "note": "占位测试值，不含任何真实 API Key"
+}

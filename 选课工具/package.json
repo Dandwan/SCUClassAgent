@@ -1,0 +1,24 @@
+{
+  "name": "scu-course-tool",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "四川大学选课辅助工具（Node.js + TypeScript 服务、React 前端与 Electron 桌面壳）",
+  "workspaces": [
+    "frontend",
+    "server",
+    "desktop"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev:server": "npm run dev --workspace server",
+    "dev:frontend": "npm run dev --workspace frontend",
+    "dev:desktop": "npm run build && npm run start --workspace desktop",
+    "build": "npm run build --workspace server && npm run build --workspace frontend && npm run build --workspace desktop",
+    "test": "npm run test --workspace server",
+    "typecheck": "npm run typecheck --workspace server && npm run typecheck --workspace desktop",
+    "dist": "npm run build && npm run package --workspace desktop"
+  }
+}

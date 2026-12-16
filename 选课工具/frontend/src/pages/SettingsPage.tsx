@@ -1,14 +1,15 @@
 /**
  * 设置页（任务 006 s5 / 任务 010 s6）
  *
- * 三个页签：
+ * 四个页签：
  * - AI 上游：保留多上游 CRUD、启用与最小 chat/tools 连接测试；Key 保存后只显示「已保存」。
  * - 模拟课表分析：编辑 12 节作息、换校区用时、睡眠+洗漱与午觉阈值；
  *   保存时以服务端最新设置为底，只覆盖本表单字段，避免覆盖基本要求。
  * - 评价数据：读取真实状态，支持 zip 导入、启用/停用、删除与错误提示；
  *   变更后失效评价相关查询，课程卡徽标与教师入口随之更新。
+ * - 网络访问：局域网访问开关（默认关），切换同一端口的监听地址并提示风险。
  *
- * URL query `?tab=ai|plan|ratings` 可定位页签；点击页签时同步 URL。
+ * URL query `?tab=ai|plan|ratings|network` 可定位页签；点击页签时同步 URL。
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -29,25 +30,36 @@ import {
   useRatingsStatus,
   useToggleRatings,
 } from '../hooks/useRatings'
+import {
+  fetchNetworkSettings,
+  updateNetworkSettings,
+} from '../api/client'
 import type {
   AiProvider,
   AiProviderTestResult,
+  NetworkSettings,
   PeriodTime,
   PlanSettings,
 } from '../api/client'
 
 // ── 页签 ───────────────────────────────────────────────────
 
-type SettingsTab = 'ai' | 'plan' | 'ratings'
+type SettingsTab = 'ai' | 'plan' | 'ratings' | 'network'
 
 const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
   { id: 'ai', label: 'AI 上游' },
   { id: 'plan', label: '模拟课表分析' },
   { id: 'ratings', label: '评价数据' },
+  { id: 'network', label: '网络访问' },
 ]
 
 function isSettingsTab(value: string | null): value is SettingsTab {
-  return value === 'ai' || value === 'plan' || value === 'ratings'
+  return (
+    value === 'ai' ||
+    value === 'plan' ||
+    value === 'ratings' ||
+    value === 'network'
+  )
 }
 
 // ── 分析设置默认值（与后端 config.py 的四川大学默认作息一致）────
@@ -130,7 +142,122 @@ export default function SettingsPage() {
       {activeTab === 'ai' && <AiUpstreamPanel />}
       {activeTab === 'plan' && <PlanAnalysisPanel />}
       {activeTab === 'ratings' && <RatingsDataPanel />}
+      {activeTab === 'network' && <NetworkPanel />}
     </div>
+  )
+}
+
+// ── 网络访问页签（任务 012 s10）──────────────────────────────
+
+type NetworkFeedback = { kind: 'success' | 'error'; text: string } | null
+
+function NetworkPanel() {
+  const [settings, setSettings] = useState<NetworkSettings | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [feedback, setFeedback] = useState<NetworkFeedback>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    setLoading(true)
+    fetchNetworkSettings()
+      .then((value) => {
+        if (!cancelled) setSettings(value)
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setFeedback({
+            kind: 'error',
+            text: `读取网络设置失败：${error instanceof Error ? error.message : '未知错误'}`,
+          })
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const handleToggle = async (next: boolean) => {
+    setSaving(true)
+    setFeedback(null)
+    try {
+      const value = await updateNetworkSettings(next)
+      setSettings(value)
+      setFeedback({
+        kind: 'success',
+        text: value.lanAccess
+          ? '已开启局域网访问，同一网段的设备可用当前主机地址访问；请确认网络环境可信。'
+          : '已关闭局域网访问，仅本机可访问。',
+      })
+    } catch (error) {
+      setFeedback({
+        kind: 'error',
+        text: `切换失败：${error instanceof Error ? error.message : '未知错误'}`,
+      })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <section>
+      <div className="section-head">
+        <div>
+          <h2>网络访问</h2>
+          <p className="card-sub">控制 WebUI 是否允许同一网段的其它设备访问。</p>
+        </div>
+      </div>
+
+      <section className="card">
+        <div className="card-head">
+          <div>
+            <h2>允许局域网访问</h2>
+            <p className="card-sub">
+              默认仅监听本机（127.0.0.1）。开启后服务会改为监听 0.0.0.0，
+              同一网段的设备可通过本机局域网 IP 访问。
+            </p>
+          </div>
+          <label className="switch">
+            <input
+              type="checkbox"
+              checked={Boolean(settings?.lanAccess)}
+              disabled={loading || saving}
+              onChange={(event) => void handleToggle(event.target.checked)}
+            />
+            {saving ? '切换中…' : settings?.lanAccess ? '已开启' : '已关闭'}
+          </label>
+        </div>
+
+        {loading && <div className="empty-state">读取网络设置中…</div>}
+
+        {feedback && (
+          <div className={`banner ${feedback.kind === 'error' ? 'error' : 'success'}`}>
+            <span>{feedback.text}</span>
+          </div>
+        )}
+
+        <div className="security-banner">
+          <svg viewBox="0 0 24 24" className="icon" aria-hidden="true">
+            <path d="M12 3l7 3v5c0 4.4-3 8.4-7 10-4-1.6-7-5.6-7-10V6z" />
+            <path d="M9.5 12l1.8 1.8 3.4-3.6" />
+          </svg>
+          <div>
+            <strong>仅在可信网络下开启</strong>
+            <span>
+              开启后同一网段内的设备可能访问登录页与已登录会话。切换会即时重绑端口；
+              失败时自动回滚为原监听地址。
+            </span>
+          </div>
+        </div>
+
+        <p className="note">
+          修改后服务监听地址会立即变化；若通过局域网地址访问，请刷新页面重新连接。
+        </p>
+      </section>
+    </section>
   )
 }
 

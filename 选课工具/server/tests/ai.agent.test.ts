@@ -1,0 +1,855 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import {
+  AgentConversationConflict,
+  AgentUpstreamError,
+  clearAllConversations,
+  classifyHttpError,
+  executeTool,
+  getConversation,
+  prepareAnswer,
+  prepareChat,
+  resumeChat,
+  startChat,
+  toolSchemas,
+  TOOL_NAMES,
+  TOOL_SPECS,
+  Conversation,
+  ToolContext,
+  type AgentEvent,
+  type AgentRuntimeDeps,
+  type ChatPayload,
+  type NormalizedChunk,
+  type StreamChatFn,
+} from "../src/ai/agent.js";
+import { activateProvider, createProvider } from "../src/ai/providers.js";
+import {
+  courseInfoSchema,
+  planSettingsSchema,
+  type CourseInfo,
+} from "../src/models/schemas.js";
+import { PlanStore } from "../src/plans/store.js";
+import { PlanTools } from "../src/plans/tools.js";
+import type { RatingsData } from "../src/ratings/loader.js";
+
+const HEADERS_CLIENT = "client-ai-agent-0001";
+const CID = HEADERS_CLIENT;
+const FAKE_KEY = "unit-test-agent-key-xyz789";
+
+// ── 假流 ─────────────────────────────────────────────────────
+
+interface ScriptedStream extends StreamChatFn {
+  calls: number;
+}
+
+/** 按轮次返回预设 chunk 的假 `streamChat`；同一轮内分片累积。 */
+function scriptedStream(rounds: NormalizedChunk[][]): ScriptedStream {
+  const fn: ScriptedStream = Object.assign(
+    (
+      _provider: Parameters<StreamChatFn>[0],
+      _payload: Parameters<StreamChatFn>[1],
+    ) => {
+      const index = Math.min(fn.calls, rounds.length - 1);
+      fn.calls += 1;
+      const chunks = rounds[index] ?? [];
+      return (async function* () {
+        for (const chunk of chunks) {
+          yield chunk;
+        }
+      })();
+    },
+    { calls: 0 },
+  );
+  return fn;
+}
+
+function raisingStream(error: Error): StreamChatFn {
+  return () =>
+    (async function* (): AsyncGenerator<NormalizedChunk, void, void> {
+      throw error;
+    })();
+}
+
+function textRound(text = "好的"): NormalizedChunk[] {
+  return [
+    { type: "content", text },
+    { type: "finish", reason: "stop" },
+  ];
+}
+
+/** 构造一轮 tool_call chunk；每个 call 为 [id, name, arguments 分片列表]。 */
+function toolRound(
+  ...calls: Array<[string, string, string[]]>
+): NormalizedChunk[] {
+  const chunks: NormalizedChunk[] = [];
+  calls.forEach(([callId, name, argumentsFragments], index) => {
+    argumentsFragments.forEach((fragment, position) => {
+      chunks.push({
+        type: "tool_call_delta",
+        index,
+        id: position === 0 ? callId : null,
+        function: {
+          name: position === 0 ? name : null,
+          arguments: fragment,
+        },
+      });
+    });
+  });
+  chunks.push({ type: "finish", reason: "tool_calls" });
+  return chunks;
+}
+
+function askRound(question = "你更想晚上没课还是少早八？"): NormalizedChunk[] {
+  const args = JSON.stringify({
+    question,
+    options: [
+      { id: "evening", label: "晚上没课" },
+      { id: "morning", label: "少早八" },
+    ],
+    allow_multiple: false,
+  });
+  return toolRound(["call_ask_1", "ask_user", [args]]);
+}
+
+async function collect(
+  events: AsyncIterable<AgentEvent>,
+): Promise<AgentEvent[]> {
+  const result: AgentEvent[] = [];
+  for await (const event of events) {
+    result.push(event);
+  }
+  return result;
+}
+
+function names(events: AgentEvent[]): string[] {
+  return events.map((event) => event.event);
+}
+
+// ── 评价库假数据 ─────────────────────────────────────────────
+
+const RATING_TEACHER = {
+  key: "吴永超|马克思主义学院",
+  name: "吴永超",
+  college: "马克思主义学院",
+  same_name_group: "吴永超",
+  aliases: ["吴永超"],
+  course_ids: ["course-1"],
+  courses: [
+    {
+      id: "course-1",
+      name: "习近平新时代中国特色社会主义思想概论",
+      campus: "江安",
+      category: 33,
+      rate: 4.0,
+    },
+  ],
+  stats: {
+    course_count: 1,
+    evaluation_count: 2,
+    avg_rate: 4.5,
+    rate_dist: { "4.0": 1, "5.0": 1 },
+    check_dist: { "10": 1, "80": 1 },
+    score_dist: { "40": 1, "50": 1 },
+    exam_dist: { "20": 2 },
+  },
+  evaluation_ids: ["eval-2", "eval-1"],
+};
+
+const RATING_COURSE = {
+  key: "习近平新时代中国特色社会主义思想概论",
+  display_name: "习近平新时代中国特色社会主义思想概论",
+  base_name: "习近平新时代中国特色社会主义思想概论",
+  course_ids: ["course-1"],
+  course_count: 1,
+  teachers: [
+    {
+      key: "吴永超|马克思主义学院",
+      name: "吴永超",
+      college: "马克思主义学院",
+    },
+  ],
+  campuses: ["江安"],
+  categories: [33],
+  stats: {
+    course_count: 1,
+    evaluation_count: 2,
+    avg_rate: 4.5,
+    rate_dist: { "4.0": 1, "5.0": 1 },
+    check_dist: { "10": 1, "80": 1 },
+    score_dist: { "40": 1, "50": 1 },
+    exam_dist: { "20": 2 },
+  },
+  evaluation_ids: ["eval-2", "eval-1"],
+};
+
+const RATING_EVALUATIONS = {
+  "eval-1": {
+    id: "eval-1",
+    course_id: "course-1",
+    course_name: "习近平新时代中国特色社会主义思想概论",
+    course_name_norm: "习近平新时代中国特色社会主义思想概论",
+    teacher_keys: ["吴永超|马克思主义学院"],
+    rate: 4.0,
+    check_probability: 10,
+    score: 40,
+    exam_method: 20,
+    description: "课程内容充实，作业适中。",
+    created_at: "2025-01-02T00:00:00+08:00",
+  },
+  "eval-2": {
+    id: "eval-2",
+    course_id: "course-1",
+    course_name: "习近平新时代中国特色社会主义思想概论",
+    course_name_norm: "习近平新时代中国特色社会主义思想概论",
+    teacher_keys: ["吴永超|马克思主义学院"],
+    rate: 5.0,
+    check_probability: 80,
+    score: 50,
+    exam_method: 20,
+    description: "老师人很好，上课回答问题可以加分。",
+    created_at: "2026-01-02T00:00:00+08:00",
+  },
+};
+
+function makeRatingData(): RatingsData {
+  const teacher = { ...RATING_TEACHER };
+  const course = { ...RATING_COURSE };
+  const evaluations = { ...RATING_EVALUATIONS };
+  const evaluationsList = Object.values(evaluations);
+  return {
+    manifest: {},
+    schema_version: 1,
+    generated_at: "2026-01-01T00:00:00+00:00",
+    source: "test",
+    counts: { teachers: 1, courses: 1, evaluations: 2 },
+    teachers: [teacher],
+    courses: [course],
+    teachers_by_key: new Map([[teacher.key, teacher]]),
+    teachers_by_name: new Map([[teacher.name, [teacher]]]),
+    courses_by_key: new Map([[course.key, course]]),
+    evals_by_id: new Map(Object.entries(evaluations)),
+    evals_by_teacher_key: new Map([[teacher.key, evaluationsList]]),
+    evals_by_course_key: new Map([[course.key, evaluationsList]]),
+  };
+}
+
+// ── 夹具 ─────────────────────────────────────────────────────
+
+interface Harness {
+  dir: string;
+  planStore: PlanStore;
+  planTools: PlanTools;
+  deps: AgentRuntimeDeps;
+  stream: ScriptedStream;
+  setStream(stream: StreamChatFn): void;
+  setRatings(data: RatingsData | null): void;
+  setCourses(courses: CourseInfo[]): void;
+}
+
+let harness: Harness;
+
+async function makeHarness(): Promise<Harness> {
+  const dir = await mkdtemp(join(tmpdir(), "scu-ai-agent-"));
+  const planStore = new PlanStore({
+    baseDir: join(dir, "plans"),
+    logger: { warn() {} },
+  });
+  const providerOptions = {
+    filePath: join(dir, "ai", "ai_providers.json"),
+    keyPath: join(dir, "ai", "ai_master.key"),
+    logger: { warn() {} },
+  };
+  const provider = await createProvider(
+    CID,
+    {
+      name: "测试上游",
+      base_url: "https://api.example.com/v1",
+      model: "model-test",
+      api_key: FAKE_KEY,
+    },
+    providerOptions,
+  );
+  await activateProvider(CID, provider.id, providerOptions);
+
+  let courses: CourseInfo[] = [];
+  const planTools = new PlanTools({
+    store: planStore,
+    fetchAvailableCourses: async () => courses,
+    scheduleItems: async () => [],
+    resolvePlanItem: async () => null,
+  });
+
+  let ratingsData: RatingsData | null = null;
+  const ratingsStore = { getData: async () => ratingsData };
+
+  let stream: StreamChatFn = scriptedStream([textRound("好的")]);
+  const deps: AgentRuntimeDeps = {
+    providerOptions,
+    planStore,
+    planTools,
+    ratingsStore,
+    resolvePlanItem: async () => null,
+    streamChat: (providerArg, payloadArg) => stream(providerArg, payloadArg),
+    logger: { warn() {}, error() {} },
+  };
+
+  const result: Harness = {
+    dir,
+    planStore,
+    planTools,
+    deps,
+    stream: scriptedStream([textRound("好的")]),
+    setStream(next) {
+      stream = next;
+    },
+    setRatings(data) {
+      ratingsData = data;
+    },
+    setCourses(next) {
+      courses = next;
+    },
+  };
+  result.stream = stream as ScriptedStream;
+  return result;
+}
+
+function context(
+  conversationId = "conv-tools",
+  options: { loggedIn?: boolean; deps?: AgentRuntimeDeps } = {},
+): ToolContext {
+  const conversation = new Conversation(CID, conversationId);
+  return new ToolContext({
+    client_id: CID,
+    conversation,
+    jw_client_getter:
+      options.loggedIn === false ? null : async () => ({}),
+    deps: options.deps ?? harness.deps,
+  });
+}
+
+beforeEach(async () => {
+  clearAllConversations();
+  harness = await makeHarness();
+});
+
+afterEach(async () => {
+  await rm(harness.dir, { recursive: true, force: true });
+});
+
+// ── Agent 循环 ───────────────────────────────────────────────
+
+describe("Agent 循环", () => {
+  it("普通回复流式输出 delta 与 done", async () => {
+    const stream = scriptedStream([textRound("你好，我可以帮你规划模拟课表")]);
+    harness.setStream(stream);
+    const events = await collect(
+      startChat(CID, "conv-plain", "你好", { deps: harness.deps }),
+    );
+
+    expect(names(events)).toEqual(["start", "delta", "done"]);
+    expect(events[1]!.data.content).toBe("你好，我可以帮你规划模拟课表");
+    const conversation = getConversation(CID, "conv-plain");
+    expect(conversation).not.toBeNull();
+    expect(conversation!.messages[0]).toEqual({
+      role: "user",
+      content: "你好",
+    });
+    expect(conversation!.messages.at(-1)!.role).toBe("assistant");
+  });
+
+  it("基本要求注入系统提示词", async () => {
+    await harness.planStore.saveSettings(
+      CID,
+      planSettingsSchema.parse({
+        my_major: "计算机科学与技术",
+        campus: "江安校区",
+        expected_credits: 20,
+        required_courses: ["英语"],
+        preferred_tags: ["给分高"],
+        avoid_tags: ["早八"],
+        extra_notes: "希望不要太满。",
+      }),
+    );
+    let captured: ChatPayload | null = null;
+    harness.setStream((_provider, payload) => {
+      captured = payload;
+      return (async function* () {
+        yield { type: "content", text: "好的" } as NormalizedChunk;
+        yield { type: "finish", reason: "stop" } as NormalizedChunk;
+      })();
+    });
+
+    await collect(
+      startChat(CID, "conv-requirements", "你好", { deps: harness.deps }),
+    );
+
+    const system = captured!.messages[0]! as { role: string; content: string };
+    expect(system.role).toBe("system");
+    for (const expected of [
+      "计算机科学与技术",
+      "江安校区",
+      "英语",
+      "给分高",
+      "早八",
+      "希望不要太满。",
+      "候选课表",
+      "只有「可选目录课余量不足」与「计划内时间冲突」是硬事实",
+      "force",
+    ]) {
+      expect(system.content).toContain(expected);
+    }
+  });
+
+  it("读取计划设置失败时回退默认提示词", async () => {
+    const failingStore = {
+      getSettings: async () => {
+        throw new Error("boom");
+      },
+      renamePlan: harness.planStore.renamePlan.bind(harness.planStore),
+      deletePlan: harness.planStore.deletePlan.bind(harness.planStore),
+    };
+    let captured: ChatPayload | null = null;
+    harness.setStream((_provider, payload) => {
+      captured = payload;
+      return (async function* () {
+        yield { type: "content", text: "好的" } as NormalizedChunk;
+        yield { type: "finish", reason: "stop" } as NormalizedChunk;
+      })();
+    });
+    const deps = { ...harness.deps, planStore: failingStore };
+
+    const events = await collect(
+      startChat(CID, "conv-fallback", "你好", { deps }),
+    );
+
+    expect(names(events).at(-1)).toBe("done");
+    const conversation = getConversation(CID, "conv-fallback")!;
+    expect(conversation.system_prompt).toBe(
+      "你是四川大学选课辅助助手。你只能操作本地的模拟课表，绝不能执行真实选课、退课或抢课。需要课程、计划、指标或优化信息时，优先调用提供的工具，不要臆测。信息不足或需要在多个方案之间取舍时，先调用 ask_user 向用户提问。所有计划修改都可以通过版本历史回滚；回答简洁、准确，使用中文。",
+    );
+    expect(conversation.system_prompt).not.toContain("USER_PREFERENCES");
+    expect(
+      (captured!.messages[0] as { content: string }).content,
+    ).toBe(conversation.system_prompt);
+  });
+
+  it("多工具调用且参数跨片累积", async () => {
+    const roundOne = toolRound(
+      ["call_list", "plan_list", ["{}"]],
+      ["call_create", "plan_create", ['{"na', 'me": "AI 计划"}']],
+    );
+    const stream = scriptedStream([roundOne, textRound("已创建计划")]);
+    harness.setStream(stream);
+
+    const events = await collect(
+      startChat(CID, "conv-tools", "新建一个计划", { deps: harness.deps }),
+    );
+
+    const eventNames = names(events);
+    expect(eventNames.filter((name) => name === "tool_call")).toHaveLength(2);
+    expect(eventNames.filter((name) => name === "tool_result")).toHaveLength(
+      2,
+    );
+    expect(eventNames.at(-1)).toBe("done");
+    const toolCalls = events.filter((event) => event.event === "tool_call");
+    expect(toolCalls.map((event) => event.data.name)).toEqual([
+      "plan_list",
+      "plan_create",
+    ]);
+    expect(toolCalls[1]!.data.arguments).toEqual({ name: "AI 计划" });
+
+    const plans = await harness.planTools.listPlans(CID);
+    expect(plans.map((plan) => plan.name)).toEqual(["AI 计划"]);
+    const conversation = getConversation(CID, "conv-tools")!;
+    expect(conversation.active_plan_id).toBe(plans[0]!.id);
+  });
+
+  it("工具轮次不设上限", async () => {
+    const rounds = Array.from({ length: 13 }, () =>
+      toolRound(["call_list", "plan_list", ["{}"]]),
+    );
+    const stream = scriptedStream([...rounds, textRound("完成")]);
+    harness.setStream(stream);
+
+    const events = await collect(
+      startChat(CID, "conv-rounds", "一直调用工具", { deps: harness.deps }),
+    );
+
+    expect(names(events).at(-1)).toBe("done");
+    expect(names(events).filter((name) => name === "tool_call")).toHaveLength(
+      13,
+    );
+    expect(stream.calls).toBe(14);
+  });
+
+  it("ask_user 暂停后回答恢复", async () => {
+    const stream = scriptedStream([askRound("选择偏好？"), textRound("明白")]);
+    harness.setStream(stream);
+    const first = await collect(
+      startChat(CID, "conv-ask", "帮我选课", { deps: harness.deps }),
+    );
+    expect(names(first)).toContain("ask_user");
+    expect(names(first)).not.toContain("done");
+    const conversation = getConversation(CID, "conv-ask")!;
+    expect(conversation.pending).not.toBeNull();
+    expect(conversation.pending!.question).toBe("选择偏好？");
+
+    const [updated, pending] = await prepareAnswer(CID, "conv-ask");
+    expect(updated.pending).toBeNull();
+
+    const resumed = await collect(
+      resumeChat(CID, "conv-ask", pending, { option_ids: ["evening"], text: "", discuss: false }, {
+        deps: harness.deps,
+      }),
+    );
+    expect(resumed[0]!.data.resumed).toBe(true);
+    expect(names(resumed).at(-1)).toBe("done");
+    const toolMessages = conversation.messages.filter(
+      (message) => message.role === "tool",
+    );
+    expect(
+      toolMessages.some(
+        (message) => message.tool_call_id === "call_ask_1",
+      ),
+    ).toBe(true);
+  });
+
+  it("重复回答冲突", async () => {
+    const stream = scriptedStream([askRound(), textRound()]);
+    harness.setStream(stream);
+    await collect(
+      startChat(CID, "conv-dup", "开始", { deps: harness.deps }),
+    );
+    await prepareAnswer(CID, "conv-dup");
+
+    await expect(prepareAnswer(CID, "conv-dup")).rejects.toBeInstanceOf(
+      AgentConversationConflict,
+    );
+  });
+
+  it("并发回答只有一个成功", async () => {
+    const stream = scriptedStream([askRound(), textRound()]);
+    harness.setStream(stream);
+    await collect(
+      startChat(CID, "conv-race", "开始", { deps: harness.deps }),
+    );
+
+    const results = await Promise.allSettled([
+      prepareAnswer(CID, "conv-race"),
+      prepareAnswer(CID, "conv-race"),
+    ]);
+    const conflicts = results.filter(
+      (item) =>
+        item.status === "rejected" &&
+        item.reason instanceof AgentConversationConflict,
+    );
+    const successes = results.filter((item) => item.status === "fulfilled");
+    expect(conflicts).toHaveLength(1);
+    expect(successes).toHaveLength(1);
+  });
+
+  it("discuss 关闭问题并继续讨论", async () => {
+    const stream = scriptedStream([
+      askRound("是否接受早八？"),
+      textRound("我们继续讨论"),
+    ]);
+    harness.setStream(stream);
+    await collect(startChat(CID, "conv-discuss", "帮我", { deps: harness.deps }));
+    const [conversation, pending] = await prepareAnswer(
+      CID,
+      "conv-discuss",
+    );
+
+    const events = await collect(
+      resumeChat(
+        CID,
+        "conv-discuss",
+        pending,
+        { option_ids: [], text: "早八太痛苦了", discuss: true },
+        { deps: harness.deps },
+      ),
+    );
+    expect(names(events).at(-1)).toBe("done");
+    expect(conversation.pending).toBeNull();
+    const userMessages = conversation.messages.filter(
+      (message) => message.role === "user",
+    );
+    expect(
+      userMessages.some((message) =>
+        message.content?.includes("关于问题「是否接受早八？」"),
+      ),
+    ).toBe(true);
+  });
+
+  it("未配置上游时返回可读错误且不含 Key", async () => {
+    const other = "client-ai-agent-noprovider";
+    const events = await collect(
+      startChat(other, "conv-none", "你好", { deps: harness.deps }),
+    );
+    expect(names(events)).toEqual(["error"]);
+    expect(String(events[0]!.data.message)).toContain("未配置可用的 AI 上游");
+    expect(JSON.stringify(events)).not.toContain(FAKE_KEY);
+  });
+
+  it("上游不支持 tools 时返回可读错误", async () => {
+    harness.setStream(
+      raisingStream(
+        new AgentUpstreamError(
+          "上游不支持原生 tools（本工具不做 JSON 降级），请更换支持 tool calling 的模型",
+        ),
+      ),
+    );
+    const events = await collect(
+      startChat(CID, "conv-notools", "你好", { deps: harness.deps }),
+    );
+    expect(names(events).at(-1)).toBe("error");
+    expect(String(events.at(-1)!.data.message)).toContain("不支持原生 tools");
+    expect(JSON.stringify(events)).not.toContain(FAKE_KEY);
+  });
+
+  it("历史完整保留不截断", async () => {
+    const conversation = prepareChat(CID, "conv-trim");
+    conversation.messages = [
+      { role: "user", content: "u1" },
+      { role: "assistant", content: "a1" },
+      { role: "user", content: "u2" },
+      { role: "assistant", content: "a2" },
+      { role: "user", content: "u3" },
+      { role: "assistant", content: "a3" },
+    ];
+    const stream = scriptedStream([textRound("a4")]);
+    harness.setStream(stream);
+
+    await collect(
+      startChat(CID, "conv-trim", "u4", { deps: harness.deps }),
+    );
+
+    expect(conversation.messages[0]!.content).toBe("u1");
+    expect(conversation.messages[5]!.content).toBe("a3");
+    expect(conversation.messages.at(-1)!.content).toBe("a4");
+    expect(conversation.messages).toHaveLength(8);
+  });
+
+  it("plan_optimize apply=true 生成版本化写回", async () => {
+    const plan = await harness.planStore.createPlan(CID, "优化目标");
+    harness.setCourses([
+      courseInfoSchema.parse({
+        course_code: "MATH101",
+        seq_code: "01",
+        name: "高等数学",
+        credit: 3.0,
+        week_desc: "1-16周",
+        remaining: 10,
+        time_slots: [{ weekday: 1, start_period: 1, duration: 2 }],
+      }),
+    ]);
+
+    const result = await executeTool(context(), "plan_optimize", {
+      plan_id: plan.id,
+      apply: true,
+      candidate_limit: 10,
+    });
+
+    expect(result.error).toBeUndefined();
+    expect(result.applied).toBe(true);
+    const stored = await harness.planStore.getPlan(CID, plan.id);
+    expect(stored!.items.map((item) => item.course_code)).toEqual(["MATH101"]);
+    const versions = await harness.planStore.listVersions(CID, plan.id);
+    expect(versions[0]!.source).toBe("ai");
+  });
+
+  it("plan_optimize 未 apply 不写计划", async () => {
+    const plan = await harness.planStore.createPlan(CID, "只读优化");
+    harness.setCourses([
+      courseInfoSchema.parse({
+        course_code: "PHYS101",
+        seq_code: "01",
+        name: "大学物理",
+        credit: 3.0,
+        week_desc: "1-16周",
+        remaining: 5,
+        time_slots: [{ weekday: 2, start_period: 3, duration: 2 }],
+      }),
+    ]);
+
+    const result = await executeTool(context(), "plan_optimize", {
+      plan_id: plan.id,
+      apply: false,
+    });
+
+    expect(result.applied).toBe(false);
+    const stored = await harness.planStore.getPlan(CID, plan.id);
+    expect(stored!.items).toEqual([]);
+  });
+
+  it("未登录时课程检索返回工具错误", async () => {
+    const result = await executeTool(
+      context("conv-search", { loggedIn: false }),
+      "search_courses",
+      { keyword: "数学" },
+    );
+    expect(String(result.error)).toContain("需要登录教务系统");
+  });
+});
+
+// ── 评价库工具 ───────────────────────────────────────────────
+
+describe("评价库工具", () => {
+  it("未启用时返回可读错误不抛异常", async () => {
+    harness.setRatings(null);
+    const calls: Array<[string, Record<string, unknown>]> = [
+      ["search_teacher_ratings", { keyword: "吴" }],
+      ["get_teacher_rating", { name: "吴永超" }],
+      ["get_course_ratings", { course_name: "军事理论" }],
+      ["search_reviews", { keyword: "给分" }],
+    ];
+    const ctx = context("conv-ratings");
+    for (const [name, args] of calls) {
+      const result = await executeTool(ctx, name, args);
+      expect(result).toEqual({ error: "评价数据未导入或未启用" });
+    }
+  });
+
+  it("教师搜索结果包含分布", async () => {
+    harness.setRatings(makeRatingData());
+    const result = await executeTool(
+      context("conv-ratings"),
+      "search_teacher_ratings",
+      { keyword: "吴永超" },
+    );
+    expect(result.count).toBe(1);
+    const teacher = (result.teachers as Array<Record<string, unknown>>)[0]!;
+    expect(teacher.name).toBe("吴永超");
+    expect(teacher.avg_rate).toBe(4.5);
+    expect(teacher.check_dist).toEqual({ "10": 1, "80": 1 });
+    expect(teacher.score_dist).toEqual({ "40": 1, "50": 1 });
+    expect(teacher.exam_dist).toEqual({ "20": 2 });
+  });
+
+  it("教师详情按时间倒序返回最近评价", async () => {
+    harness.setRatings(makeRatingData());
+    const result = await executeTool(
+      context("conv-ratings"),
+      "get_teacher_rating",
+      { name: "吴永超", college: "马克思主义学院" },
+    );
+    expect(result.name).toBe("吴永超");
+    expect(result.evaluation_total).toBe(2);
+    const reviews = result.recent_reviews as Array<Record<string, unknown>>;
+    expect(reviews).toHaveLength(2);
+    expect(reviews[0]!.description).toBe(
+      "老师人很好，上课回答问题可以加分。",
+    );
+    expect((result.courses as unknown[]).length).toBe(1);
+  });
+
+  it("课程评价不返回考勤分布", async () => {
+    harness.setRatings(makeRatingData());
+    const result = await executeTool(
+      context("conv-ratings"),
+      "get_course_ratings",
+      { course_name: "习近平新时代中国特色社会主义思想概论" },
+    );
+    expect(result.display_name).toBe(
+      "习近平新时代中国特色社会主义思想概论",
+    );
+    expect(result.avg_rate).toBe(4.5);
+    expect(result.teacher_count).toBe(1);
+    const teachers = result.teachers as Array<Record<string, unknown>>;
+    expect(teachers[0]!.name).toBe("吴永超");
+    expect(result).not.toHaveProperty("check_dist");
+    expect((result.recent_reviews as unknown[]).length).toBe(2);
+  });
+
+  it("评价检索匹配正文并支持过滤", async () => {
+    harness.setRatings(makeRatingData());
+    const ctx = context("conv-ratings");
+    const allHits = await executeTool(ctx, "search_reviews", {
+      keyword: "老师",
+    });
+    const teacherHits = await executeTool(ctx, "search_reviews", {
+      keyword: "老师",
+      teacher: "吴永超",
+    });
+    const courseHits = await executeTool(ctx, "search_reviews", {
+      keyword: "老师",
+      course: "习近平新时代中国特色社会主义思想概论",
+    });
+    const miss = await executeTool(ctx, "search_reviews", {
+      keyword: "不存在的词",
+    });
+    expect(allHits.count).toBe(1);
+    expect(
+      (allHits.reviews as Array<Record<string, unknown>>)[0]!.rate,
+    ).toBe(5.0);
+    expect(teacherHits.count).toBe(1);
+    expect(courseHits.count).toBe(1);
+    expect(miss.count).toBe(0);
+  });
+});
+
+// ── 工具注册表 ───────────────────────────────────────────────
+
+describe("工具注册表", () => {
+  it("不含真实选课/抢课能力", () => {
+    for (const name of TOOL_NAMES) {
+      const lowered = name.toLowerCase();
+      expect(lowered).not.toContain("select");
+      expect(lowered).not.toContain("grab");
+    }
+    for (const required of [
+      "search_courses",
+      "get_course_detail",
+      "search_teacher_ratings",
+      "get_teacher_rating",
+      "get_course_ratings",
+      "search_reviews",
+      "plan_list",
+      "plan_create",
+      "plan_add_items",
+      "plan_get",
+      "plan_metrics",
+      "plan_optimize",
+      "plan_list_versions",
+      "plan_restore_version",
+      "ask_user",
+    ]) {
+      expect(TOOL_NAMES).toContain(required);
+    }
+  });
+
+  it("search_courses 描述指向评价工具", () => {
+    const spec = TOOL_SPECS.find(
+      (item) => item.function.name === "search_courses",
+    )!;
+    for (const name of [
+      "search_teacher_ratings",
+      "get_teacher_rating",
+      "get_course_ratings",
+      "search_reviews",
+    ]) {
+      expect(spec.function.description).toContain(name);
+    }
+  });
+
+  it("发送给上游的 schema 不含内部 handler", () => {
+    for (const schema of toolSchemas()) {
+      expect(schema).not.toHaveProperty("_handler");
+      expect(schema.type).toBe("function");
+    }
+  });
+
+  it("HTTP 错误分类安全且可读", () => {
+    expect(classifyHttpError(401, '{"error":"bad key"}')).toContain(
+      "认证失败",
+    );
+    expect(classifyHttpError(400, "tools are not supported")).toContain(
+      "不支持原生 tools",
+    );
+    expect(classifyHttpError(429, "")).toContain("限流");
+  });
+});

@@ -1,0 +1,53 @@
+{
+  "rwRxkZlList": [
+    {
+      "kch": "304065010",
+      "kxh": "01",
+      "kcm": "数据结构",
+      "skjs": "张三、李四*",
+      "xf": "3.5",
+      "kslxmc": "考试",
+      "kkxsjc": "计算机学院",
+      "kkxsh": "205",
+      "kclbmc": "专业核心课",
+      "kclbdm": "2",
+      "kclbmc2": "计算机类",
+      "kclbdm2": "21",
+      "xkmssm": "志愿式",
+      "xkxzsm": "限制专业：计算机科学与技术,软件工程",
+      "kkxqm": "江安",
+      "jxlm": "江安一教",
+      "jasm": "A101",
+      "bkskrl": "120",
+      "bkskyl": "30",
+      "skxq": "1",
+      "skjc": "3",
+      "cxjc": "2",
+      "zcsm": "1-16周",
+      "zxjxjhh": "2026-2027-1-1"
+    },
+    {
+      "kch": "304065011",
+      "kxh": "02",
+      "kcm": "操作系统",
+      "skjs": "王五",
+      "xf": "2",
+      "kslxmc": "考查",
+      "kkxsjc": "计算机学院",
+      "kkxsh": "205",
+      "kclbmc": "专业核心课",
+      "kclbdm": "2",
+      "kclbmc2": "",
+      "kclbdm2": "",
+      "xkmssm": "直选式",
+      "xkxzsm": "面向全校",
+      "kkxqm": "望江",
+      "jxlm": "望江二教",
+      "jasm": "B202",
+      "bkskrl": "80",
+      "bkskyl": "0",
+      "sjdd": "星期二[5-6节]星期四[7-8节]",
+      "zcsm": "1-8周"
+    }
+  ]
+}

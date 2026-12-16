@@ -1,0 +1,55 @@
+{
+  "dateList": [
+    {
+      "date": "2026-09-01",
+      "selectCourseList": [
+        {
+          "id": {
+            "coureNumber": "304065010",
+            "coureSequenceNumber": "01"
+          },
+          "courseName": "数据结构",
+          "attendClassTeacher": "张三/李四",
+          "unit": "3.5",
+          "coursePropertiesName": "必修",
+          "courseCategoryName": "专业核心课",
+          "selectCourseStatusName": "置入",
+          "timeAndPlaceList": [
+            {
+              "classDay": "1",
+              "classSessions": "3",
+              "continuingSession": "2",
+              "campusName": "江安",
+              "teachingBuildingName": "江安一教",
+              "classroomName": "A101",
+              "weekDescription": "1-16周"
+            },
+            {
+              "classDay": "3",
+              "classSessions": "5",
+              "continuingSession": "2",
+              "campusName": "江安",
+              "teachingBuildingName": "江安一教",
+              "classroomName": "A101",
+              "weekDescription": "1-16周"
+            }
+          ]
+        },
+        {
+          "id": {
+            "coureNumber": "304065011",
+            "coureSequenceNumber": "02"
+          },
+          "courseName": "操作系统",
+          "attendClassTeacher": "王五",
+          "unit": "2",
+          "coursePropertiesName": "选修",
+          "courseCategoryName": "专业选修课",
+          "selectCourseStatusName": "选课",
+          "timeAndPlaceList": [],
+          "teachingTime": "星期一[9-10节]"
+        }
+      ]
+    }
+  ]
+}

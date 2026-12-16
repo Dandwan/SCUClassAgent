@@ -1,0 +1,24 @@
+{
+  "rwfalist": [
+    {
+      "courseNum": "P001",
+      "classNum": "1",
+      "courseName": "高等数学",
+      "teacherName": "赵六",
+      "credit": "4",
+      "examTypeName": "考试",
+      "departmentName": "数学学院",
+      "courseCategoryName": "公共基础课",
+      "campusName": "江安",
+      "teachingBuildingName": "江安一教",
+      "classroomName": "C303",
+      "bkskrl": "200",
+      "planRemaining": "50",
+      "weekNum": "2",
+      "courseStartNum": "1",
+      "continuingSession": "2",
+      "weekDescription": "1-16周",
+      "zxjxjhh": "2026-2027-1-1"
+    }
+  ]
+}

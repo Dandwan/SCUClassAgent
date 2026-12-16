@@ -1,0 +1,36 @@
+{
+  "name": "@scu-course-tool/desktop",
+  "version": "0.2.0",
+  "private": true,
+  "description": "四川大学选课辅助工具 Electron 桌面壳（托盘常驻 + 内嵌 Fastify 服务）",
+  "author": "Dandwan",
+  "type": "module",
+  "main": "dist/main.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "start": "electron .",
+    "dev": "npm run build && electron .",
+    "prepare:package": "node scripts/prepare.mjs",
+    "package": "npm run prepare:package && electron-builder"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.5",
+    "@fastify/multipart": "^10.1.10",
+    "@fastify/static": "^11.0.0",
+    "cheerio": "^1.2.0",
+    "fastify": "^5.12.10",
+    "fflate": "^0.8.4",
+    "undici": "^8.14.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.2",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "typescript": "~6.0.2"
+  }
+}

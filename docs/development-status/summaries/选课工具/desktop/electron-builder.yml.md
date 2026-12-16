@@ -1,0 +1,25 @@
+# 选课工具/desktop/electron-builder.yml
+
+## 功能
+
+electron-builder 打包配置（任务 012 s10）：
+
+- `appId: com.dandwan.scucoursetool`，`productName: SCU Course Tool`，`executableName: scu-course-tool`；`asar: false`、`npmRebuild: false`（无原生模块）。
+- 输出目录 `release/`，构建资源 `assets/`；`files` 包含 `dist/**/*`（桌面主进程）、`assets/**/*`、`build/**/*`（prepare 复制的 server 与 frontend 产物）与 `package.json`。
+- Windows：NSIS（x64，可选安装目录、桌面快捷方式），图标 `assets/icon.ico`。
+- macOS：dmg + zip（x64/arm64），图标 `assets/icon.icns`，分类 `public.app-category.education`。
+- Linux：AppImage + deb（x64），图标 `assets/icons`，分类 Education，维护者与中文简介。
+
+## 关系
+
+### 调用 / 引用
+
+- `选课工具/desktop/package.json` — `package` 脚本调用 `electron-builder`
+- `选课工具/desktop/assets/*` — 平台图标
+- `选课工具/desktop/build/*` — 由 `scripts/prepare.mjs` 生成
+
+## 关键词
+
+### 目标平台
+
+- Windows NSIS / macOS dmg+zip / Linux AppImage+deb

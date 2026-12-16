@@ -1,12 +1,10 @@
-__pycache__/
-*.py[cod]
-.pytest_cache/
-.benchmarks/
 node_modules/
 dist/
+desktop/build/
+desktop/release/
 docs/development-status/.omd/
-backend/cache/data/
 选课工具.zip
 .captcha_preview.png
 .claude/scheduled_tasks.lock
 .DS_Store
+*.log

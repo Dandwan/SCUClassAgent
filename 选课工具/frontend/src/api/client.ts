@@ -1293,3 +1293,26 @@ export function resolveRatingsBatch(
     body: JSON.stringify({ items }),
   })
 }
+
+// ── 网络设置（任务 012 s10）────────────────────────────────
+
+export interface NetworkSettings {
+  /** 是否允许局域网访问；默认关闭。 */
+  lanAccess: boolean
+}
+
+/** 读取局域网访问开关。 */
+export function fetchNetworkSettings(): Promise<NetworkSettings> {
+  return request<NetworkSettings>('/settings/network')
+}
+
+/**
+ * 切换局域网访问开关。
+ * 后端在同一端口重绑 0.0.0.0 / 127.0.0.1，失败时返回可读错误并回滚。
+ */
+export function updateNetworkSettings(lanAccess: boolean): Promise<NetworkSettings> {
+  return request<NetworkSettings>('/settings/network', {
+    method: 'PUT',
+    body: JSON.stringify({ lanAccess }),
+  })
+}

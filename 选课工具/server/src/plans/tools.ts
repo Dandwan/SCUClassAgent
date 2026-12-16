@@ -1,0 +1,822 @@
+/**
+ * 通用工具服务层（移植自 `backend/plans/tools.py`，任务 006 s1）。
+ *
+ * 面向「查询 / 预览 / 批量操作 / 指标 / 优化 / 版本」的服务封装，不依赖
+ * Fastify，供计划路由与后续 AI Agent 工具注册表（s9）共用。
+ *
+ * 约束：
+ * - 只读写模拟课表与教务只读数据；不存在任何真实选课/抢课入口。
+ * - 所有写操作走 `PlanStore`，不直接改文件；单次原子写生成版本快照。
+ * - 不可选且未强制的加课请求抛 `IneligibleItemError`；`force` 只跳过资格判定，
+ *   不跳过课程存在性校验。
+ * - `source`/`label` 参数预留给 AI 写操作（s9），路由层保持默认 manual。
+ *
+ * 依赖（课程解析、课表获取、课程目录查询）通过构造参数注入，便于测试用
+ * mock 替换，避免访问真实教务。
+ */
+
+import type {
+  CourseInfo,
+  CourseQuery,
+  OptimizeConstraints,
+  OptimizeRequest,
+  OptimizeResult,
+  Plan,
+  PlanAnalysis,
+  PlanItem,
+  PlanItemAddRequest,
+  PlanItemReplaceRequest,
+  PlanMetrics,
+  PlanPreviewResult,
+  PlanSettings,
+  PlanSummary,
+  PlanVersionDetail,
+  PlanVersionSummary,
+  SelectPreflightItem,
+  SelectPreflightResult,
+} from "../models/schemas.js";
+import { analyzePlan as runAnalysis } from "./analysis.js";
+import {
+  courseToItem,
+  resolvePlanItem as defaultResolvePlanItem,
+  scheduleItems as defaultScheduleItems,
+} from "./courseResolver.js";
+import { applyEligibility, evaluateItem } from "./eligibility.js";
+import { computeMetrics } from "./metrics.js";
+import { findConflicts, optimize } from "./optimizer.js";
+import {
+  fetchAvailableCourses as defaultFetchAvailableCourses,
+  type FetchAvailableCoursesOptions,
+  type ScraperClient,
+} from "../scraper/courses.js";
+import {
+  type PlanSource,
+  type PlanStore,
+  DuplicateItemError,
+  ItemNotFoundError,
+  PlanNotFoundError,
+} from "./store.js";
+
+// ── 错误类型 ─────────────────────────────────────────────────
+
+/** 需要已登录的教务会话才能解析课程。 */
+export class LoginRequiredError extends Error {
+  constructor(message = "未登录") {
+    super(message);
+    this.name = "LoginRequiredError";
+  }
+}
+
+/** 课程号/课序号无法从教务数据解析。 */
+export class CourseResolutionError extends Error {
+  readonly identifier: string;
+
+  constructor(identifier: string) {
+    super(identifier);
+    this.name = "CourseResolutionError";
+    this.identifier = identifier;
+  }
+}
+
+/** 课程不可选且未强制加入。 */
+export class IneligibleItemError extends Error {
+  readonly ident: string;
+  readonly reasons: string[];
+
+  constructor(ident: string, reasons: readonly string[]) {
+    const detail = reasons.join("；") || "不满足选课条件";
+    super(
+      `${ident} 不可选：${detail}` +
+        "（自动判定为启发式，可能不准确；可使用 force 强制加入并自行判断）",
+    );
+    this.name = "IneligibleItemError";
+    this.ident = ident;
+    this.reasons = [...reasons];
+  }
+}
+
+// ── 依赖类型 ─────────────────────────────────────────────────
+
+export type ResolvePlanItemFn = (
+  client: unknown,
+  courseCode: string,
+  seqCode: string,
+) => Promise<PlanItem | null>;
+
+export type ScheduleItemsFn = (client: unknown) => Promise<PlanItem[]>;
+
+export type FetchAvailableCoursesFn = (
+  client: unknown,
+  options?: FetchAvailableCoursesOptions,
+) => Promise<CourseInfo[]>;
+
+export interface PlanToolsDeps {
+  store: PlanStore;
+  resolvePlanItem?: ResolvePlanItemFn;
+  scheduleItems?: ScheduleItemsFn;
+  fetchAvailableCourses?: FetchAvailableCoursesFn;
+  logger?: { warn(message: string): void };
+}
+
+export interface WriteOptions {
+  source?: PlanSource;
+  label?: string;
+}
+
+// ── 内部帮助 ─────────────────────────────────────────────────
+
+function identOf(courseCode: string, seqCode: string): string {
+  return `${courseCode}/${seqCode}`;
+}
+
+function sameCourse(
+  firstCode: string,
+  firstSeq: string,
+  secondCode: string,
+  secondSeq: string,
+): boolean {
+  return firstCode === secondCode && firstSeq === secondSeq;
+}
+
+/** 统计一批课程项在指定节次集合上被占用的节次数。 */
+function countPeriods(
+  items: readonly PlanItem[],
+  periods: readonly number[],
+): number {
+  const wanted = new Set(periods);
+  let total = 0;
+  for (const item of items) {
+    for (const slot of item.time_slots) {
+      for (
+        let period = slot.start_period;
+        period < slot.start_period + slot.duration;
+        period += 1
+      ) {
+        if (wanted.has(period)) {
+          total += 1;
+        }
+      }
+    }
+  }
+  return total;
+}
+
+function slotEnd(slot: { start_period: number; duration: number }): number {
+  return slot.start_period + slot.duration - 1;
+}
+
+function matchesQuery(course: CourseInfo, query: CourseQuery): boolean {
+  if (query.weekdays && query.weekdays.length > 0) {
+    const allowed = new Set(query.weekdays);
+    if (!course.time_slots.some((slot) => allowed.has(slot.weekday))) {
+      return false;
+    }
+  }
+
+  if (query.period_from !== null || query.period_to !== null) {
+    const low = query.period_from ?? 1;
+    const high = query.period_to ?? 12;
+    if (
+      !course.time_slots.some(
+        (slot) => slot.start_period <= high && slotEnd(slot) >= low,
+      )
+    ) {
+      return false;
+    }
+  }
+
+  if (query.min_credit !== null && course.credit < query.min_credit) {
+    return false;
+  }
+  if (query.max_credit !== null && course.credit > query.max_credit) {
+    return false;
+  }
+  if (query.only_available && course.remaining <= 0) {
+    return false;
+  }
+  return true;
+}
+
+/** 紧凑摘要：只保留工具/Agent 需要的关键字段。 */
+function compactCourse(course: CourseInfo): Record<string, unknown> {
+  return {
+    course_code: course.course_code,
+    seq_code: course.seq_code,
+    name: course.name,
+    teachers: [...course.teachers],
+    credit: course.credit,
+    time_slots: course.time_slots.map((slot) => ({ ...slot })),
+    campus: course.campus,
+    classroom: course.classroom,
+    department: course.department,
+    course_category: course.course_category,
+    course_category2: course.course_category2,
+    restriction: course.restriction,
+    selection_mode: course.selection_mode,
+    week_desc: course.week_desc,
+    capacity: course.capacity,
+    enrolled: course.enrolled,
+    remaining: course.remaining,
+  };
+}
+
+function preflightEntry(
+  item: PlanItem,
+  reasons: readonly string[],
+): SelectPreflightItem {
+  return {
+    course_code: item.course_code,
+    seq_code: item.seq_code,
+    name: item.name,
+    reasons: [...reasons],
+  };
+}
+
+// ── 服务类 ───────────────────────────────────────────────────
+
+export class PlanTools {
+  private readonly store: PlanStore;
+  private readonly resolver: ResolvePlanItemFn;
+  private readonly loadSchedule: ScheduleItemsFn;
+  private readonly listCourses: FetchAvailableCoursesFn;
+
+  constructor(deps: PlanToolsDeps) {
+    this.store = deps.store;
+    this.resolver =
+      deps.resolvePlanItem ??
+      ((client, courseCode, seqCode) =>
+        defaultResolvePlanItem(
+          client as ScraperClient,
+          courseCode,
+          seqCode,
+        ));
+    this.loadSchedule =
+      deps.scheduleItems ??
+      ((client) => defaultScheduleItems(client as ScraperClient));
+    this.listCourses =
+      deps.fetchAvailableCourses ??
+      ((client, options) =>
+        defaultFetchAvailableCourses(client as ScraperClient, options));
+  }
+
+  // ── 查询与预览 ─────────────────────────────────────────────
+
+  /** 查询可选课程，叠加本地过滤与分页后返回紧凑摘要。 */
+  async searchCourses(
+    client: unknown,
+    query: CourseQuery,
+  ): Promise<Record<string, unknown>[]> {
+    const courses = await this.listCourses(client, {
+      mode: query.mode,
+      filters: {
+        keyword: query.keyword ?? undefined,
+        teacher: query.teacher ?? undefined,
+        campus: query.campus ?? undefined,
+        department: query.department ?? undefined,
+        course_category: query.course_category ?? undefined,
+      },
+    });
+    const filtered = courses.filter((course) => matchesQuery(course, query));
+    filtered.sort((a, b) => {
+      if (a.course_code !== b.course_code) {
+        return a.course_code < b.course_code ? -1 : 1;
+      }
+      if (a.seq_code !== b.seq_code) {
+        return a.seq_code < b.seq_code ? -1 : 1;
+      }
+      return 0;
+    });
+    const window = filtered.slice(query.offset, query.offset + query.limit);
+    return window.map((course) => compactCourse(course));
+  }
+
+  /** 只读评估把 `item` 加入计划的影响，不写存储。 */
+  previewAdd(
+    plan: Plan,
+    item: PlanItem,
+    settings: PlanSettings,
+  ): PlanPreviewResult {
+    const [selectable, reasons] = evaluateItem(item, plan.items, settings);
+    const ident = identOf(item.course_code, item.seq_code);
+    const conflicts = findConflicts([...plan.items, item]).filter(
+      (conflict) =>
+        conflict.course_a === ident || conflict.course_b === ident,
+    );
+    return {
+      selectable,
+      reasons: [...reasons],
+      conflicts,
+      would_add: item,
+      plan_metrics_after: computeMetrics([...plan.items, item]),
+    };
+  }
+
+  /** 一键选课只读预检：不写计划，也不调用任何真实选课端点。 */
+  async selectPreflight(
+    clientId: string,
+    planId: string,
+    client: unknown | null,
+  ): Promise<SelectPreflightResult> {
+    const plan = await this.store.getPlan(clientId, planId);
+    if (plan === null) {
+      throw new PlanNotFoundError(planId);
+    }
+    if (client === null || client === undefined) {
+      throw new LoginRequiredError("未登录，无法获取当前课表");
+    }
+
+    const current = await this.loadSchedule(client);
+    const currentCodes = new Set(current.map((item) => item.course_code));
+    const settings = await this.store.getSettings(clientId);
+
+    const candidates: SelectPreflightItem[] = [];
+    const skipped: SelectPreflightItem[] = [];
+    const failed: SelectPreflightItem[] = [];
+    const accepted: PlanItem[] = [];
+
+    for (const item of plan.items) {
+      if (currentCodes.has(item.course_code)) {
+        skipped.push(
+          preflightEntry(item, ["已在当前课表中，按课程号跳过"]),
+        );
+        continue;
+      }
+
+      // 与真实课表、已接受候选分别检测冲突与余量；接受者参与后续判定。
+      const [selectable, reasons] = evaluateItem(
+        item,
+        [...current, ...accepted],
+        settings,
+      );
+      if (!selectable) {
+        failed.push(preflightEntry(item, reasons));
+        continue;
+      }
+      candidates.push(preflightEntry(item, reasons));
+      accepted.push(item);
+    }
+
+    return { candidates, skipped, failed };
+  }
+
+  // ── 批量写操作 ─────────────────────────────────────────────
+
+  /**
+   * 批量加课；`replace=true` 时用该列表替换计划内全部课程。
+   *
+   * 先完成全部解析与资格校验，再由 store 单次原子写入并生成一条版本快照。
+   */
+  async addItems(
+    clientId: string,
+    planId: string,
+    requests: readonly PlanItemAddRequest[],
+    options: WriteOptions & {
+      replace?: boolean;
+      client?: unknown | null;
+    } = {},
+  ): Promise<Plan> {
+    const replace = options.replace ?? false;
+    const client = options.client ?? null;
+    const source = options.source ?? "manual";
+    const label = options.label ?? "";
+
+    const plan = await this.store.getPlan(clientId, planId);
+    if (plan === null) {
+      throw new PlanNotFoundError(planId);
+    }
+    if (client === null || client === undefined) {
+      throw new LoginRequiredError("未登录，无法解析课程");
+    }
+
+    const settings = await this.store.getSettings(clientId);
+    const resolved: PlanItem[] = [];
+
+    for (const request of requests) {
+      if (
+        resolved.some((existing) =>
+          sameCourse(
+            request.course_code,
+            request.seq_code,
+            existing.course_code,
+            existing.seq_code,
+          ),
+        )
+      ) {
+        throw new DuplicateItemError(
+          identOf(request.course_code, request.seq_code),
+        );
+      }
+      if (
+        !replace &&
+        plan.items.some((existing) =>
+          sameCourse(
+            request.course_code,
+            request.seq_code,
+            existing.course_code,
+            existing.seq_code,
+          ),
+        )
+      ) {
+        throw new DuplicateItemError(
+          identOf(request.course_code, request.seq_code),
+        );
+      }
+
+      const item = await this.resolver(
+        client,
+        request.course_code,
+        request.seq_code,
+      );
+      if (item === null) {
+        throw new CourseResolutionError(
+          identOf(request.course_code, request.seq_code),
+        );
+      }
+
+      const base = replace ? [] : plan.items;
+      const [selectable, reasons] = evaluateItem(
+        item,
+        [...base, ...resolved],
+        settings,
+      );
+      item.selectable = selectable;
+      item.select_reasons = [...reasons];
+      item.forced = request.force;
+      if (!selectable && !request.force) {
+        throw new IneligibleItemError(
+          identOf(item.course_code, item.seq_code),
+          reasons,
+        );
+      }
+      resolved.push(item);
+    }
+
+    return this.store.addItems(
+      clientId,
+      planId,
+      resolved,
+      replace,
+      source,
+      label,
+    );
+  }
+
+  /** 批量删课；不存在的条目跳过，全部不存在时抛 `ItemNotFoundError`。 */
+  async removeItems(
+    clientId: string,
+    planId: string,
+    identifiers: readonly (readonly [string, string])[],
+    options: WriteOptions = {},
+  ): Promise<Plan> {
+    const plan = await this.store.getPlan(clientId, planId);
+    if (plan === null) {
+      throw new PlanNotFoundError(planId);
+    }
+
+    const matched = identifiers.filter(([courseCode, seqCode]) =>
+      plan.items.some((item) =>
+        sameCourse(courseCode, seqCode, item.course_code, item.seq_code),
+      ),
+    );
+    if (matched.length === 0) {
+      throw new ItemNotFoundError("批量删除未匹配任何课程");
+    }
+    return this.store.removeItems(
+      clientId,
+      planId,
+      matched,
+      options.source ?? "manual",
+      options.label ?? "",
+    );
+  }
+
+  /** 用一门新课程原子替换计划内的指定课程（单次版本快照）。 */
+  async replaceItem(
+    clientId: string,
+    planId: string,
+    oldCourseCode: string,
+    oldSeqCode: string,
+    request: PlanItemReplaceRequest,
+    options: WriteOptions & { client?: unknown | null } = {},
+  ): Promise<Plan> {
+    const client = options.client ?? null;
+    const plan = await this.store.getPlan(clientId, planId);
+    if (plan === null) {
+      throw new PlanNotFoundError(planId);
+    }
+
+    const oldItem = plan.items.find((item) =>
+      sameCourse(oldCourseCode, oldSeqCode, item.course_code, item.seq_code),
+    );
+    if (oldItem === undefined) {
+      throw new ItemNotFoundError(identOf(oldCourseCode, oldSeqCode));
+    }
+    if (client === null || client === undefined) {
+      throw new LoginRequiredError("未登录，无法解析课程");
+    }
+
+    if (
+      plan.items.some(
+        (item) =>
+          item !== oldItem &&
+          sameCourse(
+            request.new_course_code,
+            request.new_seq_code,
+            item.course_code,
+            item.seq_code,
+          ),
+      )
+    ) {
+      throw new DuplicateItemError(
+        identOf(request.new_course_code, request.new_seq_code),
+      );
+    }
+
+    const newItem = await this.resolver(
+      client,
+      request.new_course_code,
+      request.new_seq_code,
+    );
+    if (newItem === null) {
+      throw new CourseResolutionError(
+        identOf(request.new_course_code, request.new_seq_code),
+      );
+    }
+
+    const settings = await this.store.getSettings(clientId);
+    const others = plan.items.filter((item) => item !== oldItem);
+    const [selectable, reasons] = evaluateItem(newItem, others, settings);
+    newItem.selectable = selectable;
+    newItem.select_reasons = [...reasons];
+    newItem.forced = request.force;
+    if (!selectable && !request.force) {
+      throw new IneligibleItemError(
+        identOf(newItem.course_code, newItem.seq_code),
+        reasons,
+      );
+    }
+
+    return this.store.replaceItem(
+      clientId,
+      planId,
+      oldCourseCode,
+      oldSeqCode,
+      newItem,
+      options.source ?? "manual",
+      options.label ?? "",
+    );
+  }
+
+  /** 更新单个课程项的锁定/必选/强制/预制状态（生成版本快照）。 */
+  async patchItem(
+    clientId: string,
+    planId: string,
+    courseCode: string,
+    seqCode: string,
+    patch: {
+      locked?: boolean | null;
+      required?: boolean | null;
+      forced?: boolean | null;
+      prefab?: boolean | null;
+    },
+    options: WriteOptions = {},
+  ): Promise<Plan> {
+    return this.store.patchItem(
+      clientId,
+      planId,
+      courseCode,
+      seqCode,
+      patch,
+      options.source ?? "manual",
+      options.label ?? "",
+    );
+  }
+
+  // ── 计划查询 / 分析 / 指标 / 优化 ──────────────────────────
+
+  listPlans(clientId: string): Promise<PlanSummary[]> {
+    return this.store.listPlans(clientId);
+  }
+
+  getPlan(clientId: string, planId: string): Promise<Plan | null> {
+    return this.store.getPlan(clientId, planId);
+  }
+
+  createPlan(
+    clientId: string,
+    name: string,
+    items: readonly PlanItem[] = [],
+    options: WriteOptions = {},
+  ): Promise<Plan> {
+    return this.store.createPlan(
+      clientId,
+      name,
+      items,
+      options.source ?? "manual",
+      options.label ?? "",
+    );
+  }
+
+  duplicatePlan(
+    clientId: string,
+    planId: string,
+    options: WriteOptions = {},
+  ): Promise<Plan | null> {
+    return this.store.duplicatePlan(
+      clientId,
+      planId,
+      options.source ?? "manual",
+      options.label ?? "",
+    );
+  }
+
+  /** 按当前设置重算资格后返回计划指标。 */
+  async planMetrics(
+    clientId: string,
+    planId: string,
+    week?: number | null,
+  ): Promise<PlanMetrics> {
+    const plan = await this.store.getPlan(clientId, planId);
+    if (plan === null) {
+      throw new PlanNotFoundError(planId);
+    }
+    const settings = await this.store.getSettings(clientId);
+    applyEligibility(plan.items, settings);
+    return computeMetrics(plan.items, week);
+  }
+
+  /** 对计划做确定性分析（分片让出事件循环，不阻塞其它请求）。 */
+  async analyzePlan(
+    clientId: string,
+    planId: string,
+    iterations: number,
+  ): Promise<PlanAnalysis> {
+    const plan = await this.store.getPlan(clientId, planId);
+    if (plan === null) {
+      throw new PlanNotFoundError(planId);
+    }
+    const settings = await this.store.getSettings(clientId);
+    return runAnalysis(plan, settings, iterations);
+  }
+
+  /**
+   * 从可选课程目录取候选并做通用约束优化。
+   *
+   * `apply=true` 且结果可行时，用 store 的版本化写入整体替换计划课程
+   * （单次原子快照，可回滚）；不可行或无选中课程时不写回并说明原因。
+   * 写回保留计划内 `locked/required/forced` 课程并计入约束占用；候选先经
+   * 资格判定，不可选课程不参与优化。
+   */
+  async optimizePlan(
+    clientId: string,
+    planId: string,
+    options: OptimizeRequest,
+    writeOptions: WriteOptions & { client?: unknown | null } = {},
+  ): Promise<OptimizeResult> {
+    const client = writeOptions.client ?? null;
+    const source = writeOptions.source ?? "manual";
+    const label = writeOptions.label ?? "优化写回计划";
+
+    const plan = await this.store.getPlan(clientId, planId);
+    if (plan === null) {
+      throw new PlanNotFoundError(planId);
+    }
+    if (client === null || client === undefined) {
+      throw new LoginRequiredError("未登录，无法获取候选课程");
+    }
+
+    const planSettings = await this.store.getSettings(clientId);
+    const pinned = plan.items.filter(
+      (item) => item.locked || item.required || item.forced,
+    );
+    const pinnedIds = new Set(
+      pinned.map((item) => identOf(item.course_code, item.seq_code)),
+    );
+
+    const courses = await this.listCourses(client, { mode: "free" });
+    const candidates: PlanItem[] = [];
+    let skippedIneligible = 0;
+    for (const course of courses) {
+      if (course.remaining <= 0) {
+        continue;
+      }
+      const item = courseToItem(course);
+      if (pinnedIds.has(identOf(item.course_code, item.seq_code))) {
+        continue;
+      }
+      // 候选必须通过当前资格判定（针对保留课程与用户专业）。
+      const [selectable] = evaluateItem(item, pinned, planSettings);
+      if (!selectable) {
+        skippedIneligible += 1;
+        continue;
+      }
+      candidates.push(item);
+    }
+    candidates.sort((a, b) => {
+      if (a.course_code !== b.course_code) {
+        return a.course_code < b.course_code ? -1 : 1;
+      }
+      if (a.seq_code !== b.seq_code) {
+        return a.seq_code < b.seq_code ? -1 : 1;
+      }
+      return 0;
+    });
+    const limited = candidates.slice(0, options.candidate_limit);
+
+    const constraints: OptimizeConstraints = structuredClone(options.constraints);
+    const notes: string[] = [];
+    if (pinned.length > 0) {
+      const pinnedEarly = countPeriods(pinned, [1, 2]);
+      const pinnedLate = countPeriods(pinned, [9, 10, 11, 12]);
+      const pinnedCredit = pinned.reduce((total, item) => total + item.credit, 0);
+      if (constraints.max_early !== null) {
+        constraints.max_early = Math.max(0, constraints.max_early - pinnedEarly);
+      }
+      if (constraints.max_late !== null) {
+        constraints.max_late = Math.max(0, constraints.max_late - pinnedLate);
+      }
+      if (constraints.min_credit !== null) {
+        constraints.min_credit = Math.max(0.0, constraints.min_credit - pinnedCredit);
+      }
+      if (constraints.max_credit !== null) {
+        constraints.max_credit = Math.max(0.0, constraints.max_credit - pinnedCredit);
+      }
+      notes.push(
+        `保留锁定/必选/强制课程 ${pinned.length} 门（不从优化候选中移除）`,
+      );
+    }
+    if (skippedIneligible) {
+      notes.push(`已排除 ${skippedIneligible} 门资格不符的候选课程`);
+    }
+
+    const result = optimize(limited, constraints);
+    const mergedNotes = [...result.notes, ...notes];
+    let selected = [...result.selected];
+    if (pinned.length > 0) {
+      selected = [
+        ...pinned,
+        ...selected.filter(
+          (item) => !pinnedIds.has(identOf(item.course_code, item.seq_code)),
+        ),
+      ];
+    }
+
+    if (!options.apply) {
+      return { ...result, applied: false, selected, notes: mergedNotes };
+    }
+
+    if (!result.feasible) {
+      mergedNotes.push("结果不满足全部硬约束，未写回计划");
+      return { ...result, applied: false, selected, notes: mergedNotes };
+    }
+    if (selected.length === 0) {
+      mergedNotes.push("没有可写回的课程，未修改计划");
+      return { ...result, applied: false, selected, notes: mergedNotes };
+    }
+
+    await this.store.addItems(
+      clientId,
+      planId,
+      selected,
+      true,
+      source,
+      label,
+    );
+    mergedNotes.push(
+      "已按优化结果版本化写入计划（可回滚；锁定/必选/强制课程已保留）",
+    );
+    return { ...result, applied: true, selected, notes: mergedNotes };
+  }
+
+  // ── 版本历史 ───────────────────────────────────────────────
+
+  listVersions(
+    clientId: string,
+    planId: string,
+  ): Promise<PlanVersionSummary[]> {
+    return this.store.listVersions(clientId, planId);
+  }
+
+  getVersion(
+    clientId: string,
+    planId: string,
+    versionId: string,
+  ): Promise<PlanVersionDetail> {
+    return this.store.getVersion(clientId, planId, versionId);
+  }
+
+  restoreVersion(
+    clientId: string,
+    planId: string,
+    versionId: string,
+    options: WriteOptions = {},
+  ): Promise<Plan> {
+    return this.store.restoreVersion(
+      clientId,
+      planId,
+      versionId,
+      options.source ?? "manual",
+      options.label ?? "",
+    );
+  }
+}

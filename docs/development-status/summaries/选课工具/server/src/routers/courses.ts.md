@@ -1,0 +1,42 @@
+# 选课工具/server/src/routers/courses.ts
+
+## 功能
+
+课程 API 路由（任务 012 s5），对齐原 Python `routers/courses.py`：
+
+- `GET /courses`：模式/关键词/教师/校区/院系/类别/专业/冲突/概率/分页筛选；直选式与志愿式概率计算；分页后用 `viewXkCount` 补实时已选人数并重算概率/排序。
+- `POST /courses/refresh-enrollments`：顺序查询指定课程实时已选人数；客户端断开即停止。
+- `GET /courses/filters`：复用 `FilterOptionsProvider`，失败 502「筛选选项获取失败」。
+- `GET /courses/majors`：从四个模式缓存提取专业（无缓存先拉 free）。
+- `GET/DELETE /courses/cache`、`PATCH /courses/cache/enrollments`：缓存状态/清理/余量补丁（请求体按旧契约只含课程标识）。
+- `GET /courses/select/captcha`：验证码图片 Base64 DataURL。
+- `GET /courses/{course_code}`：单门详情，未找到 404。
+- `POST /courses/select` 与 `/courses/select-batch`：获取 tokenValue/fajhh → `checkInputCodeAndSubmit` → `waitingfor` → JSON/HTML（轮询 `selectResult/query`）；单门失败不影响批量，汇总成功/需验证码/失败数。
+- 所有端点要求已登录；响应统一 `{success,data,error}`，401/404/422/502 与旧版一致。
+- 导出 `fetchTokenValue` / `fetchFajhh` / `extractSelectionResult` / `doSingleSelect` 供调试路由与测试复用。
+
+## 关系
+
+### 调用 / 引用
+
+- `选课工具/server/src/config.ts` — 教务基地址。
+- `选课工具/server/src/cache/cacheManager.ts` — 课程缓存。
+- `选课工具/server/src/models/schemas.ts` — 选课/余量请求与结果模型。
+- `选课工具/server/src/scraper/courses.ts` — 课程解析、余量查询、本地过滤。
+- `选课工具/server/src/scraper/schedule.ts` — 冲突过滤。
+- `选课工具/server/src/routers/proxy.ts` — 会话标识与筛选选项提供器。
+- `选课工具/server/src/proxy/session.ts` — 默认会话管理器。
+- `cheerio` / `zod` — HTML 解析与查询参数校验。
+
+### 被导入
+
+- `选课工具/server/src/routers/debugSelect.ts` — 共享客户端类型（不共享流程函数）。
+- `选课工具/server/tests/routers.courses.test.ts` — 路由用例。
+
+## 关键词
+
+### 导出
+
+- `courseRoutes` — FastifyPluginAsync，接收 `{ manager?, cache?, filterOptions?, baseUrl? }`
+- `fetchTokenValue` / `fetchFajhh` / `extractSelectionResult` / `doSingleSelect`
+- 类型 `CourseSessionManager` / `CourseRoutesOptions`

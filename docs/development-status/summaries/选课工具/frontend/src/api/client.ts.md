@@ -110,6 +110,11 @@ API 客户端模块。封装所有后端 API 调用：登录/代理、课表、�
 - `RequestBehavior` 增加 `jsonContentType`（默认 true，multipart 传 false）与 `timeoutMs`（默认 15s，导入放宽到 120s）。
 - 所有评价函数不携带 API Key，不返回原始 zip/jsonl 或评价者身份。
 
+## 任务 012 s10（网络设置）
+
+- 新增 `NetworkSettings` 类型（`{ lanAccess: boolean }`）与 `fetchNetworkSettings()`（GET `/api/settings/network`）、`updateNetworkSettings(lanAccess)`（PUT 同路径，body `{lanAccess}`）。
+- 保持既有函数与 401 语义不变；网络设置请求同样经 `request()` 附加 `X-Client-Id`。
+
 ## 被依赖
 
 <!-- 无已知消费者 -->
