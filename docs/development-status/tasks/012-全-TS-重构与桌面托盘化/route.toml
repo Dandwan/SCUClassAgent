@@ -1,0 +1,347 @@
+# 实现路线的阶段与门禁。由规划 agent 填写，编排器校验后注册。
+
+task = "012-全-TS-重构与桌面托盘化"
+
+[[stages]]
+id = "s1"
+title = "工程骨架、依赖、配置与契约层"
+instruction = """
+先读提案 §1、§3（最终目录形态、创建/修改清单、配置与 schemas 要求）、§4、§5、§6、§8，以及 `backend/config.py`、`backend/models/schemas.py`、`backend/main.py`、`backend/tests/` 中与模型/配置相关用例、现有 `选课工具/frontend/package.json` 与 `vite.config.ts`。
+
+目标：搭好 Node 22 + TypeScript 工作区与 server 骨架，锁定契约类型和基础设施，不实现业务路由。
+
+1. 新建根 `选课工具/package.json`（npm workspaces 暂含 frontend、server；desktop 在 s10 加入）与 `tsconfig.base.json`，提供 `dev:server`、`dev:frontend`、`build`、`test`、`typecheck` 脚本；不要改动 frontend 现有脚本与依赖。
+2. 新建 `选课工具/server/`：package.json（依赖 fastify、@fastify/cookie、@fastify/multipart、@fastify/static、zod、cheerio、undici、fflate；devDeps typescript、tsx、vitest、@types/node）、tsconfig（strict、ES2022/NodeNext 或与 tsx/vitest 兼容的配置）、vitest.config.ts。安装依赖并提交根 lockfile。禁止任何需要 node-gyp 的原生模块。
+3. `server/src/config.ts`：逐项移植 `config.py` 的全部环境变量、默认值与 JSON 型环境变量解析，保留既有环境变量名；新增 HOST（默认 127.0.0.1）、PORT（默认 8000）、COURSE_CACHE_DIR（默认 ~/.cache/scu-course-tool/courses）、APP_SETTINGS_FILE（默认 ~/.config/scu-course-tool/app.json）。默认作息、压力权重、基本要求、系统提示词等常量完整保留。
+4. `server/src/models/schemas.ts`：用 zod 对齐 `models/schemas.py` 的全部枚举、模型、默认值、可选字段与请求体（含 CourseQuery、Plan/PlanItem、OptimizeRequest、评价库模型、AI 相关模型等）；提供从 schema 推导的 TS 类型；统一 `{success, data}` 响应封装类型。不要臆造或删字段。
+5. `server/src/lib/`：原子 JSON 读写（临时文件 + rename、0600 选项）、按 key 的异步锁、sha256/md5 帮助函数、SSE 编码/解析、字符集解码（UTF-8 优先，保留 gb18030 回退）、undici Agent 与请求封装（仅教务域名可放宽 TLS、手动重定向、超时）。`server/src/errors.ts` 或等价模块提供可读错误类型与统一错误处理。
+6. `server/src/app.ts` 只提供最小 `createBaseApp()`（cookie 插件、统一错误处理、`GET /api/health`），`server/src/index.ts` 能独立启动；不要注册尚不存在的业务路由。
+7. 测试：config/env 解析、schemas 默认值与拒绝用例、lib 的原子写/锁/SSE/哈希；`tsc --noEmit` 全绿。
+8. 更新 `knowledge/架构.md` 记录新形态（Electron/Node 服务/前端静态资源/数据目录）与 `knowledge/规范.md` 记录 TS 测试与命名约定；为本阶段所有新源文件写摘要。
+
+边界：不实现 proxy/scraper/plans/ratings/ai/grab 的任何业务逻辑；不改前端；不删除任何 Python 文件。完成后运行 `npm test`（server）、`tsc --noEmit`。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s2"
+title = "教务代理与会话层"
+instruction = """
+先读提案 §1、§3（会话与代理）、§4、§6、§8，以及 `backend/proxy/session.py`、`forwarder.py`、`rewriter.py`、`handler.py`、`backend/routers/proxy.py`、`backend/main.py` 的透明代理 catch-all 与 `backend/config.py` 中相关配置。
+
+目标：移植教务会话与 HTTP 代理能力，为后续爬虫与抢课提供已登录客户端。
+
+1. `server/src/lib/cookies.ts`：实现最小可靠的 CookieJar（解析 Set-Cookie 的 name/value/domain/path/max-age/expires/secure/httponly，按域名/路径匹配、过期剔除、同名替换）；提供 JSON 序列化/反序列化。
+2. `server/src/proxy/session.ts`：按 session_id 管理 undici 客户端（教务 baseUrl、超时、手动重定向、仅教务域名放宽 TLS 校验）；cookie 落盘到 `~/.cache/scu-course-tool/sessions/<sha256(session_id)[:32]>.json`（0600，目录 0700），**忽略且不删除旧 `.pkl`**；保留启动时加载最新 cookie 并远程校验、`logged_in` 判定、按 SESSION_IDLE_MINUTES 闲置清理、登录前清理旧 cookie、`destroy` 删除会话 cookie 的行为。
+3. `server/src/proxy/forwarder.ts`、`rewriter.ts`、`handler.ts`：对齐旧版转发、HTML URL/表单/资源重写、域名白名单、错误映射（连接失败/超时 → 可读错误）。
+4. `server/src/routers/proxy.ts`：移植 `/api/proxy/login-html`、`/api/proxy/login`、`/api/proxy/submit`（`encodePass` 双 MD5 规则与 tokenValue 用法必须一致）、`/api/proxy/content`、`/api/proxy/browse`、`/api/proxy/status`、`/api/proxy/filter-options`。
+5. 透明代理 catch-all 的转发函数先以可复用函数提供（注册到 app 放到 s10），保持与 `/api` 路由隔离、非 HTML 原样透传。
+6. 测试：CookieJar 解析/匹配/过期；HTML 重写 fixtures；encodePass 已知向量；session JSON 往返与闲置清理（临时目录）；proxy 路由用注入的 mock fetch/本地 mock server 覆盖成功/未登录/上游错误。不得访问真实教务。
+7. 更新 `knowledge/架构.md` 的代理与会话章节，并为本阶段文件写摘要。
+
+边界：不实现 scraper、plans、ratings、ai、grab；不改前端；不删除 Python。完成后运行 `npm test` 与 `tsc --noEmit`。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s3"
+title = "教师评价库模块与路由"
+instruction = """
+先读提案 §1、§3（教师评价库）、§4、§6、§8，以及 `backend/ratings/loader.py`、`store.py`、`normalize.py`、`matcher.py`、`backend/routers/ratings.py`、`backend/tests/test_ratings_loader.py`、`test_ratings_store` 相关用例、`test_ratings_normalize.py`、`test_ratings_matcher.py`、`test_ratings_api.py`。
+
+目标：等价移植教师评价数据导入、校验、检索与路由，数据结构与旧版完全一致。
+
+1. `server/src/ratings/loader.ts`：读取 MANIFEST 与 teachers/courses/evaluations 三个 jsonl，逐行校验 schema、sha256、行数与关联完整性；错误类型与可读文案对齐旧版；只读，不写项目目录。
+2. `server/src/ratings/store.ts`：RATINGS_DIR（默认 ~/.config/scu-course-tool/ratings）与同级 `ratings.json` 启用状态；zip 导入仅允许 manifest.json 与三个 jsonl，拒绝路径穿越/绝对路径/多余文件/超大（RATINGS_MAX_ZIP_MB）；临时目录校验后原子替换，失败回滚旧数据；启停、删除、状态查询。zip 用 `fflate`，禁止原生模块。
+3. `server/src/ratings/normalize.ts`、`matcher.ts`：课程名/教师名归一化与匹配规则逐条对齐旧版（含 `key` 含 `|` 时走查询参数等调用约定在路由层处理）。
+4. `server/src/routers/ratings.ts`：`GET /ratings/status`、`POST /ratings/import`、`POST /ratings/toggle`、`DELETE /ratings/data`、`GET /ratings/teachers`、`GET /ratings/courses`、`GET /ratings/teachers/detail`、`GET /ratings/courses/detail`、`POST /ratings/resolve`、`POST /ratings/resolve-batch`；未启用时搜索空列表、解析 matched=false、详情可读 404；不返回评价者身份；课程档案不返回 check_dist。
+5. 测试：移植上述 4 个测试文件全部用例；新增 zip 导入成功/回滚/路径穿越/超大/缺文件用例与查询参数 key 用例；全部使用临时目录与 fixtures。
+6. 更新 `knowledge/模块设计.md` 评价库章节，并为本阶段文件写摘要。
+
+边界：不改前端、plan/AI 模块；不引入原生依赖；不访问真实网络。完成后运行 `npm test` 与 `tsc --noEmit`。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s4"
+title = "计划数据层与纯计算模块"
+instruction = """
+先读提案 §1、§3（计划）、§4、§6、§8，以及 `backend/plans/store.py`、`analysis.py`、`metrics.py`、`series.py`、`weeks.py`、`eligibility.py`、`backend/models/schemas.py` 的计划部分、`backend/tests/test_plan_store.py`、`test_plan_versions.py`、`test_analysis.py`、`test_metrics.py`、`test_plan_series.py`、`test_weeks.py`、`test_eligibility.py`。
+
+目标：移植计划持久化与所有纯计算逻辑，不含路由、工具层与优化器。
+
+1. `server/src/plans/store.ts`：按 `sha256(client_id)[:32].json` 命名落盘到 PLAN_STORE_DIR；JSON 字段与旧版逐字段一致；原子写、0600、按 client 异步锁；计划 CRUD、重命名、删除、复制、设置读写、版本快照与 PLAN_VERSION_LIMIT、版本列表/回滚；`ensure_default_plan` 的旧语义保持（不得擅自改变默认计划行为）。读取旧格式 fixture 必须成功且不改字段。
+2. `server/src/plans/analysis.ts`：移植蒙特卡洛分析与统计输出（逐日课时/压力样本、满课概率、午休/晚休/熬夜窗口、p80 等字段与舍入口径）。使用固定种子的自实现 PRNG（语义一致、可复现即可，不要求与 Python 逐位相同）；每若干次迭代 `await` 让出事件循环，避免阻塞；输出不得出现 NaN/Infinity。
+3. `server/src/plans/metrics.ts`、`series.ts`、`weeks.ts`、`eligibility.ts`：移植指标、周序列、周次推导与选课资格逻辑，纯函数化，输入输出字段对齐。
+4. 测试：上述 7 个测试文件逐用例移植；全部使用临时目录；新增旧 JSON 兼容读取、原子写并发、分析不阻塞（分片可测）、边界（空计划/单课程/全同概率）用例。
+5. 更新 `knowledge/模块设计.md` 计划章节，并为本阶段文件写摘要。
+
+边界：不实现 optimizer、tools、courseResolver、routers/plans；不改前端；不访问网络。完成后运行 `npm test` 与 `tsc --noEmit`。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s5"
+title = "课程抓取、缓存与课程/课表路由"
+instruction = """
+先读提案 §1、§3（爬虫与缓存）、§4、§6、§8，以及 `backend/scraper/courses.py`、`schedule.py`、`backend/cache/cache_manager.py`、`backend/routers/courses.py`、`schedule.py`、`debug_select.py`、`backend/models/schemas.py` 的课程/课表模型。
+
+目标：移植课程与课表抓取解析、课程缓存及对应路由（含选课与验证码端点）。
+
+1. `server/src/scraper/courses.ts`：课程列表/详情/筛选项/专业等接口的请求与解析逐字段对齐（JSON 字段优先；HTML 用 cheerio 解析教师、时间地点、校区等），保留分页、free 模式、余量处理。
+2. `server/src/scraper/schedule.ts`：已选课表与课表 JSON 解析、周次/节次/校区/教师字段映射对齐。
+3. `server/src/cache/cacheManager.ts`：课程全量缓存 JSON schema 与 CACHE_TTL 语义保持一致；目录改为 COURSE_CACHE_DIR（默认 ~/.cache/scu-course-tool/courses），不得写 `backend/` 或安装目录；保留按模式分文件、余量补丁、清空与过期行为。
+4. `server/src/routers/courses.ts`：移植 `GET /courses`、`POST /courses/refresh-enrollments`、`GET /courses/filters`、`GET /courses/majors`、`GET /courses/cache`、`DELETE /courses/cache`、`PATCH /courses/cache/enrollments`、`GET /courses/select/captcha`、`GET /courses/{course_code}`、`POST /courses/select`、`POST /courses/select-batch`；登录要求、错误响应与字段结构对齐。
+5. `server/src/routers/schedule.ts` 与 `debug_select.ts`：移植 `/schedule` 与调试端点（保持仅调试用途，不改行为）。
+6. 测试：为两类解析器准备脱敏 HTML/JSON fixtures（登录页不在此阶段；课程列表、课程详情、课表、选课结果），断言字段；缓存 TTL/余量补丁/清空用临时目录；路由用 Fastify inject + 注入的 mock 教务客户端覆盖成功/401/上游失败。不得使用真实账号。
+7. 更新 `knowledge/架构.md` 数据流与 `knowledge/模块设计.md` 爬虫/缓存章节，并为本阶段文件写摘要。
+
+边界：不实现 plans/ratings/ai/grab；不改前端；不访问真实教务。完成后运行 `npm test` 与 `tsc --noEmit`。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s6"
+title = "计划工具层、优化器与计划路由"
+instruction = """
+先读提案 §1、§3（计划）、§4、§6、§8，以及 `backend/plans/optimizer.py`、`course_resolver.py`、`tools.py`、`backend/routers/plans.py`、`backend/tests/test_optimizer.py`、`test_plan_tools.py`、`test_plans_api.py`。
+
+目标：补齐计划的工具服务、优化器与全部计划路由，接通 s4 的存储/分析与会话/爬虫客户端。
+
+1. `server/src/plans/optimizer.ts`：移植确定性优化算法、约束（locked/required/forced、时间冲突、余量、压力等）、结果结构与 `apply=true` 的版本化写回。
+2. `server/src/plans/courseResolver.ts`：按 `(course_code, seq_code)` 从免费课程/已选课表解析课程项，容量字段来源规则与旧版一致。
+3. `server/src/plans/tools.ts`：计划查询/新增/删除/批量替换/patch/重命名/复制/设置/分析/指标/优化/版本列表/回滚的服务层封装；错误类型可读；AI 写操作的 source/label 语义留给 s9 使用但接口先定义好。
+4. `server/src/routers/plans.ts`：移植 `/plans` 全部端点（列表/创建/默认/设置/预检/系列/详情/分析/patch/删除/复制/items 增删改/优化），注意静态路径与 `{plan_id}` 的声明顺序；分析端点走异步分析，不阻塞；401/404/422 语义对齐。
+5. 测试：移植 3 个测试文件全部用例；API 用例用 mock 会话与 mock 课程解析；优化器覆盖空计划/约束冲突/apply 版本快照；分析端点返回结构一致。
+6. 更新 `knowledge/模块设计.md` 计划工具与路由章节，并为本阶段文件写摘要。
+
+边界：不实现 AI 与前端；不改 s4 已定稿的数据格式；不新增真实选课能力。完成后运行 `npm test` 与 `tsc --noEmit`。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s7"
+title = "AI 基础：Fernet、供应商配置与提示词"
+instruction = """
+先读提案 §1、§3（AI）、§4、§6、§8，以及 `backend/ai/crypto.py`、`providers.py`、`prompt.py`、`backend/tests/test_ai_crypto.py`、`test_ai_providers.py`、`test_ai_prompt.py`、`backend/config.py` 中 AI 配置。
+
+目标：实现与 Python 完全互操作的 Fernet 加解密、多上游配置存储与系统提示词构造，不含 Agent 循环与聊天路由。
+
+1. `server/src/ai/crypto.ts`：用 node:crypto 实现 Fernet（版本字节 0x80、时间戳与 IV、AES-128-CBC、HMAC-SHA256、base64url），`encrypt_secret`/`decrypt_secret` 与 Python cryptography 双向兼容；主密钥文件默认 `~/.config/scu-course-tool/ai_master.key`（目录 0700、文件 0600），缺失时原子创建（O_EXCL 语义），权限不安全或内容非法时报可读错误；日志绝不输出明文/密文/密钥。
+2. `server/src/ai/providers.ts`：沿用 `~/.config/scu-course-tool/ai_providers.json` 的字段与按 client 哈希隔离结构；上游 CRUD、启停、测试连接（可注入 fetch）、active provider 选择、API Key 落盘前 Fernet 加密；解密失败映射为可读错误。
+3. `server/src/ai/prompt.ts`：逐段移植系统提示词构造（基本要求注入、硬/软判定说明、候选/临时课表约定、工具使用要求、长度上限与注入防护），输出文本与旧版语义一致。
+4. 测试：移植 3 个测试文件全部用例；新增 Fernet 互操作测试——在迁移期用现有 Python 环境生成固定主密钥下的密文 fixture（不得含真实 Key），断言 TS 能解密；并用 Python 侧验证 TS 生成的 token 可解密（把验证结果记录在报告或测试注释中）；密钥权限、并发首次创建、损坏文件用例。
+5. 更新 `knowledge/模块设计.md` AI 章节，并为本阶段文件写摘要。
+
+边界：不实现 agent.ts 与 routers/ai.ts；不发起真实上游请求（测试用注入 fetch）；不改前端。完成后运行 `npm test` 与 `tsc --noEmit`。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s8"
+title = "抢课路由与轮询循环"
+instruction = """
+先读提案 §1、§3（抢课）、§4、§6、§8，以及 `backend/routers/grab.py`、`backend/scraper/courses.py` 中选课相关函数、`backend/proxy/session.py` 与 `backend/models/schemas.py` 的抢课模型。
+
+目标：移植抢课任务管理、轮询与验证码交互，语义与旧版一致。
+
+1. `server/src/routers/grab.ts`：移植 `/courses/grab/start`、`/courses/grab/status`、`/courses/grab/stop`、`/courses/grab/captcha`、`/courses/grab/list`、`/courses/grab/add`；任务列表/添加/开始/停止/状态、间隔（SCRAPER_INTERVAL 等）、验证码等待与提交、错误状态的可读文案对齐。
+2. 轮询循环用 async 函数 + AbortController + setTimeout（或等价可取消定时器）实现；停止后必须清理定时器与等待中的验证码；进程退出/服务关闭时停止所有任务；不得阻塞事件循环。
+3. 抢课行为仍需登录教务客户端；未登录返回与旧版一致的错误；不得真实提交选课（测试中禁止），仅在用户实际运行时执行。
+4. 测试：用注入的 mock 教务客户端覆盖任务增删、开始/停止幂等、轮询间隔与取消、验证码超时/提交、未登录错误；断言无悬挂定时器（fake timers）。不得访问真实教务。
+5. 更新 `knowledge/模块设计.md` 抢课章节，并为本阶段文件写摘要。
+
+边界：不改前端、不改已定稿的爬虫/会话接口（必要时仅做向后兼容的小扩展）；不实现 AI。完成后运行 `npm test` 与 `tsc --noEmit`。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s9"
+title = "AI Agent 循环与聊天 SSE 路由"
+instruction = """
+先读提案 §1、§3（AI）、§4、§6、§8，以及 `backend/ai/agent.py`、`backend/routers/ai.py`、`backend/plans/tools.py`、`backend/ratings/store.py`、`backend/ratings/matcher.py`、`backend/tests/test_ai_agent.py`。
+
+目标：移植 OpenAI 兼容的 Agent 工具循环与聊天 SSE 路由，事件协议与工具能力必须一致。
+
+1. `server/src/ai/agent.ts`：
+   - 上游 `/chat/completions` 流式调用（原生 tools，不降级 JSON 模式），解析 SSE 增量文本与 tool_calls；401/403/404/429/超时/连接错误转为可读中文 AgentError，错误与日志不含 API Key；上游未配置/未启用/不支持 tools 均有明确错误。
+   - 硬编码工具白名单与启动自检（名称不含 select/grab），工具覆盖课程检索/详情、教师评价库只读查询、计划 CRUD/批量/替换/patch、计划查询/分析/指标/优化、版本列表/回滚、ask_user。
+   - 循环：累积 tool_calls、执行工具、写回 tool 消息；不设轮次与历史上限；工具结果超过 8000 字符时截断说明；ask_user 保存 pending 并发事件暂停，answer 端点原子消费，重复/并发回答抛 409，支持 discuss 讨论模式；会话按 (client_id, conversation_id) 存内存，含 system_prompt、active_plan_id、recent_tool_results，重置彻底清空。
+   - 系统提示词在会话开始时按 client 读取计划设置构造（失败回退默认）。
+2. `server/src/routers/ai.ts`：移植 provider CRUD/测试/启用端点与 `POST /ai/chat`、`POST /ai/conversations/{id}/answer`、`DELETE /ai/conversations/{id}`；聊天响应为 SSE（`text/event-stream`），事件序列化为 `{"event": <name>, "data": {...}}`，事件名与字段和旧版一致；断开连接时释放资源。
+3. 测试：移植 `test_ai_agent.py` 全部用例（脚本化假流，不联网、不真实 Key）；新增路由测试覆盖 SSE 事件顺序、ask_user 暂停/恢复/409、401/404/500、工具白名单断言；工具调用计划/评价库/课程检索的 mock 返回与旧版一致。
+4. 更新 `knowledge/架构.md` 数据流与 `knowledge/模块设计.md` AI 章节，并为本阶段文件写摘要。
+
+边界：不改前端、不改计划/评价库/爬虫模块的行为；不得增加真实选课/抢课工具。完成后运行 `npm test` 与 `tsc --noEmit`。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s10"
+title = "应用装配、Electron 托盘、局域网开关与打包"
+instruction = """
+先读提案 §1、§3（应用装配、桌面、局域网开关）、§4、§6、§8，以及 `backend/main.py`、`选课工具/start.sh`、`frontend/src/api/client.ts`、`frontend/src/pages/SettingsPage.tsx`、`frontend/vite.config.ts`、现有前端样式。
+
+目标：把所有模块装配成可运行服务，新增 Electron 托盘壳与三平台打包配置，并在设置页加局域网开关。
+
+1. `server/src/app.ts` 完整装配：cookie 签名、CORS（与 Python 配置一致）、全部路由挂载到 `/api`、`GET /api/health`、统一错误处理；静态托管 `frontend/dist`：`/assets/*`、`/favicon.svg`、`/icons.svg` 与 SPA 路由 `/`、`/login`、`/courses`、`/schedule`、`/plans`、`/ratings`、`/settings` 返回 index.html，其余非 `/api` 路径继续走教务透明代理；保证路由优先级正确（API → 静态 → 代理兜底），未知 API 返回 JSON 404。
+2. `server/src/index.ts`：独立启动入口，支持 HOST/PORT，优雅关闭（停止抢课任务、清理定时器、关闭连接）。
+3. 新增 `server/src/routers/settings.ts`：`GET /api/settings/network` 与 `PUT /api/settings/network`（`{lanAccess:boolean}`），持久化到 APP_SETTINGS_FILE；切换时在同一端口重绑 0.0.0.0 / 127.0.0.1，失败回滚并返回可读错误；默认关闭。补充路由测试。
+4. `desktop/`：新建 package.json（electron、electron-builder、typescript）、tsconfig、`src/main.ts`、`assets/` 图标（由 frontend/public/favicon.svg 派生 PNG/ICO/ICNS）。主进程：单实例锁；启动 server（默认 127.0.0.1:8000，端口占用顺序尝试后续端口并在托盘提示实际地址）；Tray 图标与右键菜单「打开 WebUI」「退出」；「打开 WebUI」用 shell.openExternal 且仅允许本机 http URL；「退出」先关闭 server 再销毁托盘并退出；macOS 隐藏 Dock；不创建 BrowserWindow；不实现开机自启与自动更新。
+5. `desktop/electron-builder.yml`：appId、productName、files 包含 desktop dist、server dist 与生产依赖、frontend dist；目标 Windows NSIS、macOS dmg/zip、Linux AppImage/deb；图标与分类按平台配置。根 package.json 加入 desktop workspace 与 `dist` 脚本；README 增补开发/构建/打包说明（完整文档收尾在 s11）。
+6. 前端：`api/client.ts` 增加网络设置类型与 GET/PUT 封装（保持既有函数不变）；`SettingsPage.tsx` 增加「允许局域网访问」开关（默认关，提示同网段可访问与安全风险），复用现有类与样式；不改其它页面。
+7. 验证：`npm run build`（前端 + server + desktop）、`npm run lint`、`npm test`、`tsc --noEmit`；在可用桌面环境下手工验证托盘菜单、打开浏览器、退出清理、端口占用；无法自动化 GUI 时在报告中列明验证范围与限制。
+8. 更新 `knowledge/架构.md`（Electron 形态、端口、静态/代理优先级、数据目录）与 `knowledge/规范.md`（桌面/打包约定），并为本阶段文件写摘要。
+
+边界：本阶段不删除 Python 后端与脚本；不改变前端其它行为；不引入原生模块。完成后运行上述全部检查。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s11"
+title = "双跑比对、删除 Python 与最终收尾"
+instruction = """
+只做验证与收尾，不新增业务功能。
+
+1. 双跑比对（删除 Python 之前）：写一个临时 parity 脚本（TS，用 tsx 运行，结束后删除），以隔离环境变量分别启动 Python 后端（conda 环境 scu_class）与 TS 后端：PLAN_STORE_DIR、RATINGS_DIR、AI_CONFIG_DIR、COURSE_CACHE_DIR 均指向两个独立的系统临时目录；两边使用同一 X-Client-Id。比较归一化（剔除时间戳、随机数值、排序不稳定字段）后的 JSON：
+   - /api/health；/api/plans 全套 CRUD/设置/版本/周序列/分析（随机字段归一化）/预检/复制/items 增删改；
+   - /api/ratings status/import（同一 zip fixture）/toggle/teachers/courses/detail/resolve/resolve-batch；
+   - /api/ai/providers 全套 CRUD 与启用（不发起上游请求）；
+   - /api/courses/cache 与 filters/majors 的本地可离线部分（无缓存时返回结构一致）；
+   - Fernet 交叉验证：Python 加密的 Key 能被 TS 解密、TS 加密的 Key 能被 Python 解密（用同一 ai_master.key fixture）。
+   任一差异先修复对应模块；确认全部通过后才继续。
+2. 删除 Python 后端：`选课工具/backend/`、`选课工具/start.sh`、`选课工具/scripts/watch_ds.py`、`test_watch_ds.py`、`alert.sh`、parity 脚本；删除对应源码摘要（经 omd edit 草稿通道）；保留用户磁盘上的旧 sessions/*.pkl 不处理。
+3. 更新 `.gitignore`（去掉 Python 规则，加入 server/desktop 构建产物）；更新 README、CLAUDE.md 与 `docs/development-status/` 文档，清除 conda/uvicorn/pip/python 启动说明，写清 `npm run dev`、构建与三平台打包方式、数据目录、局域网开关与「升级后需重新登录一次」。
+4. 全量验证：`npm test`、`tsc --noEmit`、前端 `npm run build` 与 `npm run lint`、server 与 desktop 构建；确认删除 Python 后仍可构建与启动；检查仓库无 `.py` 文件、无 Python 依赖残留、无测试残留与用户数据。
+5. 手工验收清单（用户协助）：登录教务、课程列表/筛选、我的课表、模拟课表 CRUD/分析/版本、一键选课、教师评价库导入与查询、AI 助手对话、抢课任务、托盘打开/退出、局域网开关；无法自动验证的项记录结果。
+6. 写 `tasks/012/report.md`：逐项验证、双跑差异清单、已知风险与遗留。
+7. 检查 `git status` 只含本任务文件；不手工 commit；由 sub_repo 门禁统一提交（路径填 `.`）。
+
+边界：不改业务逻辑；发现问题回到对应阶段修复；不允许在双跑比对完成前删除 Python。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+  [[stages.gates]]
+  id = "g4"
+  preset = "sub_repo"
