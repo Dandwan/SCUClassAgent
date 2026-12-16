@@ -25,6 +25,9 @@ API 客户端模块。封装所有后端 API 调用：登录/代理、课表、�
 - `pages/SettingsPage.tsx` — 使用 `AiProvider`、`AiProviderTestResult` 类型
 - `pages/LoginPage.tsx` — 调用 `checkLoginStatus()`、`submitLogin()`
 - `pages/PlansPage.tsx` — 通过 hooks 间接使用计划接口
+- `hooks/useRatings.ts` — 调用评价状态、搜索、详情与批量解析接口
+- `components/RatingDrawer.tsx` — 调用 `resolveRatings` 并使用教师/课程详情类型
+- `pages/RatingsPage.tsx` — 使用教师/课程搜索与汇总类型
 
 ### 依赖
 
@@ -46,6 +49,7 @@ API 客户端模块。封装所有后端 API 调用：登录/代理、课表、�
 - `PeriodTime` / `StressWeights` / `PlanSettings` — 12 节作息、压力权重与计划设置
 - `PlanItem` / `Plan` / `PlanSummary` — 模拟课表课程项、计划详情与列表摘要
 - `DayAnalysis` / `WeekPoint` / `PlanConflict` / `PlanAnalysis` — 分析结果模型
+- `PlanSeries` / `PlanSeriesResponse` — 周序列（日 × 时段 × 统计量）与响应（`weeks` + `series`）；满课概率值为 0–1
 - `EnsureDefaultResult` — `{created: boolean, plan: Plan | null}`
 - `PlanItemSource` — `'catalog' | 'schedule' | 'manual'`
 - `SelectPreflightItem` / `SelectPreflightResult` — 一键选课只读预检的逐门条目与候选/跳过/失败三组清单
@@ -63,6 +67,7 @@ API 客户端模块。封装所有后端 API 调用：登录/代理、课表、�
 - `addPlanItem()` / `removePlanItem()` / `patchPlanItem()` — 课程项增删与锁定/必选
 - `fetchPlanSettings()` / `updatePlanSettings()` — 计划设置读写
 - `fetchPlanAnalysis()` — GET /api/plans/{id}/analysis
+- `fetchPlanSeries()` — GET /api/plans/{id}/series（需登录，401 不跳转）
 - `fetchPlanSelectPreflight(planId)` — GET /api/plans/{id}/select-preflight，只读预检
 
 ## 任务 005 追加（资格/强选）
@@ -91,6 +96,19 @@ API 客户端模块。封装所有后端 API 调用：登录/代理、课表、�
 
 - 新增 `SelectPreflightItem`（`course_code`/`seq_code`/`name`/`reasons`）与 `SelectPreflightResult`（`candidates`/`skipped`/`failed`），与后端 s4 契约一致。
 - 新增 `fetchPlanSelectPreflight(planId)`，调用只读端点 `GET /api/plans/{id}/select-preflight`；真实提交仍复用既有 `batchSelectCourses()` 与 `fetchSelectCaptcha()`，本阶段不新增后端端点。
+
+## 任务 010 s5（计划周序列）
+
+- 新增周序列类型 `PlanSeries`（`day`/`period`/`metric`/`unit`/`values`）与 `PlanSeriesResponse`（`plan_id`/`weeks`/`series`），以及 `PlanSeriesDay`/`PlanSeriesPeriod`/`PlanSeriesMetric`。
+- 新增 `fetchPlanSeries(planId)`，调用只读 `GET /api/plans/{id}/series`；该端点需登录，401 时不跳转登录页，由计划页优雅降级。
+- `request()` 增加可选第三参数 `RequestBehavior.redirectOn401`（默认 `true`，保持既有 401 跳转语义）；上述序列请求传 `false`。
+
+## 任务 010 s9（教师评价库）
+
+- 新增评价类型：`RatingsStatus`/`RatingsCounts`、`RatingsDistributions`、`TeacherRatingSummary`/`CourseRatingSummary`、`TeacherRatingCourse`、`RatingEvaluation`/`RatingEvaluationPage`、`TeacherRatingDetail`/`CourseRatingDetail`、`RatingsTeacherSearchResult`/`RatingsCourseSearchResult`、`RatingsResolveRequest`/`RatingsMatchInfo`/`RatingsResolved`、`RatingsResolveBatchItem`/`RatingsResolveBatchItemResult`/`RatingsResolveBatchResult`。
+- 新增函数：`fetchRatingsStatus`、`importRatings`（multipart，不设 JSON Content-Type）、`toggleRatings`、`deleteRatings`、`searchRatingTeachers`、`fetchTeacherRatingDetail`、`searchRatingCourses`、`fetchCourseRatingDetail`、`resolveRatings`、`resolveRatingsBatch`；`key` 含 `|` 统一走查询参数。
+- `RequestBehavior` 增加 `jsonContentType`（默认 true，multipart 传 false）与 `timeoutMs`（默认 15s，导入放宽到 120s）。
+- 所有评价函数不携带 API Key，不返回原始 zip/jsonl 或评价者身份。
 
 ## 被依赖
 

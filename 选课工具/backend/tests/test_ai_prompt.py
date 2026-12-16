@@ -22,6 +22,27 @@ class TestPromptContent(unittest.TestCase):
         self.assertIn("不一定准确", text)
         self.assertIn("force", text)
 
+    def test_rating_guide_is_present_and_bounded(self):
+        text = prompt.build_system_prompt(PlanSettings())
+        for expected in (
+            "评价库",
+            "rate 为 1–5 分",
+            "10 几乎不",
+            "20 偶尔",
+            "80 经常",
+            "90 总是",
+            "10 最低",
+            "50 最高",
+            "10 开卷",
+            "20 闭卷",
+            "30 论文",
+            "40 其他",
+            "不存在固定阈值",
+            "设置页",
+        ):
+            self.assertIn(expected, text)
+        self.assertLessEqual(len(text), prompt.MAX_PROMPT_CHARS)
+
     def test_preference_declaration_and_markers(self):
         text = prompt.build_system_prompt(PlanSettings())
         self.assertIn(prompt.USER_PREFERENCES_BEGIN, text)

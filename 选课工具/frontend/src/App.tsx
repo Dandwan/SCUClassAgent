@@ -7,6 +7,7 @@
  * - /courses — CoursesPage
  * - /schedule — SchedulePage
  * - /plans — PlansPage
+ * - /ratings — RatingsPage（占位，评价库在后续阶段接入）
  *
  * 未登录时所有路由重定向到 /login。
  */
@@ -19,6 +20,7 @@ import DashboardPage from './pages/DashboardPage'
 import CoursesPage from './pages/CoursesPage'
 import SchedulePage from './pages/SchedulePage'
 import PlansPage from './pages/PlansPage'
+import RatingsPage from './pages/RatingsPage'
 import SettingsPage from './pages/SettingsPage'
 import { useAuth } from './hooks/useAuth'
 
@@ -73,6 +75,7 @@ export default function App() {
             <Route path="/courses" element={<CoursesPage />} />
             <Route path="/schedule" element={<SchedulePage />} />
             <Route path="/plans" element={<PlansPage />} />
+            <Route path="/ratings" element={<RatingsPage />} />
             <Route path="/settings" element={<SettingsPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />

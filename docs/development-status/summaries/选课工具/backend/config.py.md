@@ -23,6 +23,7 @@
 - `ai/crypto.py` — 读取 `ai_master_key_path`
 - `ai/providers.py` — 读取 `ai_providers_file`
 - `ai/agent.py` — 读取 `ai_system_prompt`（任务 009 起不再读取轮次/历史上限）
+- `ratings/store.py` — 读取 `RATINGS_DIR`、`RATINGS_MAX_ZIP_MB`
 
 ## 关键词
 
@@ -50,6 +51,14 @@
 - `plan_version_limit` — 每计划版本上限（`PLAN_VERSION_LIMIT`，默认 50）
 - `ai_system_prompt` — 默认系统提示词（`AI_SYSTEM_PROMPT`）
 - `_ai_config_dir()` — 读取 AI 配置目录环境变量
+- `RATINGS_DIR` — 评价数据根目录（`RATINGS_DIR`，默认 `~/.config/scu-course-tool/ratings`）
+- `RATINGS_MAX_ZIP_MB` — 评价 zip 导入大小上限 MB（`RATINGS_MAX_ZIP_MB`，默认 50）
+
+## 任务 010 s7（教师评价数据）
+
+- 新增 `RATINGS_DIR`（评价数据根目录，默认 `~/.config/scu-course-tool/ratings`）与
+  `RATINGS_MAX_ZIP_MB`（导入 zip 大小上限，默认 50 MB），均可用同名环境变量覆盖。
+- 启用状态文件由 `ratings/store.py` 放在 `RATINGS_DIR` 同级的 `ratings.json`。
 
 ## 任务 007 s1（基本要求与默认作息）
 

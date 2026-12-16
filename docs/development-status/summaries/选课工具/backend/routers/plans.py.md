@@ -16,6 +16,7 @@
 - `DELETE /plans/{plan_id}/items/{course_code}/{seq_code}` — 删课
 - `PATCH /plans/{plan_id}/items/{course_code}/{seq_code}` — 更新 locked/required
 - `GET /plans/{plan_id}/analysis` — 计划分析（确定性蒙特卡洛，线程池执行）
+- `GET /plans/{plan_id}/series` — 统计图周序列（只读、确定性，任务 010 s4）
 - `POST /plans/{plan_id}/preview` — 只读预览加课影响（任务 006 s1）
 - `GET /plans/{plan_id}/select-preflight` — 一键选课只读预检（任务 007 s4）
 - `POST /plans/{plan_id}/items/batch` — 批量加课 / `replace` 全量替换
@@ -36,6 +37,7 @@
 - `plans/store.py` — 全部计划 CRUD/设置/预置与客户端标识
 - `plans/tools.py` — 预览、批量增删改、指标与优化端点调用服务层
 - `plans/analysis.py` — 分析端点调用 `analyze_plan`
+- `plans/series.py` — 周序列端点调用 `build_plan_series`（任务 010 s4）
 - `plans/course_resolver.py` — 调用 `resolve_plan_item`、`schedule_items`
 - `config.py` — 读取 `plan_analysis_iterations`
 - `proxy/session.py` — `is_logged_in`、`client_manager`
@@ -99,4 +101,11 @@
 - 新增 `GET /plans/{plan_id}/select-preflight`（函数 `select_preflight`），声明在动态计划详情
   路由之前。需登录：未登录 401；计划不存在 404；真实课表获取失败 502；成功返回统一包装。
 - 端点只转调 `tools.select_preflight`，不写计划、不调用 `/courses/select*` 或任何真实选课端点。
+
+## 任务 010 s4（计划周序列端点）
+
+- 新增 `GET /plans/{plan_id}/series`（函数 `get_plan_series`），声明在动态计划详情路由之前。
+  需登录：未登录 401；计划不存在 404；维度取值非法 400；成功返回统一包装的 `PlanSeriesResponse`。
+- 查询参数 `day`、`period`、`metric` 均可重复或逗号分隔，缺省返回全部 8×4×3 组合。
+- 只读：只读取计划与设置，调用纯函数 `plans.series.build_plan_series`，不写计划、不访问教务。
 

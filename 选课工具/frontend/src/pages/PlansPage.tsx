@@ -1,16 +1,19 @@
 /**
- * 模拟课表与分析页
+ * 模拟课表与分析页（任务 010 s5 按 Demo 重做）
  *
- * 支持多张命名计划：查看/新建/重命名/删除/复制；
- * 复用 ScheduleGrid 渲染模拟课表并高亮冲突；
- * 页面内搜索课程加入计划，维护锁定/必选与移除；
- * 展示每日期望/P80/满课/自由时间数据与内联 SVG 周次压力折线。
+ * 结构：计划页头（方案选择 / 复制 / 一键选课）、汇总条、课表网格、
+ * 双轴统计图、默认折叠的每节课详情；侧栏为计划管理、添加课程、
+ * 一键选课、只读作息与版本历史。
  *
- * 文案标注：选中概率为「余量估算」，压力/满课为「自定义模型」。
+ * 保留既有能力：计划 CRUD / 复制 / 重命名 / 删除、添加课程与强选、
+ * 锁定 / 必选 / 预制、版本回滚、一键选课确认 / 验证码 / 进度 / 取消。
+ * 分析设置表单已迁移到设置页，本页只读展示当前作息与换校区用时。
+ * 统计图数据来自只读 `/api/plans/{id}/series`；未登录（401）时优雅降级。
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties } from 'react'
+import type { MouseEvent as ReactMouseEvent } from 'react'
+import { Link } from 'react-router-dom'
 import {
   useAddPlanItem,
   useCreatePlan,
@@ -20,26 +23,29 @@ import {
   usePatchPlanItem,
   usePlan,
   usePlanAnalysis,
+  usePlanSeries,
   usePlanSettings,
   usePlanVersions,
   usePlans,
   useRemovePlanItem,
   useRenamePlan,
   useRestorePlanVersion,
-  useUpdatePlanSettings,
 } from '../hooks/usePlans'
 import { useCourses } from '../hooks/useCourses'
 import { useOneClickSelect, type OneClickSelectResult } from '../hooks/useOneClickSelect'
 import ScheduleGrid, { type GridCourse } from '../components/ScheduleGrid'
+import CourseDetailDrawer from '../components/CourseDetailDrawer'
 import { ApiError } from '../api/client'
 import type {
   CourseInfo,
-  DayAnalysis,
   PlanItem,
-  PlanSettings,
+  PlanSeries,
+  PlanSeriesDay,
+  PlanSeriesMetric,
+  PlanSeriesPeriod,
+  PlanSeriesResponse,
   PlanVersionSummary,
   SelectPreflightItem,
-  WeekPoint,
 } from '../api/client'
 
 const WEEKDAY_NAMES: Record<number, string> = {
@@ -53,82 +59,39 @@ const SOURCE_LABELS: Record<PlanItem['source'], string> = {
   manual: '手动',
 }
 
-const SOURCE_COLORS: Record<PlanItem['source'], string> = {
-  catalog: '#e3f2fd',
-  schedule: '#e8f5e9',
-  manual: '#fff3e0',
+const SOURCE_TONE: Record<PlanItem['source'], string> = {
+  catalog: 'blue',
+  schedule: 'success',
+  manual: 'warning',
 }
 
-// ── 样式 ─────────────────────────────────────────────────
+const SERIES_COLORS = ['#0b57d0', '#188038', '#b06000', '#7627bb']
 
-const CARD: CSSProperties = {
-  border: '1px solid #e0e0e0',
-  borderRadius: 8,
-  padding: 16,
-  background: '#fff',
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 12,
+const METRIC_META: Record<
+  PlanSeriesMetric,
+  { label: string; max: number; digits: number; unit: string }
+> = {
+  stress: { label: '压力指数', max: 100, digits: 0, unit: '' },
+  periods: { label: '期望课时', max: 12, digits: 1, unit: ' 节' },
+  full_probability: { label: '满课概率', max: 100, digits: 0, unit: '%' },
 }
 
-const SECTION_TITLE: CSSProperties = { margin: 0, fontSize: 17 }
-
-const MUTED: CSSProperties = { color: '#888', fontSize: 12, lineHeight: 1.5 }
-
-const INPUT: CSSProperties = {
-  padding: '6px 8px',
-  border: '1px solid #ccc',
-  borderRadius: 4,
-  fontSize: 13,
+const DAY_LABEL: Record<PlanSeriesDay, string> = {
+  all: '整周', '1': '周一', '2': '周二', '3': '周三',
+  '4': '周四', '5': '周五', '6': '周六', '7': '周日',
 }
 
-const BUTTON: CSSProperties = {
-  padding: '6px 14px',
-  border: '1px solid #1a73e8',
-  background: '#1a73e8',
-  color: '#fff',
-  borderRadius: 4,
-  cursor: 'pointer',
-  fontSize: 13,
+const PERIOD_LABEL: Record<PlanSeriesPeriod, string> = {
+  all: '整天', morning: '上午 1–4 节', afternoon: '下午 5–8 节', evening: '晚上 9–12 节',
 }
 
-const BUTTON_GHOST: CSSProperties = {
-  ...BUTTON,
-  background: '#fff',
-  color: '#1a73e8',
+const PERIOD_SHORT_LABEL: Record<PlanSeriesPeriod, string> = {
+  all: '整天', morning: '上午', afternoon: '下午', evening: '晚上',
 }
 
-const BUTTON_DANGER: CSSProperties = {
-  ...BUTTON,
-  background: '#fff',
-  color: '#c62828',
-  borderColor: '#e57373',
-}
-
-const OVERLAY: CSSProperties = {
-  position: 'fixed',
-  inset: 0,
-  background: 'rgba(0,0,0,0.4)',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  padding: 16,
-  zIndex: 300,
-}
-
-const DIALOG: CSSProperties = {
-  background: '#fff',
-  borderRadius: 12,
-  padding: 24,
-  width: '100%',
-  maxWidth: 460,
-  maxHeight: '90vh',
-  overflowY: 'auto',
-  boxShadow: '0 4px 24px rgba(0,0,0,0.15)',
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 12,
-}
+const DAY_OPTIONS: PlanSeriesDay[] = ['all', '1', '2', '3', '4', '5', '6', '7']
+const PERIOD_OPTIONS: PlanSeriesPeriod[] = ['all', 'morning', 'afternoon', 'evening']
+const METRIC_OPTIONS: PlanSeriesMetric[] = ['stress', 'periods', 'full_probability']
 
 // ── 工具函数 ─────────────────────────────────────────────
 
@@ -145,33 +108,20 @@ function formatSlots(item: PlanItem): string {
     .join('、')
 }
 
-function percent(value: number): string {
-  return `${Math.round(value * 100)}%`
-}
-
-function minutesText(value: number | null): string {
-  return value === null ? '—' : `${value} 分钟`
-}
-
 function remainingText(item: PlanItem): string {
   if (item.capacity <= 0) return '—（课表来源）'
   return `${item.remaining} / ${item.capacity}`
 }
 
-function asNumber(value: string): number {
-  const parsed = Number(value)
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0
+function courseLabel(item: { course_code: string; seq_code: string; name?: string }): string {
+  const code = item.seq_code ? `${item.course_code}/${item.seq_code}` : item.course_code
+  return item.name ? `${item.name}（${code}）` : code
 }
 
 interface OneClickListEntry {
   key: string
   label: string
   detail?: string
-}
-
-function courseLabel(item: { course_code: string; seq_code: string; name?: string }): string {
-  const code = item.seq_code ? `${item.course_code}/${item.seq_code}` : item.course_code
-  return item.name ? `${item.name}（${code}）` : code
 }
 
 function preflightEntries(items: SelectPreflightItem[], prefix: string): OneClickListEntry[] {
@@ -202,30 +152,21 @@ function OneClickList({
   empty,
 }: {
   title: string
-  tone: string
+  tone: 'success' | 'danger' | 'muted'
   entries: OneClickListEntry[]
   empty: string
 }) {
   return (
-    <div style={{
-      border: '1px solid #eee',
-      borderRadius: 6,
-      padding: 10,
-      background: '#fafafa',
-      flex: '1 1 200px',
-      minWidth: 190,
-    }}>
-      <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 4, color: tone }}>
-        {title}（{entries.length}）
-      </div>
+    <div className={`oneclick-list ${tone}`}>
+      <div className="oneclick-list-title">{title}（{entries.length}）</div>
       {entries.length === 0 ? (
-        <div style={MUTED}>{empty}</div>
+        <div className="muted">{empty}</div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 180, overflowY: 'auto' }}>
+        <div className="oneclick-list-body">
           {entries.map((entry) => (
-            <div key={entry.key} style={{ fontSize: 12, lineHeight: 1.4 }}>
-              <div style={{ color: '#333' }}>{entry.label}</div>
-              {entry.detail && <div style={{ ...MUTED, fontSize: 11 }}>{entry.detail}</div>}
+            <div key={entry.key} className="oneclick-list-row">
+              <div>{entry.label}</div>
+              {entry.detail && <div className="oneclick-list-detail">{entry.detail}</div>}
             </div>
           ))}
         </div>
@@ -234,124 +175,445 @@ function OneClickList({
   )
 }
 
-// ── 子组件 ───────────────────────────────────────────────
+// ── 双轴统计图 ───────────────────────────────────────────
 
-function Metric({ label, value }: { label: string; value: string }) {
-  return (
-    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12 }}>
-      <span style={{ color: '#888' }}>{label}</span>
-      <span style={{ color: '#333', fontWeight: 500 }}>{value}</span>
-    </div>
-  )
+interface SeriesSelection {
+  day: PlanSeriesDay
+  period: PlanSeriesPeriod
+  metric: PlanSeriesMetric
 }
 
-function DayCard({ day }: { day: DayAnalysis }) {
-  return (
-    <div style={{
-      border: '1px solid #eee',
-      borderRadius: 6,
-      padding: 10,
-      background: '#fafafa',
-      display: 'flex',
-      flexDirection: 'column',
-      gap: 4,
-      minWidth: 190,
-    }}>
-      <div style={{ fontWeight: 600, fontSize: 14 }}>
-        {WEEKDAY_NAMES[day.weekday] ?? `周${day.weekday}`}
-      </div>
-      <Metric label="期望课时 / P80" value={`${day.expected_periods.toFixed(1)} / ${day.periods_p80.toFixed(1)}`} />
-      <Metric label="期望压力 / P80" value={`${day.expected_stress.toFixed(1)} / ${day.stress_p80.toFixed(1)}`} />
-      <Metric label="满课概率（1-8 节）" value={percent(day.full_day_probability)} />
-      <Metric label="午休窗口" value={minutesText(day.lunch_window_minutes)} />
-      <Metric label="晚餐窗口" value={minutesText(day.dinner_window_minutes)} />
-      <Metric label="过夜自由" value={minutesText(day.overnight_free_minutes)} />
-      <Metric
-        label="午觉充足概率"
-        value={day.nap_sufficient_probability === null ? '—' : percent(day.nap_sufficient_probability)}
-      />
-    </div>
-  )
+const DEFAULT_SELECTION: SeriesSelection = { day: 'all', period: 'all', metric: 'stress' }
+
+function selectionKey(selection: SeriesSelection): string {
+  return `${selection.day}|${selection.period}|${selection.metric}`
 }
 
-/**
- * 内联 SVG 周次折线图。两条线（每日平均压力、整周总压力）各自独立归一化，
- * 避免量级差异导致小值不可见；不引入任何图表库。
- */
-function WeekStressChart({ weeks }: { weeks: WeekPoint[] }) {
-  if (weeks.length === 0) {
-    return <div style={MUTED}>暂无可用于折线的周次数据。</div>
+function selectionLabel(selection: SeriesSelection): string {
+  return `${DAY_LABEL[selection.day]} · ${PERIOD_SHORT_LABEL[selection.period]} · ${
+    METRIC_META[selection.metric].label
+  }`
+}
+
+function scaledValue(metric: PlanSeriesMetric, raw: number): number {
+  return metric === 'full_probability' ? raw * 100 : raw
+}
+
+function formatMetricValue(metric: PlanSeriesMetric, raw: number): string {
+  const meta = METRIC_META[metric]
+  return `${scaledValue(metric, raw).toFixed(meta.digits)}${meta.unit}`
+}
+
+const CHART_WIDTH = 760
+const CHART_HEIGHT = 280
+const CHART_PAD_LEFT = 48
+const CHART_PAD_TOP = 28
+const CHART_PAD_BOTTOM = 34
+const TICK_PCTS = [0, 25, 50, 75, 100]
+
+function PlanStatsChart({
+  planId,
+  emptyPlan,
+  data,
+  loading,
+  error,
+}: {
+  planId: string | null
+  emptyPlan: boolean
+  data?: PlanSeriesResponse
+  loading: boolean
+  error: unknown
+}) {
+  const [chartType, setChartType] = useState<'line' | 'bar'>('line')
+  const [selections, setSelections] = useState<SeriesSelection[]>([DEFAULT_SELECTION])
+  const [draftDay, setDraftDay] = useState<PlanSeriesDay>('all')
+  const [draftPeriod, setDraftPeriod] = useState<PlanSeriesPeriod>('all')
+  const [draftMetric, setDraftMetric] = useState<PlanSeriesMetric>('stress')
+  const [note, setNote] = useState<string | null>(null)
+  const [hoverIndex, setHoverIndex] = useState<number | null>(null)
+  const svgRef = useRef<SVGSVGElement | null>(null)
+
+  // 切换计划时重置曲线选择，避免沿用上一份计划的维度状态。
+  useEffect(() => {
+    setSelections([DEFAULT_SELECTION])
+    setChartType('line')
+    setNote(null)
+    setHoverIndex(null)
+  }, [planId])
+
+  const seriesMap = useMemo(() => {
+    const map = new Map<string, PlanSeries>()
+    data?.series.forEach((series) => map.set(selectionKey(series), series))
+    return map
+  }, [data])
+
+  const weeks = data?.weeks ?? []
+  const count = weeks.length
+  const metrics = Array.from(new Set(selections.map((item) => item.metric)))
+  const leftMetric = metrics[0]
+  const rightMetric = metrics[1]
+  const dual = Boolean(rightMetric)
+
+  const padRight = dual ? 58 : 18
+  const plotWidth = CHART_WIDTH - CHART_PAD_LEFT - padRight
+  const plotHeight = CHART_HEIGHT - CHART_PAD_TOP - CHART_PAD_BOTTOM
+  const plotRight = CHART_WIDTH - padRight
+  const groupWidth = count > 0 ? plotWidth / count : plotWidth
+
+  const xCenter = (index: number) => CHART_PAD_LEFT + groupWidth * (index + 0.5)
+  const yFor = (raw: number, metric: PlanSeriesMetric) => {
+    const meta = METRIC_META[metric]
+    const ratio = Math.min(1, Math.max(0, scaledValue(metric, raw) / meta.max))
+    return CHART_PAD_TOP + plotHeight * (1 - ratio)
+  }
+  const axisTickLabel = (metric: PlanSeriesMetric | undefined, pct: number): string => {
+    if (!metric) return ''
+    const value = (METRIC_META[metric].max * pct) / 100
+    return Number.isInteger(value) ? String(value) : value.toFixed(1)
   }
 
-  const width = 640
-  const height = 220
-  const padL = 44
-  const padR = 16
-  const padT = 16
-  const padB = 32
-  const innerW = width - padL - padR
-  const innerH = height - padT - padB
+  const xTickIndices = useMemo(() => {
+    if (count === 0) return [] as number[]
+    const indexes = new Set<number>()
+    const step = Math.max(1, Math.ceil(count / 6))
+    for (let index = 0; index < count; index += step) indexes.add(index)
+    indexes.add(count - 1)
+    return Array.from(indexes).sort((a, b) => a - b)
+  }, [count])
 
-  const maxDaily = Math.max(...weeks.map((w) => w.daily_avg_stress), 0.0001)
-  const maxWeekly = Math.max(...weeks.map((w) => w.weekly_total_stress), 0.0001)
+  const handleMove = (event: ReactMouseEvent<HTMLDivElement>) => {
+    const svg = svgRef.current
+    if (!svg || count === 0) return
+    const rect = svg.getBoundingClientRect()
+    if (!rect.width) return
+    const xView = ((event.clientX - rect.left) / rect.width) * CHART_WIDTH
+    if (xView < CHART_PAD_LEFT || xView > CHART_WIDTH - padRight) {
+      setHoverIndex(null)
+      return
+    }
+    const index = Math.max(
+      0,
+      Math.min(count - 1, Math.floor((xView - CHART_PAD_LEFT) / groupWidth)),
+    )
+    setHoverIndex(index)
+  }
 
-  const x = (index: number) =>
-    padL + (weeks.length === 1 ? innerW / 2 : (innerW * index) / (weeks.length - 1))
-  const yDaily = (value: number) => padT + innerH - (value / maxDaily) * innerH
-  const yWeekly = (value: number) => padT + innerH - (value / maxWeekly) * innerH
+  const addSeries = () => {
+    const next: SeriesSelection = { day: draftDay, period: draftPeriod, metric: draftMetric }
+    if (selections.length >= 4) {
+      setNote('最多同时对比 4 条曲线。')
+      return
+    }
+    const metricTypes = new Set(selections.map((item) => item.metric))
+    if (!metricTypes.has(next.metric) && metricTypes.size >= 2) {
+      setNote('最多同时展示两类统计量，请先删除一条不同指标的曲线。')
+      return
+    }
+    if (selections.some((item) => selectionKey(item) === selectionKey(next))) {
+      setNote('这条组合已经在图里了。')
+      return
+    }
+    setSelections([...selections, next])
+    setNote(null)
+  }
 
-  const line = (values: number[], project: (value: number) => number) =>
-    values
-      .map((value, index) => `${x(index).toFixed(1)},${project(value).toFixed(1)}`)
-      .join(' ')
+  const removeSeries = (index: number) => {
+    if (selections.length <= 1) {
+      setNote('至少保留一条曲线。')
+      return
+    }
+    setSelections(selections.filter((_, itemIndex) => itemIndex !== index))
+    setNote(null)
+  }
 
-  const dailyLine = line(weeks.map((w) => w.daily_avg_stress), yDaily)
-  const weeklyLine = line(weeks.map((w) => w.weekly_total_stress), yWeekly)
-  const labelStep = Math.max(1, Math.ceil(weeks.length / 16))
+  const errorMessage = error instanceof Error ? error.message : error ? String(error) : null
+  const unauthorized = error instanceof ApiError && error.status === 401
 
-  return (
-    <div style={{ overflowX: 'auto' }}>
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        width="100%"
-        style={{ minWidth: 480, display: 'block' }}
-        role="img"
-        aria-label="周次压力折线图"
-      >
-        {[0, 0.5, 1].map((ratio) => {
-          const y = yDaily(maxDaily * ratio)
-          return (
+  let chartContent
+  if (!planId) {
+    chartContent = <div className="chart-empty">选择计划后查看每周统计。</div>
+  } else if (loading) {
+    chartContent = <div className="chart-empty">统计序列计算中…</div>
+  } else if (errorMessage) {
+    chartContent = (
+      <div className="chart-empty">
+        {unauthorized
+          ? '统计图需要登录教务后才能使用；计划页其他功能不受影响。登录后可重新查看。'
+          : `统计图加载失败：${errorMessage}`}
+      </div>
+    )
+  } else if (count === 0) {
+    chartContent = <div className="chart-empty">该计划暂无可用的周次数据。</div>
+  } else if (selections.length === 0) {
+    chartContent = <div className="chart-empty">添加一条曲线开始对比。</div>
+  } else {
+    chartContent = (
+      <div className="chart-wrap">
+        <div className="chart-inner" onMouseMove={handleMove} onMouseLeave={() => setHoverIndex(null)}>
+          <svg
+            ref={svgRef}
+            className="stats-chart"
+            viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
+            role="img"
+            aria-label="每周统计变化图"
+          >
+            {TICK_PCTS.map((pct) => {
+              const y = CHART_PAD_TOP + plotHeight * (1 - pct / 100)
+              return (
+                <g key={`tick-${pct}`}>
+                  <line className="grid-line" x1={CHART_PAD_LEFT} y1={y} x2={plotRight} y2={y} />
+                  {leftMetric && (
+                    <text className="axis-text" x={CHART_PAD_LEFT - 7} y={y + 3} textAnchor="end">
+                      {axisTickLabel(leftMetric, pct)}
+                    </text>
+                  )}
+                  {dual && (
+                    <text className="axis-text" x={plotRight + 7} y={y + 3} textAnchor="start">
+                      {axisTickLabel(rightMetric, pct)}
+                    </text>
+                  )}
+                </g>
+              )
+            })}
+
+            {xTickIndices.map((index) => (
+              <text
+                key={`week-${index}`}
+                className="axis-text"
+                x={xCenter(index)}
+                y={CHART_HEIGHT - 10}
+                textAnchor="middle"
+              >
+                {weeks[index]}
+              </text>
+            ))}
+            <text className="axis-text" x={plotRight} y={CHART_HEIGHT - 10} textAnchor="end">
+              周
+            </text>
+
             <line
-              key={ratio}
-              x1={padL}
-              x2={width - padR}
-              y1={y}
-              y2={y}
-              stroke="#eee"
-              strokeWidth={1}
+              className="axis-line"
+              x1={CHART_PAD_LEFT}
+              y1={CHART_PAD_TOP}
+              x2={CHART_PAD_LEFT}
+              y2={CHART_PAD_TOP + plotHeight}
             />
-          )
-        })}
-        <polyline points={dailyLine} fill="none" stroke="#1a73e8" strokeWidth={2} />
-        <polyline points={weeklyLine} fill="none" stroke="#e8710a" strokeWidth={2} />
-        {weeks.map((point, index) => (
-          <g key={point.week}>
-            <circle cx={x(index)} cy={yDaily(point.daily_avg_stress)} r={2.5} fill="#1a73e8" />
-            <circle cx={x(index)} cy={yWeekly(point.weekly_total_stress)} r={2.5} fill="#e8710a" />
-            {(index % labelStep === 0 || index === weeks.length - 1) && (
-              <text x={x(index)} y={height - 10} fontSize={10} textAnchor="middle" fill="#888">
-                {point.week}
+            <line
+              className="axis-line"
+              x1={CHART_PAD_LEFT}
+              y1={CHART_PAD_TOP + plotHeight}
+              x2={plotRight}
+              y2={CHART_PAD_TOP + plotHeight}
+            />
+            {dual && (
+              <line
+                className="axis-line"
+                x1={plotRight}
+                y1={CHART_PAD_TOP}
+                x2={plotRight}
+                y2={CHART_PAD_TOP + plotHeight}
+              />
+            )}
+
+            {leftMetric && (
+              <text className="axis-title" x={CHART_PAD_LEFT} y={CHART_PAD_TOP - 10} textAnchor="start">
+                {METRIC_META[leftMetric].label}
               </text>
             )}
-          </g>
-        ))}
-      </svg>
-      <div style={{ ...MUTED, display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-        <span><span style={{ color: '#1a73e8' }}>━</span> 每日平均压力</span>
-        <span><span style={{ color: '#e8710a' }}>━</span> 整周总压力</span>
-        <span>两条线各自独立归一化，横轴为周次。</span>
+            {dual && rightMetric && (
+              <text className="axis-title" x={plotRight} y={CHART_PAD_TOP - 10} textAnchor="end">
+                {METRIC_META[rightMetric].label}
+              </text>
+            )}
+
+            {chartType === 'line'
+              ? selections.map((selection, index) => {
+                const series = seriesMap.get(selectionKey(selection))
+                if (!series) return null
+                const color = SERIES_COLORS[index % SERIES_COLORS.length]
+                const values = series.values.slice(0, count)
+                const points = values
+                  .map(
+                    (value, valueIndex) =>
+                      `${xCenter(valueIndex).toFixed(1)},${yFor(value, selection.metric).toFixed(1)}`,
+                  )
+                  .join(' ')
+                return (
+                  <g key={`line-${selectionKey(selection)}`}>
+                    <polyline className="series-line" stroke={color} points={points} />
+                    {values.map((value, valueIndex) => (
+                      <circle
+                        key={`dot-${selectionKey(selection)}-${valueIndex}`}
+                        className="series-dot"
+                        stroke={color}
+                        cx={xCenter(valueIndex).toFixed(1)}
+                        cy={yFor(value, selection.metric).toFixed(1)}
+                        r={2}
+                      />
+                    ))}
+                  </g>
+                )
+              })
+              : (() => {
+                const barWidth = Math.max(2, (groupWidth * 0.74) / Math.max(1, selections.length))
+                return selections.map((selection, index) => {
+                  const series = seriesMap.get(selectionKey(selection))
+                  if (!series) return null
+                  const color = SERIES_COLORS[index % SERIES_COLORS.length]
+                  return series.values.slice(0, count).map((value, valueIndex) => {
+                    const x =
+                      CHART_PAD_LEFT +
+                      groupWidth * valueIndex +
+                      groupWidth * 0.13 +
+                      index * barWidth
+                    const y = yFor(value, selection.metric)
+                    return (
+                      <rect
+                        key={`bar-${selectionKey(selection)}-${valueIndex}`}
+                        className="bar"
+                        fill={color}
+                        x={x.toFixed(1)}
+                        y={y.toFixed(1)}
+                        width={Math.max(2, barWidth - 1.5).toFixed(1)}
+                        height={(CHART_PAD_TOP + plotHeight - y).toFixed(1)}
+                        rx={2}
+                      />
+                    )
+                  })
+                })
+              })()}
+
+            {hoverIndex !== null && (
+              <line
+                className="guide"
+                x1={xCenter(hoverIndex)}
+                y1={CHART_PAD_TOP}
+                x2={xCenter(hoverIndex)}
+                y2={CHART_PAD_TOP + plotHeight}
+                style={{ opacity: 1 }}
+              />
+            )}
+          </svg>
+
+          {hoverIndex !== null && (
+            <div
+              className="chart-tooltip"
+              style={{ left: `${(xCenter(hoverIndex) / CHART_WIDTH) * 100}%` }}
+            >
+              <strong>第 {weeks[hoverIndex]} 周</strong>
+              {selections.map((selection, index) => {
+                const series = seriesMap.get(selectionKey(selection))
+                if (!series) return null
+                return (
+                  <div className="tt-row" key={`tt-${selectionKey(selection)}`}>
+                    <i style={{ background: SERIES_COLORS[index % SERIES_COLORS.length] }} />
+                    {selectionLabel(selection)}
+                    <b>{formatMetricValue(selection.metric, series.values[hoverIndex] ?? 0)}</b>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
       </div>
-    </div>
+    )
+  }
+
+  return (
+    <>
+      <div className="card-head">
+        <div>
+          <h2>数据统计</h2>
+          <p className="card-sub">选择日、时段与统计量，对比每周变化；可叠加多条曲线</p>
+        </div>
+        <div className="segmented small" role="group" aria-label="图表类型">
+          <button
+            type="button"
+            className={chartType === 'line' ? 'active' : ''}
+            onClick={() => setChartType('line')}
+          >
+            折线
+          </button>
+          <button
+            type="button"
+            className={chartType === 'bar' ? 'active' : ''}
+            onClick={() => setChartType('bar')}
+          >
+            柱状
+          </button>
+        </div>
+      </div>
+
+      <div className="chart-controls">
+        <label className="select-field">
+          <span>日</span>
+          <select value={draftDay} onChange={(event) => setDraftDay(event.target.value as PlanSeriesDay)}>
+            {DAY_OPTIONS.map((day) => (
+              <option key={day} value={day}>{DAY_LABEL[day]}</option>
+            ))}
+          </select>
+        </label>
+        <label className="select-field">
+          <span>时段</span>
+          <select
+            value={draftPeriod}
+            onChange={(event) => setDraftPeriod(event.target.value as PlanSeriesPeriod)}
+          >
+            {PERIOD_OPTIONS.map((period) => (
+              <option key={period} value={period}>{PERIOD_LABEL[period]}</option>
+            ))}
+          </select>
+        </label>
+        <label className="select-field">
+          <span>统计量</span>
+          <select
+            value={draftMetric}
+            onChange={(event) => setDraftMetric(event.target.value as PlanSeriesMetric)}
+          >
+            {METRIC_OPTIONS.map((metric) => (
+              <option key={metric} value={metric}>{METRIC_META[metric].label}</option>
+            ))}
+          </select>
+        </label>
+        <button type="button" className="btn tonal sm" onClick={addSeries}>
+          ＋ 添加曲线
+        </button>
+      </div>
+
+      {note && <p className="chart-note">{note}</p>}
+
+      {emptyPlan && (
+        <p className="note">当前计划还没有课程，统计值均为 0；从侧栏添加课程后曲线会更新。</p>
+      )}
+
+      <div className="chart-legend">
+        {selections.map((selection, index) => (
+          <span className="legend-item" key={`legend-${selectionKey(selection)}`}>
+            <i style={{ background: SERIES_COLORS[index % SERIES_COLORS.length] }} />
+            {selectionLabel(selection)}
+            {dual && (
+              <span className="legend-axis">
+                {selection.metric === leftMetric ? '左' : '右'}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => removeSeries(index)}
+              aria-label="移除这条曲线"
+            >
+              ×
+            </button>
+          </span>
+        ))}
+      </div>
+
+      {chartContent}
+
+      <p className="note">
+        左、右纵轴分别对应最多两类统计量；悬停可查看每周原始数值，窄屏可左右滑动图表。
+        压力与课时来自计划项确定性计算，满课概率为各时段覆盖概率的乘积近似。
+      </p>
+    </>
   )
 }
 
@@ -366,12 +628,10 @@ export default function PlansPage() {
   const [newFromSchedule, setNewFromSchedule] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [renameValue, setRenameValue] = useState('')
-  const [settingsDraft, setSettingsDraft] = useState<PlanSettings | null>(null)
-  const [settingsDirty, setSettingsDirty] = useState(false)
   const [oneClickConfirmOpen, setOneClickConfirmOpen] = useState(false)
   const [captchaCode, setCaptchaCode] = useState('')
+  const [detailCourse, setDetailCourse] = useState<PlanItem | null>(null)
   const ensuredRef = useRef(false)
-  const lastSyncedSettingsRef = useRef<PlanSettings | null>(null)
   const oneClick = useOneClickSelect()
 
   const plansQuery = usePlans()
@@ -380,6 +640,7 @@ export default function PlansPage() {
   const plan = planQuery.data
   const analysisQuery = usePlanAnalysis(selectedPlanId)
   const analysis = analysisQuery.data
+  const seriesQuery = usePlanSeries(selectedPlanId)
   const versionsQuery = usePlanVersions(selectedPlanId)
   const versions = useMemo(() => versionsQuery.data ?? [], [versionsQuery.data])
   const settingsQuery = usePlanSettings()
@@ -393,7 +654,6 @@ export default function PlansPage() {
   const addItemMutation = useAddPlanItem()
   const removeItemMutation = useRemovePlanItem()
   const patchItemMutation = usePatchPlanItem()
-  const updateSettingsMutation = useUpdatePlanSettings()
   const restoreVersionMutation = useRestorePlanVersion()
 
   const showError = (error: unknown, fallback: string) => {
@@ -417,15 +677,6 @@ export default function PlansPage() {
       setSelectedPlanId(plans[0].id)
     }
   }, [plans, selectedPlanId])
-
-  // 后端设置首次加载或服务端值变化时填充草稿；用户未编辑时同步，
-  // 避免侧边栏保存基本要求后被本页旧草稿覆盖。
-  useEffect(() => {
-    if (!settings) return
-    if (lastSyncedSettingsRef.current === settings) return
-    lastSyncedSettingsRef.current = settings
-    if (!settingsDirty) setSettingsDraft(settings)
-  }, [settings, settingsDirty])
 
   // 关键词防抖
   useEffect(() => {
@@ -473,7 +724,12 @@ export default function PlansPage() {
     const tags = [SOURCE_LABELS[item.source]]
     if (item.locked) tags.push('锁定')
     if (item.required) tags.push('必选')
-    return { tags, background: SOURCE_COLORS[item.source] }
+    return { tags }
+  }
+
+  const handleGridClick = (course: GridCourse) => {
+    const item = itemByKey.get(`${course.course_code}/${course.seq_code ?? ''}`)
+    setDetailCourse(item ?? null)
   }
 
   // ── 计划操作 ──
@@ -609,39 +865,6 @@ export default function PlansPage() {
     )
   }
 
-  // ── 设置操作 ──
-
-  const updatePeriod = (index: number, field: 'start' | 'end', value: string) => {
-    setSettingsDirty(true)
-    setSettingsDraft((prev) => {
-      if (!prev) return prev
-      const periods = prev.periods.map((period, i) =>
-        i === index ? { ...period, [field]: value } : period,
-      )
-      return { ...prev, periods }
-    })
-  }
-
-  const handleSaveSettings = () => {
-    if (!settingsDraft) return
-    // 以最新服务端设置为底，只覆盖本面板维护的 periods 与 campus_transfer_minutes，
-    // 不把旧草稿中的基本要求字段写回；服务端设置尚未加载时回退为保存当前草稿。
-    const base = settings ?? settingsDraft
-    const payload: PlanSettings = {
-      ...base,
-      periods: settingsDraft.periods,
-      campus_transfer_minutes: settingsDraft.campus_transfer_minutes,
-    }
-    updateSettingsMutation.mutate(payload, {
-      onSuccess: (saved) => {
-        setSettingsDraft(saved)
-        setSettingsDirty(false)
-        setMessage({ kind: 'info', text: '设置已保存，分析结果将按新参数重新计算' })
-      },
-      onError: (error) => showError(error, '保存设置失败'),
-    })
-  }
-
   // ── 版本历史 ──
 
   const handleRestoreVersion = (version: PlanVersionSummary) => {
@@ -675,7 +898,7 @@ export default function PlansPage() {
     ? '运行中…'
     : oneClick.preflightLoading
       ? '预检中…'
-      : '一键选课'
+      : '查看预检并开始'
   const oneClickDisabledReason = !selectedPlanId
     ? '请先选择计划；一键选课需要基于当前计划做只读预检。'
     : oneClick.isRunning
@@ -683,6 +906,10 @@ export default function PlansPage() {
       : oneClick.preflightLoading
         ? '正在执行只读预检…'
         : null
+
+  const oneClickProgress = oneClickCandidates.length > 0
+    ? Math.round((oneClick.results.length / oneClickCandidates.length) * 100)
+    : 0
 
   const handleOpenOneClick = async () => {
     if (!selectedPlanId || oneClick.isRunning) return
@@ -705,611 +932,630 @@ export default function PlansPage() {
     void oneClick.start(candidates)
   }
 
-  // ── 渲染 ──
+  // ── 派生展示数据 ──
 
-  const loading = plansQuery.isLoading
-  const messageStyle: CSSProperties = message?.kind === 'error'
-    ? { padding: '8px 12px', borderRadius: 6, background: '#fdecea', color: '#c62828', fontSize: 13 }
-    : { padding: '8px 12px', borderRadius: 6, background: '#e8f5e9', color: '#2e7d32', fontSize: 13 }
+  const totalCredits = plan
+    ? Math.round(plan.items.reduce((sum, item) => sum + item.credit, 0) * 10) / 10
+    : null
+  const conflictCount = analysis?.conflicts.length ?? null
+  const freeDays = analysis
+    ? analysis.days.filter((day) => day.expected_periods < 0.05).length
+    : null
+  const stressIndex = analysis && analysis.days.length > 0
+    ? Math.round(analysis.days.reduce((sum, day) => sum + day.expected_stress, 0) / analysis.days.length)
+    : null
+
+  const detailConflict = detailCourse
+    ? conflictKeys.has(`${detailCourse.course_code}/${detailCourse.seq_code}`)
+    : false
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+    <div className="page">
+      <div className="page-head">
         <div>
-          <h2 style={{ margin: 0, fontSize: 22 }}>模拟课表与分析</h2>
-          <div style={MUTED}>维护多张模拟课表，预估选中概率、课时与每日压力。</div>
+          <p className="overline">模拟课表 · 仅本地分析，不提交教务</p>
+          <h1>{plan ? plan.name : '模拟课表'}</h1>
+          <p className="lede">
+            基于当前课表与基本要求维护方案。可以增删课程、查看冲突与选中概率，统计图使用确定性周序列。
+          </p>
         </div>
-        <span style={{ fontSize: 12, color: '#666', background: '#f5f5f5', borderRadius: 4, padding: '4px 8px' }}>
-          数据按浏览器隔离 · 清除浏览器存储会失去旧计划
-        </span>
-      </div>
-
-      {message && <div style={messageStyle}>{message.text}</div>}
-
-      {/* 计划选择与操作 */}
-      <div style={{ ...CARD, gap: 10 }}>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <select
-            value={selectedPlanId ?? ''}
-            onChange={(event) => setSelectedPlanId(event.target.value || null)}
-            style={{ ...INPUT, minWidth: 240, flex: 1 }}
-            disabled={loading || plans.length === 0 || oneClick.isRunning}
+        <div className="head-actions">
+          <label className="select-field plan-picker">
+            <span>方案</span>
+            <select
+              value={selectedPlanId ?? ''}
+              onChange={(event) => setSelectedPlanId(event.target.value || null)}
+              disabled={plansQuery.isLoading || plans.length === 0 || oneClick.isRunning}
+            >
+              {plans.length === 0 && <option value="">暂无计划</option>}
+              {plans.map((summary) => (
+                <option key={summary.id} value={summary.id}>
+                  {summary.name}（{summary.item_count} 门 / {summary.total_credit} 分）
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className="btn outline"
+            onClick={handleDuplicate}
+            disabled={!plan || duplicatePlanMutation.isPending}
           >
-            {plans.length === 0 && <option value="">暂无计划</option>}
-            {plans.map((summary) => (
-              <option key={summary.id} value={summary.id}>
-                {summary.name}（{summary.item_count} 门 / {summary.total_credit} 分）
-              </option>
-            ))}
-          </select>
-          <button style={BUTTON_GHOST} onClick={startRename} disabled={!plan || renaming}>
-            重命名
-          </button>
-          <button style={BUTTON_GHOST} onClick={handleDuplicate} disabled={!plan || duplicatePlanMutation.isPending}>
             复制
           </button>
-          <button style={BUTTON_DANGER} onClick={handleDelete} disabled={!plan || deletePlanMutation.isPending}>
-            删除
-          </button>
-        </div>
-
-        {renaming && plan && (
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <input
-              value={renameValue}
-              onChange={(event) => setRenameValue(event.target.value)}
-              style={{ ...INPUT, flex: 1, minWidth: 200 }}
-              placeholder="新的计划名称"
-            />
-            <button style={BUTTON} onClick={handleRename} disabled={renamePlanMutation.isPending}>
-              保存名称
-            </button>
-            <button style={BUTTON_GHOST} onClick={() => setRenaming(false)}>
-              取消
-            </button>
-          </div>
-        )}
-
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          <input
-            value={newPlanName}
-            onChange={(event) => setNewPlanName(event.target.value)}
-            style={{ ...INPUT, flex: 1, minWidth: 200 }}
-            placeholder="新计划名称"
-          />
-          <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 13, color: '#555' }}>
-            <input
-              type="checkbox"
-              checked={newFromSchedule}
-              onChange={(event) => setNewFromSchedule(event.target.checked)}
-            />
-            用当前真实课表预置
-          </label>
-          <button style={BUTTON} onClick={handleCreatePlan} disabled={createPlanMutation.isPending}>
-            新建计划
-          </button>
-        </div>
-      </div>
-
-      {/* 课表 */}
-      <div style={CARD}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-          <h3 style={SECTION_TITLE}>模拟课表{plan ? ` · ${plan.name}` : ''}</h3>
-          <div style={{ ...MUTED, display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-            <span><span style={{ color: '#2e7d32' }}>■</span> 真实课表</span>
-            <span><span style={{ color: '#1a73e8' }}>■</span> 可选课程</span>
-            <span><span style={{ color: '#e8710a' }}>■</span> 手动</span>
-            <span><span style={{ color: '#c62828' }}>▢</span> 冲突</span>
-          </div>
-        </div>
-        {planQuery.isLoading && <div style={MUTED}>加载计划中...</div>}
-        {planQuery.error && (
-          <div style={{ color: '#c62828', fontSize: 13 }}>
-            {planQuery.error instanceof Error ? planQuery.error.message : '计划加载失败'}
-          </div>
-        )}
-        {plan && plan.items.length === 0 && (
-          <div style={{ padding: 32, textAlign: 'center', color: '#888', border: '1px dashed #ddd', borderRadius: 8 }}>
-            当前计划为空，从下方搜索课程加入，或新建一张计划。
-          </div>
-        )}
-        {plan && plan.items.length > 0 && (
-          <ScheduleGrid courses={plan.items} conflictKeys={conflictKeys} courseMeta={courseMeta} />
-        )}
-        {!plan && !planQuery.isLoading && plans.length === 0 && (
-          <div style={{ padding: 32, textAlign: 'center', color: '#888', border: '1px dashed #ddd', borderRadius: 8 }}>
-            还没有任何模拟课表，请在下方新建计划。
-          </div>
-        )}
-      </div>
-
-      {/* 一键选课 */}
-      <div style={CARD}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-          <div>
-            <h3 style={SECTION_TITLE}>一键选课</h3>
-            <div style={MUTED}>
-              真实提交教务系统，提交后不可回滚；只会提交预检通过的候选课程，已选与冲突/失败课程不会提交。
-            </div>
-          </div>
           <button
-            style={BUTTON}
+            type="button"
+            className="btn primary"
             onClick={handleOpenOneClick}
             disabled={!selectedPlanId || oneClick.isRunning || oneClick.preflightLoading}
           >
-            {oneClickButtonLabel}
+            {oneClick.isRunning ? '运行中…' : oneClick.preflightLoading ? '预检中…' : '一键选课'}
           </button>
         </div>
-        <div style={{ fontSize: 12, color: '#b26a00', lineHeight: 1.5 }}>
-          一键选课由你手动点击并二次确认后触发；AI 助手不会执行真实选课，也没有任何选课工具。
-        </div>
-        {oneClickDisabledReason && <div style={MUTED}>{oneClickDisabledReason}</div>}
-        {oneClick.preflightError && (
-          <div style={{ color: '#c62828', fontSize: 13 }}>预检失败：{oneClick.preflightError}</div>
-        )}
-
-        {(oneClick.isRunning || oneClick.finished) && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: 13, fontWeight: 600 }}>
-                进度 {oneClick.results.length} / {oneClickCandidates.length}
-              </span>
-              <span style={{ fontSize: 12, color: oneClick.isRunning ? '#1a73e8' : '#666' }}>
-                {oneClick.isRunning
-                  ? oneClick.cancelRequested
-                    ? '正在停止后续提交…'
-                    : '逐门提交中'
-                  : '已结束'}
-              </span>
-              {oneClick.isRunning && (
-                <button
-                  style={BUTTON_DANGER}
-                  onClick={oneClick.cancel}
-                  disabled={oneClick.cancelRequested}
-                >
-                  取消后续提交
-                </button>
-              )}
-            </div>
-
-            {oneClick.isRunning && oneClick.currentItem && (
-              <div style={{ fontSize: 13 }}>
-                当前课程：{courseLabel(oneClick.currentItem)}
-              </div>
-            )}
-
-            {oneClick.networkError && (
-              <div style={{
-                padding: '8px 12px',
-                borderRadius: 6,
-                background: '#fff8e1',
-                color: '#7b5e00',
-                fontSize: 12,
-              }}>
-                网络异常，已停止后续提交；已完成的提交结果已保留。
-              </div>
-            )}
-
-            {oneClick.results.length > 0 && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 3, maxHeight: 220, overflowY: 'auto' }}>
-                {oneClick.results.map((result) => (
-                  <div key={`${result.course_code}/${result.seq_code}`} style={{ fontSize: 12, lineHeight: 1.5 }}>
-                    <span style={{
-                      color: result.status === 'success' ? '#2e7d32' : '#c62828',
-                      fontWeight: 600,
-                    }}>
-                      {result.status === 'success' ? '成功' : '失败'}
-                    </span>{' '}
-                    <span>{courseLabel(result)}</span>
-                    <span style={{ ...MUTED, marginLeft: 6 }}>{result.message}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {oneClick.finished && !oneClick.isRunning && (
-              <>
-                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                  <OneClickList title="成功" tone="#2e7d32" entries={successEntries} empty="没有成功记录" />
-                  <OneClickList title="失败" tone="#c62828" entries={failedEntries} empty="没有失败记录" />
-                  <OneClickList title="跳过" tone="#666" entries={skippedEntries} empty="没有跳过课程" />
-                </div>
-                {failedEntries.length > 0 && (
-                  <div style={MUTED}>
-                    失败或冲突的课程不会自动重试，请前往课程列表页手动处理。
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        )}
       </div>
 
-      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-        {/* 课程项 + 搜索 */}
-        <div style={{ ...CARD, flex: '1 1 480px', minWidth: 320 }}>
-          <h3 style={SECTION_TITLE}>课程项</h3>
-          {plan && plan.items.length === 0 && <div style={MUTED}>暂无课程。</div>}
-          {plan && plan.items.map((item) => (
-            <div
-              key={`${item.course_code}/${item.seq_code}`}
-              style={{
-                display: 'flex',
-                gap: 10,
-                alignItems: 'flex-start',
-                padding: '8px 0',
-                borderBottom: '1px solid #f0f0f0',
-                flexWrap: 'wrap',
-              }}
-            >
-              <div style={{ flex: '1 1 240px', minWidth: 200 }}>
-                <div style={{ fontWeight: 600, fontSize: 14 }}>
-                  {item.name || item.course_code}
-                  <span style={{ marginLeft: 6, fontSize: 11, color: '#666', background: SOURCE_COLORS[item.source], borderRadius: 3, padding: '1px 5px' }}>
-                    {SOURCE_LABELS[item.source]}
-                  </span>
-                  {item.weeks.length === 0 && (
-                    <span style={{ marginLeft: 6, fontSize: 11, color: '#c62828' }}>周次未解析</span>
-                  )}
-                  {!item.selectable && (
-                    <span style={{ marginLeft: 6, fontSize: 11, color: '#fff', background: '#c62828', borderRadius: 3, padding: '1px 5px' }}>
-                      不可选
-                    </span>
-                  )}
-                  {item.forced && (
-                    <span style={{ marginLeft: 6, fontSize: 11, color: '#fff', background: '#6a1b9a', borderRadius: 3, padding: '1px 5px' }}>
-                      强制
-                    </span>
-                  )}
-                </div>
-                <div style={MUTED}>
-                  {item.teachers.length > 0 ? item.teachers.join('、') : '教师未知'} · {formatSlots(item)}
-                </div>
-                {item.select_reasons.length > 0 && (
-                  <div style={{ fontSize: 11, color: '#b26a00', lineHeight: 1.4 }}>
-                    {item.select_reasons.join('；')}
-                  </div>
-                )}
-                <div style={MUTED}>
-                  {item.campus} {item.classroom} · 学分 {item.credit} · 余量 {remainingText(item)}
-                </div>
-              </div>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: '#555' }}>
-                <input
-                  type="checkbox"
-                  checked={item.locked}
-                  onChange={() => handleToggleItem(item, 'locked')}
-                  disabled={patchItemMutation.isPending}
-                />
-                锁定
-              </label>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: '#555' }}>
-                <input
-                  type="checkbox"
-                  checked={item.required}
-                  onChange={() => handleToggleItem(item, 'required')}
-                  disabled={patchItemMutation.isPending}
-                />
-                必选
-              </label>
-              <label
-                style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: '#555' }}
-                title="预制课程：新建计划时默认带入真实课表中的必修课，可手动取消"
-              >
-                <input
-                  type="checkbox"
-                  checked={item.prefab}
-                  onChange={() => handleToggleItem(item, 'prefab')}
-                  disabled={patchItemMutation.isPending}
-                />
-                预制
-              </label>
-              {item.forced && (
-                <button
-                  style={BUTTON_GHOST}
-                  onClick={() => handleToggleItem(item, 'forced')}
-                  disabled={patchItemMutation.isPending}
-                  title="取消强制加入，恢复按当前设置评估资格"
-                >
-                  取消强制
-                </button>
-              )}
-              <button
-                style={BUTTON_DANGER}
-                onClick={() => handleRemoveItem(item)}
-                disabled={removeItemMutation.isPending}
-              >
-                移除
-              </button>
-            </div>
-          ))}
+      {message && <div className={`plan-message ${message.kind}`}>{message.text}</div>}
 
-          <div style={{ borderTop: '1px solid #eee', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <h4 style={{ margin: 0, fontSize: 14 }}>搜索课程加入当前计划</h4>
-            <input
-              value={keyword}
-              onChange={(event) => setKeyword(event.target.value)}
-              style={INPUT}
-              placeholder="课程名 / 课程号 / 教师（至少 2 个字符）"
-            />
-            {searchTerm.length < 2 && <div style={MUTED}>输入至少 2 个字符开始搜索。</div>}
-            {searchTerm.length >= 2 && searchQuery.isFetching && <div style={MUTED}>搜索中...</div>}
-            {searchTerm.length >= 2 && searchQuery.error && (
-              <div style={{ color: '#c62828', fontSize: 12 }}>
-                {searchQuery.error instanceof Error ? searchQuery.error.message : '课程搜索失败'}
-              </div>
-            )}
-            {searchTerm.length >= 2 && !searchQuery.isFetching && searchResults.length === 0 && (
-              <div style={MUTED}>没有匹配的课程（可能需要先登录教务或同步课程目录）。</div>
-            )}
-            {searchResults.slice(0, 10).map((course) => (
-              <div
-                key={`${course.course_code}/${course.seq_code}`}
-                style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '6px 0', borderBottom: '1px solid #f5f5f5', flexWrap: 'wrap' }}
-              >
-                <div style={{ flex: 1, minWidth: 200 }}>
-                  <div style={{ fontSize: 13, fontWeight: 600 }}>{course.name}</div>
-                  <div style={MUTED}>
-                    {course.course_code}/{course.seq_code} · {course.teachers.join('、') || '教师未知'} · 余量 {course.remaining}/{course.capacity}
-                  </div>
-                </div>
-                <button
-                  style={BUTTON_GHOST}
-                  onClick={() => handleAddCourse(course)}
-                  disabled={!selectedPlanId || addItemMutation.isPending}
-                >
-                  加入
-                </button>
-              </div>
-            ))}
-          </div>
+      <div className="summary-strip">
+        <div><span>课程</span><strong>{plan ? plan.items.length : '—'}</strong></div>
+        <div><span>学分</span><strong>{totalCredits ?? '—'}</strong></div>
+        <div>
+          <span>冲突</span>
+          <strong className={conflictCount ? 'danger-text' : undefined}>
+            {conflictCount === null ? '—' : `${conflictCount} 处`}
+          </strong>
         </div>
-
-        {/* 设置面板 */}
-        <div style={{ ...CARD, flex: '1 1 300px', minWidth: 280 }}>
-          <h3 style={SECTION_TITLE}>分析设置</h3>
-          <div style={MUTED}>
-            仅保留 12 节作息与换校区用时；专业、年级与偏好请在侧边栏「基本要求」中填写。
-            保存后分析按新参数重算。
-          </div>
-          {!settingsDraft && !settingsQuery.error && <div style={MUTED}>加载设置中...</div>}
-          {settingsQuery.error && (
-            <div style={{ color: '#c62828', fontSize: 13 }}>
-              {settingsQuery.error instanceof Error ? settingsQuery.error.message : '设置加载失败'}
-            </div>
-          )}
-          {settingsDraft && (
-            <>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: '#555', maxWidth: 180 }}>
-                换校区用时（分钟）
-                <input
-                  type="number"
-                  min={0}
-                  value={settingsDraft.campus_transfer_minutes}
-                  onChange={(event) => {
-                    const value = asNumber(event.target.value)
-                    setSettingsDirty(true)
-                    setSettingsDraft({ ...settingsDraft, campus_transfer_minutes: value })
-                  }}
-                  style={INPUT}
-                />
-              </label>
-
-              <h4 style={{ margin: '4px 0 0', fontSize: 14 }}>12 节作息</h4>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                {settingsDraft.periods.map((period, index) => (
-                  <div key={period.period} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-                    <span style={{ width: 44, color: '#666' }}>{period.period} 节</span>
-                    <input
-                      type="time"
-                      value={period.start}
-                      onChange={(event) => updatePeriod(index, 'start', event.target.value)}
-                      style={{ ...INPUT, flex: 1 }}
-                    />
-                    <span style={{ color: '#999' }}>—</span>
-                    <input
-                      type="time"
-                      value={period.end}
-                      onChange={(event) => updatePeriod(index, 'end', event.target.value)}
-                      style={{ ...INPUT, flex: 1 }}
-                    />
-                  </div>
-                ))}
-              </div>
-
-              <div style={MUTED}>
-                学期周数：{analysis ? `${analysis.weeks.length} 周` : '—'}（由课程周次自动推导，无法解析的课程按全学期计入）
-              </div>
-
-              <button style={BUTTON} onClick={handleSaveSettings} disabled={updateSettingsMutation.isPending}>
-                保存设置
-              </button>
-            </>
-          )}
+        <div><span>自由日</span><strong>{freeDays === null ? '—' : `${freeDays} 天`}</strong></div>
+        <div>
+          <span>压力指数</span>
+          <strong>{stressIndex === null ? '—' : <>{stressIndex} <em>/100</em></>}</strong>
         </div>
       </div>
 
-      {/* 版本历史 */}
-      <div style={CARD}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-          <h3 style={SECTION_TITLE}>版本历史</h3>
-          <span style={MUTED}>每次计划变更自动生成版本，最多保留最近 50 版；回滚也会生成新版本。</span>
-        </div>
-        {!selectedPlanId && <div style={MUTED}>选择计划后显示版本历史。</div>}
-        {selectedPlanId && versionsQuery.isLoading && <div style={MUTED}>加载版本历史中...</div>}
-        {versionsQuery.error && (
-          <div style={{ color: '#c62828', fontSize: 13 }}>
-            {versionsQuery.error instanceof Error ? versionsQuery.error.message : '版本历史加载失败'}
-          </div>
-        )}
-        {selectedPlanId && !versionsQuery.isLoading && !versionsQuery.error && versions.length === 0 && (
-          <div style={MUTED}>暂无版本记录。</div>
-        )}
-        {versions.length > 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 2, maxHeight: 320, overflowY: 'auto' }}>
-            {versions.map((version) => (
-              <div
-                key={version.version_id}
-                style={{
-                  display: 'flex',
-                  gap: 10,
-                  alignItems: 'center',
-                  flexWrap: 'wrap',
-                  padding: '7px 0',
-                  borderBottom: '1px solid #f2f2f2',
-                  fontSize: 12,
-                }}
-              >
-                <span style={{
-                  fontSize: 11,
-                  borderRadius: 3,
-                  padding: '1px 6px',
-                  background: version.source === 'ai' ? '#ede7f6' : '#e3f2fd',
-                  color: version.source === 'ai' ? '#5e35b1' : '#0d47a1',
-                }}>
-                  {version.source === 'ai' ? 'AI' : '手动'}
-                </span>
-                <span style={{ color: '#333' }}>{new Date(version.created_at).toLocaleString()}</span>
-                <span style={{ ...MUTED, flex: 1, minWidth: 120 }}>{version.label || '计划变更'}</span>
-                <span style={MUTED}>{version.item_count} 门 / {version.total_credit} 分</span>
-                <button
-                  style={BUTTON_GHOST}
-                  onClick={() => handleRestoreVersion(version)}
-                  disabled={restoreVersionMutation.isPending}
-                >
-                  回滚
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* 分析数据 */}
-      <div style={CARD}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-          <h3 style={SECTION_TITLE}>数据分析</h3>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 11, color: '#7b5e00', background: '#fff8e1', borderRadius: 4, padding: '3px 8px' }}>
-              余量估算：选中概率 = 剩余 / 容量，非真实中签率
-            </span>
-            <span style={{ fontSize: 11, color: '#1a4d8f', background: '#e3f2fd', borderRadius: 4, padding: '3px 8px' }}>
-              自定义模型：压力与满课为可解释的自定义口径
-            </span>
-          </div>
-        </div>
-
-        {!selectedPlanId && <div style={MUTED}>选择计划后显示分析结果。</div>}
-        {selectedPlanId && analysisQuery.isLoading && <div style={MUTED}>分析计算中...</div>}
-        {analysisQuery.error && (
-          <div style={{ color: '#c62828', fontSize: 13 }}>
-            {analysisQuery.error instanceof Error ? analysisQuery.error.message : '分析失败'}
-          </div>
-        )}
-
-        {analysis && (
-          <>
-            <div style={MUTED}>
-              迭代 {analysis.iterations} 次 · 生成于 {new Date(analysis.generated_at).toLocaleString()} · 冲突 {analysis.conflicts.length} 处
-            </div>
-
-            {analysis.notes.length > 0 && (
-              <div style={{ background: '#fff8e1', border: '1px solid #ffe082', borderRadius: 6, padding: '8px 12px' }}>
-                <div style={{ fontSize: 12, fontWeight: 600, color: '#7b5e00', marginBottom: 4 }}>降级与数据说明</div>
-                <ul style={{ margin: 0, paddingLeft: 18, color: '#7b5e00', fontSize: 12 }}>
-                  {analysis.notes.map((note) => <li key={note}>{note}</li>)}
-                </ul>
-              </div>
-            )}
-
-            {analysis.items.length > 0 && (
+      <div className="plan-layout">
+        <div className="plan-main">
+          <section className="card">
+            <div className="card-head">
               <div>
-                <h4 style={{ margin: '4px 0 8px', fontSize: 14 }}>逐门资格与选中概率（余量估算）</h4>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  {analysis.items.map((item) => (
-                    <div
+                <h2>课表预览</h2>
+                <p className="card-sub">
+                  {conflictCount
+                    ? `存在 ${conflictCount} 处时间冲突`
+                    : '当前方案没有时间冲突'}
+                </p>
+              </div>
+              <div className="legend">
+                <span><i className="dot blue" />可选课程</span>
+                <span><i className="dot green" />真实课表</span>
+                <span><i className="dot amber" />手动</span>
+                <span><i className="dot red" />冲突</span>
+              </div>
+            </div>
+            {planQuery.isLoading && <div className="empty-state">加载计划中…</div>}
+            {planQuery.error && (
+              <div className="plan-message error">
+                {planQuery.error instanceof Error ? planQuery.error.message : '计划加载失败'}
+              </div>
+            )}
+            {plan && plan.items.length === 0 && (
+              <div className="empty-state">当前计划为空，从右侧搜索课程加入，或新建一张计划。</div>
+            )}
+            {plan && plan.items.length > 0 && (
+              <ScheduleGrid
+                courses={plan.items}
+                conflictKeys={conflictKeys}
+                courseMeta={courseMeta}
+                onCourseClick={handleGridClick}
+              />
+            )}
+            {!plan && !planQuery.isLoading && plans.length === 0 && (
+              <div className="empty-state">还没有任何模拟课表，请在右侧新建计划。</div>
+            )}
+          </section>
+
+          <section className="card stats-card">
+            <PlanStatsChart
+              planId={selectedPlanId}
+              emptyPlan={Boolean(plan && plan.items.length === 0)}
+              data={seriesQuery.data}
+              loading={seriesQuery.isLoading || (seriesQuery.isFetching && !seriesQuery.data)}
+              error={seriesQuery.error}
+            />
+          </section>
+
+          <details className="card course-details">
+            <summary>
+              <div>
+                <h2>每节课详情</h2>
+                <p className="card-sub">
+                  {plan ? `${plan.items.length} 门课程` : '暂无课程'}
+                  {conflictCount !== null ? ` · ${conflictCount} 处冲突` : ''}
+                  · 余量与时间冲突是硬性条件
+                </p>
+              </div>
+              <span className="summary-hint">展开查看</span>
+            </summary>
+            {plan && plan.items.length === 0 && <div className="empty-state">暂无课程。</div>}
+            {plan && plan.items.length > 0 && (
+              <ul className="course-detail-list">
+                {plan.items.map((item) => {
+                  const itemConflict = conflictKeys.has(`${item.course_code}/${item.seq_code}`)
+                  const status = itemConflict
+                    ? { label: '冲突', className: 'danger' }
+                    : item.forced
+                      ? { label: '强制', className: '' }
+                      : !item.selectable
+                        ? { label: '不可选', className: 'danger' }
+                        : item.locked
+                          ? { label: '锁定', className: 'warning' }
+                          : item.required
+                            ? { label: '必选', className: 'success' }
+                            : { label: SOURCE_LABELS[item.source], className: SOURCE_TONE[item.source] }
+                  return (
+                    <li
+                      className="course-detail-item"
                       key={`${item.course_code}/${item.seq_code}`}
-                      style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap', fontSize: 12 }}
+                      onClick={() => setDetailCourse(item)}
                     >
-                      <span style={{ fontWeight: 600 }}>{item.name || item.course_code}</span>
-                      <span style={{ color: '#666' }}>{Math.round(item.probability * 100)}%</span>
-                      {!item.selectable && (
-                        <span style={{ color: '#fff', background: '#c62828', borderRadius: 3, padding: '0 5px' }}>不可选</span>
-                      )}
-                      {item.forced && (
-                        <span style={{ color: '#fff', background: '#6a1b9a', borderRadius: 3, padding: '0 5px' }}>强制</span>
-                      )}
-                      {item.reasons.length > 0 && (
-                        <span style={{ color: '#b26a00' }}>{item.reasons.join('；')}</span>
-                      )}
+                      <div className="cd-name">
+                        {item.name || item.course_code}
+                        <span>
+                          {item.teachers.length > 0 ? item.teachers.join('、') : '教师未知'}
+                          {' · '}
+                          {item.credit} 学分 · 余量 {remainingText(item)}
+                        </span>
+                        <span className="cd-tags">
+                          <em className={`tag ${status.className}`}>{status.label}</em>
+                          {item.prefab && <em className="tag">预制</em>}
+                          {item.weeks.length === 0 && <em className="tag danger">周次未解析</em>}
+                        </span>
+                      </div>
+                      <div className="cd-times">{formatSlots(item)}</div>
+                      <div className="cd-place">
+                        {[item.campus, item.classroom].filter(Boolean).join(' ') || '地点待定'}
+                      </div>
+                      <span className={`cd-tag tag ${status.className}`}>{status.label}</span>
+                      <div className="cd-actions" onClick={(event) => event.stopPropagation()}>
+                        <label className="switch">
+                          <input
+                            type="checkbox"
+                            checked={item.locked}
+                            onChange={() => handleToggleItem(item, 'locked')}
+                            disabled={patchItemMutation.isPending}
+                          />
+                          锁定
+                        </label>
+                        <label className="switch">
+                          <input
+                            type="checkbox"
+                            checked={item.required}
+                            onChange={() => handleToggleItem(item, 'required')}
+                            disabled={patchItemMutation.isPending}
+                          />
+                          必选
+                        </label>
+                        <label className="switch" title="预制课程：新建计划时默认带入真实课表中的必修课">
+                          <input
+                            type="checkbox"
+                            checked={item.prefab}
+                            onChange={() => handleToggleItem(item, 'prefab')}
+                            disabled={patchItemMutation.isPending}
+                          />
+                          预制
+                        </label>
+                        {item.forced && (
+                          <button
+                            type="button"
+                            className="text-btn"
+                            onClick={() => handleToggleItem(item, 'forced')}
+                            disabled={patchItemMutation.isPending}
+                          >
+                            取消强制
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn ghost danger sm"
+                          onClick={() => handleRemoveItem(item)}
+                          disabled={removeItemMutation.isPending}
+                        >
+                          移除
+                        </button>
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </details>
+        </div>
+
+        <aside className="plan-side">
+          <section className="card">
+            <div className="card-head">
+              <div>
+                <h2>计划管理</h2>
+                <p className="card-sub">新建、重命名或删除模拟方案</p>
+              </div>
+            </div>
+            <div className="form-row">
+              <input
+                className="input"
+                value={newPlanName}
+                onChange={(event) => setNewPlanName(event.target.value)}
+                placeholder="新计划名称"
+              />
+              <label className="switch">
+                <input
+                  type="checkbox"
+                  checked={newFromSchedule}
+                  onChange={(event) => setNewFromSchedule(event.target.checked)}
+                />
+                用当前真实课表预置
+              </label>
+              <button
+                type="button"
+                className="btn primary sm"
+                onClick={handleCreatePlan}
+                disabled={createPlanMutation.isPending}
+              >
+                新建计划
+              </button>
+            </div>
+            {renaming && plan ? (
+              <div className="form-row plan-rename-row">
+                <input
+                  className="input"
+                  value={renameValue}
+                  onChange={(event) => setRenameValue(event.target.value)}
+                  placeholder="新的计划名称"
+                />
+                <button
+                  type="button"
+                  className="btn primary sm"
+                  onClick={handleRename}
+                  disabled={renamePlanMutation.isPending}
+                >
+                  保存名称
+                </button>
+                <button type="button" className="btn ghost sm" onClick={() => setRenaming(false)}>
+                  取消
+                </button>
+              </div>
+            ) : (
+              <div className="form-actions plan-manage-actions">
+                <button
+                  type="button"
+                  className="btn outline sm"
+                  onClick={startRename}
+                  disabled={!plan || renaming}
+                >
+                  重命名
+                </button>
+                <button
+                  type="button"
+                  className="btn ghost danger sm"
+                  onClick={handleDelete}
+                  disabled={!plan || deletePlanMutation.isPending}
+                >
+                  删除
+                </button>
+              </div>
+            )}
+          </section>
+
+          <section className="card">
+            <div className="card-head">
+              <div>
+                <h2>添加课程</h2>
+                <p className="card-sub">从课程目录加入当前方案</p>
+              </div>
+            </div>
+            <label className="searchbar small">
+              <svg viewBox="0 0 24 24" className="icon" aria-hidden="true">
+                <circle cx="10.5" cy="10.5" r="6.5" />
+                <path d="M15.5 15.5L21 21" />
+              </svg>
+              <input
+                type="search"
+                value={keyword}
+                onChange={(event) => setKeyword(event.target.value)}
+                placeholder="课程名 / 课程号 / 教师，至少 2 个字"
+              />
+            </label>
+            <div className="plan-results">
+              {searchTerm.length < 2 && <div className="hint">输入至少 2 个字符开始搜索。</div>}
+              {searchTerm.length >= 2 && searchQuery.isFetching && (
+                <div className="hint">搜索中…</div>
+              )}
+              {searchTerm.length >= 2 && searchQuery.error && (
+                <div className="hint plan-error-text">
+                  {searchQuery.error instanceof Error ? searchQuery.error.message : '课程搜索失败'}
+                </div>
+              )}
+              {searchTerm.length >= 2 && !searchQuery.isFetching && searchResults.length === 0 && (
+                <div className="hint">没有匹配的课程（可能需要先登录教务或同步课程目录）。</div>
+              )}
+              {searchResults.slice(0, 10).map((course) => (
+                <div className="plan-result" key={`${course.course_code}/${course.seq_code}`}>
+                  <div>
+                    <div className="pr-name">{course.name}</div>
+                    <div className="pr-meta">
+                      {course.course_code}/{course.seq_code} ·{' '}
+                      {course.teachers.join('、') || '教师未知'} · 余量{' '}
+                      {course.remaining}/{course.capacity}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn tonal sm"
+                    onClick={() => handleAddCourse(course)}
+                    disabled={!selectedPlanId || addItemMutation.isPending}
+                  >
+                    加入
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="card">
+            <div className="card-head">
+              <div>
+                <h2>一键选课</h2>
+                <p className="card-sub">预检结果 · 真实提交需二次确认</p>
+              </div>
+              <span className="tag warning">真实提交</span>
+            </div>
+            <div className="oneclick-stats">
+              <div>
+                <strong>{oneClick.preflight ? oneClickCandidates.length : '—'}</strong>
+                <span>可提交</span>
+              </div>
+              <div>
+                <strong>{oneClick.preflight ? oneClickSkipped.length : '—'}</strong>
+                <span>已选跳过</span>
+              </div>
+              <div>
+                <strong>{oneClick.preflight ? oneClickFailed.length : '—'}</strong>
+                <span>冲突不提交</span>
+              </div>
+            </div>
+            {(oneClick.isRunning || oneClick.finished) && (
+              <div className="progress"><i style={{ width: `${oneClickProgress}%` }} /></div>
+            )}
+            <p className="note">
+              逐门提交，间隔随机 3–8 秒；遇验证码会暂停等待输入。可随时取消后续提交，已提交结果不可回滚。
+            </p>
+            <button
+              type="button"
+              className="btn primary block"
+              onClick={handleOpenOneClick}
+              disabled={!selectedPlanId || oneClick.isRunning || oneClick.preflightLoading}
+            >
+              {oneClickButtonLabel}
+            </button>
+            {oneClickDisabledReason && <p className="note">{oneClickDisabledReason}</p>}
+            {oneClick.preflightError && (
+              <div className="callout danger">预检失败：{oneClick.preflightError}</div>
+            )}
+
+            {(oneClick.isRunning || oneClick.finished) && (
+              <div className="oneclick-progress">
+                <div className="oneclick-progress-meta">
+                  <strong>进度 {oneClick.results.length} / {oneClickCandidates.length}</strong>
+                  <span>
+                    {oneClick.isRunning
+                      ? oneClick.cancelRequested
+                        ? '正在停止后续提交…'
+                        : '逐门提交中'
+                      : '已结束'}
+                  </span>
+                  {oneClick.isRunning && (
+                    <button
+                      type="button"
+                      className="text-btn danger-text"
+                      onClick={oneClick.cancel}
+                      disabled={oneClick.cancelRequested}
+                    >
+                      取消后续提交
+                    </button>
+                  )}
+                </div>
+                {oneClick.isRunning && oneClick.currentItem && (
+                  <p className="note">当前课程：{courseLabel(oneClick.currentItem)}</p>
+                )}
+                {oneClick.networkError && (
+                  <div className="callout warning">
+                    网络异常，已停止后续提交；已完成的提交结果已保留。
+                  </div>
+                )}
+                {oneClick.results.length > 0 && (
+                  <div className="oneclick-result-list">
+                    {oneClick.results.map((result) => (
+                      <div className="oneclick-result" key={`${result.course_code}/${result.seq_code}`}>
+                        <span className={result.status === 'success' ? 'success-text' : 'danger-text'}>
+                          {result.status === 'success' ? '成功' : '失败'}
+                        </span>
+                        <span>{courseLabel(result)}</span>
+                        <span className="muted">{result.message}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {oneClick.finished && !oneClick.isRunning && (
+                  <>
+                    <div className="oneclick-lists">
+                      <OneClickList title="成功" tone="success" entries={successEntries} empty="没有成功记录" />
+                      <OneClickList title="失败" tone="danger" entries={failedEntries} empty="没有失败记录" />
+                      <OneClickList title="跳过" tone="muted" entries={skippedEntries} empty="没有跳过课程" />
+                    </div>
+                    {failedEntries.length > 0 && (
+                      <p className="note">失败或冲突的课程不会自动重试，请前往课程列表页手动处理。</p>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </section>
+
+          <section className="card">
+            <div className="card-head">
+              <div>
+                <h2>当前作息</h2>
+                <p className="card-sub">只读展示；编辑请前往设置页</p>
+              </div>
+            </div>
+            {settingsQuery.isLoading && <div className="empty-state">加载设置中…</div>}
+            {settingsQuery.error && (
+              <div className="plan-message error">
+                {settingsQuery.error instanceof Error ? settingsQuery.error.message : '设置加载失败'}
+              </div>
+            )}
+            {settings && (
+              <>
+                <div className="readonly-row">
+                  <span>换校区用时</span>
+                  <strong>{settings.campus_transfer_minutes} 分钟</strong>
+                </div>
+                <div className="period-readonly">
+                  {settings.periods.map((period) => (
+                    <div key={period.period}>
+                      <span>第 {period.period} 节</span>
+                      <strong>{period.start}–{period.end}</strong>
                     </div>
                   ))}
                 </div>
+                <p className="note">
+                  学期周数：{analysis ? `${analysis.weeks.length} 周` : '—'}（由课程周次自动推导，无法解析的课程按全学期计入）
+                </p>
+                <Link className="btn outline sm" to="/settings">前往设置修改</Link>
+              </>
+            )}
+          </section>
+
+          <section className="card">
+            <div className="card-head">
+              <div>
+                <h2>版本历史</h2>
+                <p className="card-sub">每次变更自动留档，回滚也会生成新版本</p>
+              </div>
+            </div>
+            {!selectedPlanId && <div className="empty-state">选择计划后显示版本历史。</div>}
+            {selectedPlanId && versionsQuery.isLoading && <div className="empty-state">加载版本历史中…</div>}
+            {versionsQuery.error && (
+              <div className="plan-message error">
+                {versionsQuery.error instanceof Error ? versionsQuery.error.message : '版本历史加载失败'}
               </div>
             )}
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10 }}>
-              {analysis.days.map((day) => <DayCard key={day.weekday} day={day} />)}
-            </div>
-
-            <div>
-              <h4 style={{ margin: '4px 0 8px', fontSize: 14 }}>周次压力折线</h4>
-              <WeekStressChart weeks={analysis.weeks} />
-            </div>
-          </>
-        )}
+            {selectedPlanId && !versionsQuery.isLoading && !versionsQuery.error && versions.length === 0 && (
+              <div className="empty-state">暂无版本记录。</div>
+            )}
+            {versions.length > 0 && (
+              <ul className="version-list">
+                {versions.map((version) => (
+                  <li key={version.version_id}>
+                    <div>
+                      <strong>{version.label || '计划变更'}</strong>
+                      <span>
+                        {version.source === 'ai' ? 'AI' : '手动'} ·{' '}
+                        {new Date(version.created_at).toLocaleString()} · {version.item_count} 门 /{' '}
+                        {version.total_credit} 分
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="text-btn"
+                      onClick={() => handleRestoreVersion(version)}
+                      disabled={restoreVersionMutation.isPending}
+                    >
+                      回滚
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </aside>
       </div>
 
-      {/* 一键选课二次确认 */}
+      <CourseDetailDrawer
+        course={detailCourse}
+        open={Boolean(detailCourse)}
+        onClose={() => setDetailCourse(null)}
+        isConflict={detailConflict}
+        readOnly
+      />
+
       {oneClickConfirmOpen && oneClick.preflight && (
-        <div style={OVERLAY}>
-          <div style={{ ...DIALOG, maxWidth: 640 }}>
-            <h3 style={{ margin: 0, fontSize: 18 }}>确认一键选课</h3>
-            <div style={{
-              padding: '8px 12px',
-              borderRadius: 6,
-              background: '#fdecea',
-              color: '#c62828',
-              fontSize: 13,
-              lineHeight: 1.6,
-            }}>
-              ⚠️ 这是真实提交教务系统的选课操作，提交后不可回滚。请确认当前处于选课阶段、课程与时间无误。
+        <>
+          <div
+            className="modal-scrim open"
+            onClick={() => setOneClickConfirmOpen(false)}
+            aria-hidden="true"
+          />
+          <div className="modal open" role="dialog" aria-modal="true" aria-label="确认一键选课">
+            <div className="modal-head">
+              <div>
+                <p className="overline">真实提交教务系统</p>
+                <h2>确认一键选课</h2>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setOneClickConfirmOpen(false)}
+                aria-label="关闭"
+              >
+                <svg viewBox="0 0 24 24" className="icon" aria-hidden="true">
+                  <path d="M6 6l12 12M18 6L6 18" />
+                </svg>
+              </button>
             </div>
-            <div style={{ fontSize: 13, lineHeight: 1.6 }}>
-              本次只会提交 <b>{oneClickCandidates.length}</b> 门候选课程；
-              已在真实课表中的 <b>{oneClickSkipped.length}</b> 门会跳过；
-              预检失败的 <b>{oneClickFailed.length}</b> 门不会提交。
+            <div className="modal-body">
+              <div className="callout danger">
+                ⚠️ 这是真实提交教务系统的选课操作，提交后不可回滚。请确认当前处于选课阶段、课程与时间无误。
+              </div>
+              <p className="note">
+                本次只会提交 <b>{oneClickCandidates.length}</b> 门候选课程；
+                已在真实课表中的 <b>{oneClickSkipped.length}</b> 门会跳过；
+                预检失败的 <b>{oneClickFailed.length}</b> 门不会提交。
+              </p>
+              <div className="oneclick-lists">
+                <OneClickList
+                  title="候选（将提交）"
+                  tone="success"
+                  entries={candidateEntries}
+                  empty="没有可提交的候选课程"
+                />
+                <OneClickList
+                  title="跳过（已在课表）"
+                  tone="muted"
+                  entries={skippedEntries}
+                  empty="没有被跳过的课程"
+                />
+                <OneClickList
+                  title="失败（不提交）"
+                  tone="danger"
+                  entries={preflightFailedEntries}
+                  empty="没有预检失败的课程"
+                />
+              </div>
+              <p className="note">
+                提交将逐门进行，每门之间随机等待 3 至 8 秒；遇到验证码会暂停等待你输入。
+                可随时取消后续提交，但已提交的结果不可回滚。
+              </p>
             </div>
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-              <OneClickList
-                title="候选（将提交）"
-                tone="#1a73e8"
-                entries={candidateEntries}
-                empty="没有可提交的候选课程"
-              />
-              <OneClickList
-                title="跳过（已在课表）"
-                tone="#666"
-                entries={skippedEntries}
-                empty="没有被跳过的课程"
-              />
-              <OneClickList
-                title="失败（不提交）"
-                tone="#c62828"
-                entries={preflightFailedEntries}
-                empty="没有预检失败的课程"
-              />
-            </div>
-            <div style={MUTED}>
-              提交将逐门进行，每门之间随机等待 3 至 8 秒；遇到验证码会暂停等待你输入。
-              可随时取消后续提交，但已提交的结果不可回滚。
-            </div>
-            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-              <button style={BUTTON_GHOST} onClick={() => setOneClickConfirmOpen(false)}>
+            <div className="modal-foot">
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={() => setOneClickConfirmOpen(false)}
+              >
                 取消
               </button>
               <button
-                style={BUTTON}
+                type="button"
+                className="btn primary"
                 onClick={handleConfirmOneClick}
                 disabled={oneClickCandidates.length === 0}
               >
@@ -1317,36 +1563,46 @@ export default function PlansPage() {
               </button>
             </div>
           </div>
-        </div>
+        </>
       )}
 
-      {/* 一键选课验证码 */}
       {oneClick.captcha && (
-        <div style={OVERLAY}>
-          <div style={{ ...DIALOG, maxWidth: 460, minWidth: 340 }}>
-            <h3 style={{ margin: 0, fontSize: 18 }}>🔒 一键选课 — 需要验证码</h3>
-            <p style={{ margin: 0, fontSize: 13, color: '#666', lineHeight: 1.5 }}>
-              「{courseLabel(oneClick.captcha.item)}」需要验证码。提交后只重试这一门，
-              成功后继续剩余课程；取消则停止后续提交。
-            </p>
-            <div>
+        <>
+          <div className="modal-scrim open" aria-hidden="true" />
+          <div className="modal open compact" role="dialog" aria-modal="true" aria-label="一键选课验证码">
+            <div className="modal-head">
+              <div>
+                <p className="overline">需要验证码</p>
+                <h2>一键选课暂停</h2>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={oneClick.cancelCaptcha}
+                aria-label="关闭"
+              >
+                <svg viewBox="0 0 24 24" className="icon" aria-hidden="true">
+                  <path d="M6 6l12 12M18 6L6 18" />
+                </svg>
+              </button>
+            </div>
+            <div className="modal-body">
+              <p className="note">
+                「{courseLabel(oneClick.captcha.item)}」需要验证码。提交后只重试这一门，
+                成功后继续剩余课程；取消则停止后续提交。
+              </p>
               {oneClick.captchaLoading ? (
-                <div style={{ fontSize: 12, color: '#888', marginBottom: 12 }}>正在加载验证码…</div>
+                <div className="note">正在加载验证码…</div>
               ) : oneClick.captcha.image ? (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
-                  <img
-                    src={oneClick.captcha.image}
-                    alt="验证码"
-                    style={{ height: 36, borderRadius: 4, border: '1px solid #ddd' }}
-                  />
-                  <span style={{ fontSize: 11, color: '#999' }}>验证码错误时自动刷新</span>
+                <div className="captcha-preview">
+                  <img src={oneClick.captcha.image} alt="验证码" />
+                  <span className="muted">验证码错误时自动刷新</span>
                 </div>
               ) : (
-                <div style={{ fontSize: 12, color: '#c62828', marginBottom: 12 }}>
-                  验证码图片加载失败，请取消后重新开始。
-                </div>
+                <div className="callout danger">验证码图片加载失败，请取消后重新开始。</div>
               )}
               <input
+                className="input captcha-input"
                 value={captchaCode}
                 onChange={(event) => setCaptchaCode(event.target.value)}
                 onKeyDown={(event) => {
@@ -1356,48 +1612,31 @@ export default function PlansPage() {
                 disabled={oneClick.captchaSubmitting}
                 maxLength={6}
                 autoFocus
-                style={{
-                  width: '100%',
-                  padding: '10px 12px',
-                  border: '1px solid #ddd',
-                  borderRadius: 4,
-                  fontSize: 16,
-                  outline: 'none',
-                  boxSizing: 'border-box',
-                  letterSpacing: 4,
-                  textTransform: 'uppercase',
-                }}
               />
+              {oneClick.captchaError && <div className="callout danger">{oneClick.captchaError}</div>}
             </div>
-            {oneClick.captchaError && (
-              <div style={{
-                color: '#c62828',
-                fontSize: 13,
-                background: '#ffebee',
-                padding: '8px 12px',
-                borderRadius: 4,
-              }}>
-                ❌ {oneClick.captchaError}
-              </div>
-            )}
-            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+            <div className="modal-foot">
               <button
-                style={BUTTON_GHOST}
+                type="button"
+                className="btn ghost"
                 onClick={oneClick.cancelCaptcha}
                 disabled={oneClick.captchaSubmitting}
               >
                 取消并停止后续提交
               </button>
               <button
-                style={BUTTON}
+                type="button"
+                className="btn primary"
                 onClick={() => oneClick.submitCaptcha(captchaCode)}
-                disabled={oneClick.captchaSubmitting || oneClick.captchaLoading || !captchaCode.trim()}
+                disabled={
+                  oneClick.captchaSubmitting || oneClick.captchaLoading || !captchaCode.trim()
+                }
               >
                 {oneClick.captchaSubmitting ? '提交中…' : '提交验证码'}
               </button>
             </div>
           </div>
-        </div>
+        </>
       )}
     </div>
   )

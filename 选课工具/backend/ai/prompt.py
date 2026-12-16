@@ -11,6 +11,8 @@ AI 系统提示词构造（任务 007 s2）
   用户偏好部分，保留系统规则、固定约定与分隔标记。
 - 课表管理约定（候选课表 / 临时展示课表）以固定文本渲染，不随用户编辑
   额外注意事项而丢失；该区分只是使用约定，不做规则或代码层区分。
+- 固定写入评价库枚举说明（评分/点名/给分/考核）、无硬阈值原则，以及数据未
+  导入时引导用户到设置页；段落保持简短，受总长度上限约束。
 - 「仅余量与时间冲突是硬事实，工具给出的不可选提示不一定准确」固定写入，
   AI 可自行判断是否 force 并说明理由。
 """
@@ -45,6 +47,17 @@ _FIXED_RULES = (
     "- 工具返回的「不可选」及其原因是启发式提示，不一定准确；"
     "若你依据课程信息判断可以加入，可自行决定是否使用 force，并向用户说明理由。\n"
     "- 你只能操作模拟课表，绝不能执行真实选课、退课或抢课。"
+)
+
+_RATING_GUIDE = (
+    "【评价库说明】\n"
+    "- rate 为 1–5 分；check_probability 是点名频率：10 几乎不 / 20 偶尔 / "
+    "80 经常 / 90 总是。\n"
+    "- score 是给分档位：10 最低、50 最高；exam_method 是考核方式："
+    "10 开卷 / 20 闭卷 / 30 论文 / 40 其他。\n"
+    "- 用户对给分或考勤的偏好由你结合分布与评价正文自行判断，"
+    "不存在固定阈值。\n"
+    "- 评价数据未导入或未启用时，明确告知用户可在设置页导入并启用。"
 )
 
 _SCHEDULE_CONVENTION = (
@@ -170,7 +183,9 @@ def build_system_prompt(
     limit = max(int(max_chars), 1)
     base = _sanitize(base_prompt or "")
     prefix = "\n\n".join(
-        part for part in (base, _FIXED_RULES, _SCHEDULE_CONVENTION) if part
+        part
+        for part in (base, _FIXED_RULES, _RATING_GUIDE, _SCHEDULE_CONVENTION)
+        if part
     )
     suffix = USER_PREFERENCES_END
     header_tail = (

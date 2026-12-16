@@ -9,12 +9,19 @@ AI Agent 循环（任务 006 s4）。以 OpenAI 兼容协议调用当前启用�
   `choices[0].delta` 的文本与 `tool_calls` 增量；401/403/404/429/超时/连接错误
   转为可读中文 `AgentError`，错误信息与日志不含 API Key。
 - 工具注册表：硬编码白名单 `TOOL_SPECS` / `TOOL_NAMES`，只含课程检索/详情、
-  计划 CRUD/批量/替换/patch、计划查询/分析/指标/优化、版本列表/回滚与
-  `ask_user`；模块加载时自检名称不含 `select`/`grab`。
+  教师评价库只读查询（任务 010 s11）、计划 CRUD/批量/替换/patch、计划查询/
+  分析/指标/优化、版本列表/回滚与 `ask_user`；模块加载时自检名称不含
+  `select`/`grab`。
 - 工具实现：`_HANDLERS` 转调 `plans/tools.py`、`plans/store.py`、
   `plans/course_resolver.py`；写操作统一带 `source="ai"` 与中文 label。
   `search_courses` / 加课 / 替换 / 优化需要登录教务客户端，缺失时返回可读
   工具错误，计划类工具仍可用。
+- 评价工具：`search_teacher_ratings` / `get_teacher_rating` /
+  `get_course_ratings` / `search_reviews` 经 `ratings.store.get_store()` 惰性
+  读取已启用数据（`asyncio.to_thread`），数据未导入/未启用统一返回
+  `{"error": "评价数据未导入或未启用"}`，不抛异常；结果按条数与正文字符裁剪，
+  课程档案不返回 `check_dist`（考勤只属于教师）。`search_courses` 描述提示
+  模型另行调用评价工具，不自动附加评价摘要。
 - 循环：`_run_loop` 累积流式 tool_calls、执行工具、把结果写回 tool 消息；
   不设最大轮次，按模型实际需要持续运行（任务 009 起）。
 - 上下文控制：工具结果序列化超过 8000 字符时改为截断说明；会话历史完整
@@ -42,6 +49,9 @@ AI Agent 循环（任务 006 s4）。以 OpenAI 兼容协议调用当前启用�
 - `plans/tools.py` — 查询/计划/指标/分析/优化/版本服务
 - `plans/store.py` — 计划 CRUD、重命名/删除、版本、异常
 - `plans/course_resolver.py` — `resolve_plan_item` 查询单课详情
+- `ratings/store.py` — `get_store().get_data()` 读取已启用评价索引
+- `ratings/matcher.py` — `match_course` 按课名/教师匹配课程档案
+- `ratings/normalize.py` — `norm_course_name` / `normalize_name` 归一化查询词
 - `httpx` — 上游流式请求
 
 ### 被导入
@@ -82,6 +92,9 @@ AI Agent 循环（任务 006 s4）。以 OpenAI 兼容协议调用当前启用�
 - `_build_payload` — 使用 `Conversation.system_prompt`，空时回退配置默认
 - `_serialize_tool_result` / `_clip_for_event`
 - `_tool_*` — 各工具实现；`_execute_tool` — 统一异常转工具错误
+- `_current_ratings_data` / `_find_teacher_profile` / `_find_course_profile`
+- `_rating_teacher_brief` / `_rating_course_brief` / `_rating_evaluation_brief`
+- `_rating_profile_evaluations` / `_rating_recent_evaluations` / `_clamp_int`
 
 ## 任务 006 s4
 
@@ -105,3 +118,17 @@ AI Agent 循环（任务 006 s4）。以 OpenAI 兼容协议调用当前启用�
 - `_build_payload` 直接发送完整 `conversation.messages`，删除 `_trim_history`；
   `_finish_turn` 只更新 `updated_at`。
 - 工具结果裁剪、事件裁剪、检索条数、最近工具结果与上游超时保持不变。
+
+## 任务 010 s11（评价工具）
+
+- 新增四个只读工具与 handler：`search_teacher_ratings`（姓名/学院关键词，
+  返回均分、评价数、点名/给分/考核分布）、`get_teacher_rating`（姓名 +
+  可选学院，返回档案与最近 10 条评价）、`get_course_ratings`（课名 + 可选
+  教师，返回均分、教师列表与最近评价，不含 `check_dist`）、`search_reviews`
+  （正文关键词检索，可按教师/课程过滤，默认 20 条）。
+- 常量：`MAX_RATING_RESULTS=20`、`MAX_RATING_DETAIL_EVALS=10`、
+  `MAX_REVIEW_CHARS=300`；查询结果仍受 `MAX_TOOL_RESULT_CHARS` 兜底裁剪。
+- 数据未启用时返回可读错误对象；`search_courses` 描述增加「需要评分/点名时
+  调用评价工具」提示，不自动附加评价。注册表自检与 `select`/`grab` 断言保持。
+- 测试：新增 `TestRatingTools` 覆盖未启用错误、分布、最近评价排序、课程不返回
+  考勤分布、正文检索与过滤；注册表正向断言新工具。

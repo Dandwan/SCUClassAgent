@@ -65,6 +65,393 @@
         }
       ],
       "title": "用户确认"
+    },
+    "P6": {
+      "at": 1797379249.0755305,
+      "results": [
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "commit",
+          "passed": true,
+          "question": "规划提交是否已创建？",
+          "type": "judge"
+        },
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "isolation",
+          "passed": true,
+          "question": "提交是否仅含本次规划产出？",
+          "type": "judge"
+        }
+      ],
+      "title": "提交规划产出"
+    },
+    "s1": {
+      "at": 1797380034.3572485,
+      "results": [
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "设计系统、布局壳与 AI 侧栏"
+    },
+    "s10": {
+      "at": 1797387605.4583,
+      "results": [
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "前端：评价集成到课程卡、课表与设置"
+    },
+    "s11": {
+      "at": 1797388292.7574275,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "AI：评价工具与提示词"
+    },
+    "s2": {
+      "at": 1797380806.0031683,
+      "results": [
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "可选课程页：瘦高课程卡与共享课程详情"
+    },
+    "s3": {
+      "at": 1797381435.3926451,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "概览与我的课表"
+    },
+    "s4": {
+      "at": 1797382194.686224,
+      "results": [
+        {
+          "answer": 10,
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": 10,
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "后端：计划周序列接口"
+    },
+    "s5": {
+      "at": 1797382891.0149255,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "模拟课表页：双轴统计图与折叠详情"
+    },
+    "s6": {
+      "at": 1797383394.2263012,
+      "results": [
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "设置页三页签与登录页"
+    },
+    "s7": {
+      "at": 1797384617.8160076,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "后端：评价数据加载、导入与状态"
+    },
+    "s8": {
+      "at": 1797385564.1125727,
+      "results": [
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "后端：评价匹配与查询接口"
+    },
+    "s9": {
+      "at": 1797386663.9889562,
+      "results": [
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "前端：评价库页面与评价抽屉"
     }
   }
 }

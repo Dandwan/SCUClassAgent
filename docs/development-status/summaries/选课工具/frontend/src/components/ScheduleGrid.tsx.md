@@ -2,29 +2,27 @@
 
 ## 功能
 
-课表时间网格组件。7 天 × 12 节 HTML 表格网格，已有课程用色块标记（多门课不同颜色），支持跨行显示长课程，处理课程冲突占用表。
+课表时间网格组件（任务 010 s3 用 CSS Grid 重做）。7 天 × 12 节网格，课程块显示课程名与教室，点击可打开共享课程详情。
 
-任务 005 新增可选 props，同时保持既有调用完全兼容：
-
-- `courses` 接受最小结构 `GridCourse`（`course_code`/`seq_code`/`name`/`teachers`/`classroom`/`time_slots`），`ScheduleCourse[]` 与 `PlanItem[]` 均可直接传入。
-- `conflictKeys?: Set<string>` — 冲突课程键（`course_code/seq_code`）集合，命中时用 inset 红色描边，不改变布局。
-- `courseMeta?: (course) => CourseMeta` — 按课程返回 `tags`（来源/锁定/必选）与 `background`/`border` 配色。
-
-占用表在每次渲染时按星期预构建一次，避免重复计算。
+- 容器使用 `styles/pages.css` 的 `.week-grid`；`compact=true` 时改用 `.mini-grid`，按 1-2、3-4… 合并为 6 行，供概览页预览。
+- 每格显式定位 `.ghead`/`.gtime`/`.gcell`，课程块按 `grid-column` 与 `grid-row: start / span duration` 摆放，裁剪越界节次。
+- 同一 (星期, 起始节) 的多门课程用 `.split-left`/`.split-right` 并排显示。
+- `conflictKeys?: Set<string>` 命中的课程加 `.conflict`（红色描边）；`courseMeta` 返回 `tags`/`background`/`border`，标签渲染为 `.gblock-tags`。
+- 新增可选 `onCourseClick?: (course) => void`：有回调用时课程块可作为按钮点击（Enter/Space 同样触发）；`compact` 与点击回调均不传时保持既有行为。
 
 ## 关系
 
 ### 被导入
 
-- `pages/DashboardPage.tsx` — 首页课表预览
-- `pages/SchedulePage.tsx` — 完整课表展示
+- `pages/DashboardPage.tsx` — 概览页紧凑课表预览
+- `pages/SchedulePage.tsx` — 我的课表周视图
 - `pages/PlansPage.tsx` — 模拟课表、冲突高亮与来源/锁定标记
 
 ## 关键词
 
 ### 组件
 
-- `ScheduleGrid({courses, conflictKeys?, courseMeta?})` — 课表网格
+- `ScheduleGrid({courses, conflictKeys?, courseMeta?, compact?, onCourseClick?})` — 课表网格
 
 ### 类型
 
@@ -34,4 +32,3 @@
 ## 被依赖
 
 <!-- 无已知消费者 -->
-

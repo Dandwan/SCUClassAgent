@@ -1,14 +1,18 @@
 /**
- * 登录页面
+ * 登录页面（任务 010 s6 重做视觉）
  *
  * 从后端 /api/proxy/login-html 获取教务登录页的 HTML，
  * 用 Shadow DOM 内联渲染（替换原有的 iframe 方案）。
  * 通过事件委托拦截表单提交，走 AJAX 通道完成登录。
- * 提供登录成功/失败/加载的视觉反馈。
+ *
+ * 视觉为「品牌区 + 登录卡」；以下逻辑完整保留：
+ * - Shadow DOM 渲染与表单提交拦截
+ * - 登录成功后的轮询检测与自动跳转
+ * - 已保存账号的一键填充 / 删除该账号 / 清除全部
+ * - 提交中遮罩、错误与超时提示、原生登录窗口兜底
  */
 
 import { useEffect, useRef, useState, useCallback } from 'react'
-import type { CSSProperties } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { checkLoginStatus, submitLogin } from '../api/client'
 import {
@@ -24,16 +28,6 @@ const POLL_INTERVAL = 2000
 const MAX_POLLS = 30 // 60s 超时
 
 type LoginStatus = 'loading' | 'ready' | 'waiting' | 'success' | 'timeout'
-
-const toolbarButtonStyle: CSSProperties = {
-  padding: '4px 10px',
-  background: '#f1f3f4',
-  color: '#333',
-  border: '1px solid #ccc',
-  borderRadius: 4,
-  cursor: 'pointer',
-  fontSize: 13,
-}
 
 // ── Shadow DOM 表单字段定位与写入 helper ─────────────────────
 
@@ -98,6 +92,21 @@ function extractCredentialFields(fields: Record<string, string>): {
   const password = entries.find(([key]) => key.toLowerCase().includes('password'))?.[1]
   if (!username || !password) return null
   return { username, password }
+}
+
+function statusTag(status: LoginStatus): { label: string; tone: string } {
+  switch (status) {
+    case 'loading':
+      return { label: '加载中', tone: 'blue' }
+    case 'ready':
+      return { label: '连接正常', tone: 'success' }
+    case 'waiting':
+      return { label: '等待登录', tone: 'warning' }
+    case 'success':
+      return { label: '已登录', tone: 'success' }
+    case 'timeout':
+      return { label: '待确认', tone: 'warning' }
+  }
 }
 
 export default function LoginPage() {
@@ -287,184 +296,150 @@ export default function LoginPage() {
     startPolling()
   }, [startPolling])
 
+  const tag = statusTag(status)
+
   return (
-    <div style={{
-      display: 'flex',
-      flexDirection: 'column',
-      alignItems: 'center',
-      gap: 16,
-      padding: 24,
-    }}>
-      <div style={{ textAlign: 'center', marginBottom: 8 }}>
-        <h2 style={{ margin: 0, fontSize: 24 }}>教务系统登录</h2>
-        <p style={{ color: '#666', fontSize: 14, marginTop: 4 }}>
-          请使用统一身份认证登录
-        </p>
-      </div>
+    <div className="login-page">
+      <div className="login-shell">
+        <aside className="login-visual">
+          <span className="logo large" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <rect x="3.5" y="3.5" width="17" height="17" rx="3" />
+              <path d="M3.5 9.5h17M9.5 3.5v17" />
+            </svg>
+          </span>
+          <h1>
+            把选课安排得
+            <br />
+            清楚、从容。
+          </h1>
+          <p>
+            登录一次，课表、余量、冲突与模拟方案都在同一处。所有真实提交都需要你亲手确认。
+          </p>
+          <ul className="feature-list">
+            <li>
+              <span className="feature-icon">
+                <svg viewBox="0 0 24 24" className="icon">
+                  <path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5z" />
+                  <path d="M20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5a1.5 1.5 0 0 0 1.5-1.5z" />
+                </svg>
+              </span>
+              <span>
+                <strong>完整课程信息</strong>
+                <em>上课时间、教学楼、教室、周次与限制一目了然</em>
+              </span>
+            </li>
+            <li>
+              <span className="feature-icon">
+                <svg viewBox="0 0 24 24" className="icon">
+                  <path d="M4 19V5M4 19h16" />
+                  <path d="M7 15l3-4 3 2 4-6" />
+                </svg>
+              </span>
+              <span>
+                <strong>模拟与分析</strong>
+                <em>维护多套方案，评估冲突、压力与选中概率</em>
+              </span>
+            </li>
+            <li>
+              <span className="feature-icon">
+                <svg viewBox="0 0 24 24" className="icon">
+                  <path d="M12 3l7 3v5c0 4.4-3 8.4-7 10-4-1.6-7-5.6-7-10V6z" />
+                  <path d="M9.5 12l1.8 1.8 3.4-3.6" />
+                </svg>
+              </span>
+              <span>
+                <strong>不替你提交</strong>
+                <em>AI 只操作模拟课表，真实选课永远需要你确认</em>
+              </span>
+            </li>
+          </ul>
+        </aside>
 
-      {/* 状态提示 */}
-      {status === 'loading' && (
-        <div style={{ color: '#666', fontSize: 14 }}>正在加载登录页面...</div>
-      )}
-      {status === 'waiting' && (
-        <div style={{
-          background: '#e3f2fd',
-          color: '#1565c0',
-          padding: '8px 16px',
-          borderRadius: 8,
-          fontSize: 14,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-        }}>
-          <span style={{ display: 'inline-block', width: 12, height: 12, borderRadius: '50%', background: '#1565c0', animation: 'pulse 1s infinite' }} />
-          请登录... 系统正在检测登录状态
-        </div>
-      )}
-      {status === 'success' && (
-        <div style={{
-          background: '#e8f5e9',
-          color: '#2e7d32',
-          padding: '8px 16px',
-          borderRadius: 8,
-          fontSize: 14,
-          fontWeight: 600,
-        }}>
-          ✅ 登录成功！正在跳转...
-        </div>
-      )}
-      {status === 'timeout' && (
-        <div style={{
-          background: '#fff3e0',
-          color: '#e65100',
-          padding: '8px 16px',
-          borderRadius: 8,
-          fontSize: 14,
-        }}>
-          ⏱ 登录检测超时。如果已完成登录，请刷新页面。否则请重试登录。
-        </div>
-      )}
-
-      {/* 错误提示 */}
-      {error && (
-        <div style={{
-          background: '#fce4ec',
-          color: '#c62828',
-          padding: '8px 16px',
-          borderRadius: 8,
-          fontSize: 14,
-          maxWidth: 500,
-        }}>
-          ❌ {error}
-        </div>
-      )}
-
-      {/* 已保存账号工具栏 */}
-      <div style={{ width: '100%', maxWidth: 500, marginBottom: 12 }}>
-        {accounts.length === 0 ? (
-          <div style={{ fontSize: 13, color: '#888' }}>
-            登录成功后会自动保存账号密码到本机浏览器
+        <div className="login-card">
+          <div className="login-card-head">
+            <div>
+              <p className="overline">统一身份认证</p>
+              <h2>登录教务系统</h2>
+            </div>
+            <span className={`tag ${tag.tone}`}>
+              <i className="status-dot" />
+              {tag.label}
+            </span>
           </div>
-        ) : (
-          <div style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            gap: 8,
-            fontSize: 13,
-          }}>
-            <span style={{ color: '#555' }}>已保存账号</span>
-            <select
-              value={selectedUsername ?? ''}
-              onChange={(e) => setSelectedUsername(e.target.value)}
-              style={{
-                padding: '4px 8px',
-                borderRadius: 4,
-                border: '1px solid #ccc',
-                fontSize: 13,
-              }}
-            >
-              {accounts.map((account) => (
-                <option key={account.username} value={account.username}>
-                  {account.username}
-                </option>
-              ))}
-            </select>
-            <button type="button" onClick={fillSelected} style={toolbarButtonStyle}>
-              一键填充
-            </button>
-            <button type="button" onClick={handleRemoveAccount} style={toolbarButtonStyle}>
-              删除该账号
-            </button>
-            <button type="button" onClick={handleClearAll} style={toolbarButtonStyle}>
-              清除全部
-            </button>
+
+          {status === 'loading' && (
+            <div className="banner">正在加载登录页面…</div>
+          )}
+          {status === 'waiting' && (
+            <div className="banner">请完成登录，系统正在检测登录状态…</div>
+          )}
+          {status === 'success' && (
+            <div className="banner success">登录成功，正在跳转…</div>
+          )}
+          {status === 'timeout' && (
+            <div className="banner warning">
+              登录检测超时。如果已完成登录，请刷新页面；否则请重试登录。
+            </div>
+          )}
+          {error && <div className="banner error">{error}</div>}
+
+          {/* 已保存账号工具栏 */}
+          {accounts.length === 0 ? (
+            <p className="login-saved-hint">登录成功后会自动保存账号密码到本机浏览器。</p>
+          ) : (
+            <div className="saved-account">
+              <label className="field grow">
+                <span>已保存账号</span>
+                <select
+                  value={selectedUsername ?? ''}
+                  onChange={(event) => setSelectedUsername(event.target.value)}
+                >
+                  {accounts.map((account) => (
+                    <option key={account.username} value={account.username}>
+                      {account.username}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button type="button" className="btn tonal sm" onClick={fillSelected}>
+                一键填充
+              </button>
+              <button type="button" className="btn ghost sm" onClick={handleRemoveAccount}>
+                删除
+              </button>
+              <button type="button" className="btn ghost sm danger" onClick={handleClearAll}>
+                清除全部
+              </button>
+            </div>
+          )}
+
+          {/* Shadow DOM 容器 — 内联教务登录页 */}
+          <div className="login-embed">
+            {submitting && <div className="login-submitting">正在提交登录…</div>}
+            <div ref={containerRef} className="login-embed-inner" />
           </div>
-        )}
-        <div style={{ marginTop: 6, fontSize: 12, color: '#999' }}>
-          账号密码仅保存在本机浏览器，请勿在公用设备上使用。
+
+          {/* 兜底方案 */}
+          <details className="fallback">
+            <summary>登录遇到问题？</summary>
+            <p>
+              如果内联登录页面无法正常显示或使用，可在新窗口中打开
+              <a href="/api/proxy/login" target="_blank" rel="noopener">
+                登录页面
+              </a>
+              ，登录成功后回到此页面，再点击下方按钮手动检测登录状态。
+            </p>
+            <button type="button" className="btn primary sm" onClick={handleManualCheck}>
+              手动检测登录状态
+            </button>
+          </details>
+
+          <div className="login-risk">
+            登录会话约 30 分钟无操作后过期。账号密码仅保存在本机浏览器，请勿在公用设备上使用。
+          </div>
         </div>
       </div>
-
-      {/* Shadow DOM 容器 — 内联教务登录页 */}
-      <div style={{
-        width: '100%',
-        maxWidth: 500,
-        border: '1px solid #e0e0e0',
-        borderRadius: 8,
-        overflow: 'hidden',
-        minHeight: 400,
-        position: 'relative',
-      }}>
-        {submitting && (
-          <div style={{
-            position: 'absolute',
-            top: 0, left: 0, right: 0, bottom: 0,
-            background: 'rgba(255,255,255,0.7)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 10,
-            fontSize: 14,
-            color: '#666',
-          }}>
-            正在提交登录...
-          </div>
-        )}
-        <div
-          ref={containerRef}
-          style={{
-            width: '100%',
-            minHeight: 400,
-          }}
-        />
-      </div>
-
-      {/* 兜底方案 */}
-      <details style={{ marginTop: 12, fontSize: 13, color: '#888' }}>
-        <summary style={{ cursor: 'pointer' }}>遇到问题？</summary>
-        <div style={{ marginTop: 8, padding: 12, background: '#f5f5f5', borderRadius: 8, maxWidth: 500 }}>
-          <p style={{ margin: 0 }}>如果内联登录页面无法正常显示或使用：</p>
-          <ol style={{ margin: '8px 0', paddingLeft: 20 }}>
-            <li>在新窗口中打开 <a href="/api/proxy/login" target="_blank" rel="noopener" style={{ color: '#1a73e8' }}>登录页面</a></li>
-            <li>登录成功后，回到此页面</li>
-            <li>点击下方按钮手动检测登录状态</li>
-          </ol>
-          <button
-            onClick={handleManualCheck}
-            style={{
-              padding: '6px 16px',
-              background: '#1a73e8',
-              color: '#fff',
-              border: 'none',
-              borderRadius: 4,
-              cursor: 'pointer',
-            }}
-          >
-            手动检测登录状态
-          </button>
-        </div>
-      </details>
     </div>
   )
 }

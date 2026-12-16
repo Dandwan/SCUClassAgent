@@ -15,6 +15,7 @@ import {
   ensureDefaultPlan,
   fetchPlan,
   fetchPlanAnalysis,
+  fetchPlanSeries,
   fetchPlanSettings,
   fetchPlanVersions,
   fetchPlans,
@@ -42,6 +43,7 @@ function useInvalidatePlanQueries() {
     queryClient.invalidateQueries({ queryKey: ['plans'] })
     queryClient.invalidateQueries({ queryKey: ['plan'] })
     queryClient.invalidateQueries({ queryKey: ['planAnalysis'] })
+    queryClient.invalidateQueries({ queryKey: ['planSeries'] })
     queryClient.invalidateQueries({ queryKey: ['planSettings'] })
     queryClient.invalidateQueries({ queryKey: ['planVersions'] })
   }
@@ -70,6 +72,15 @@ export function usePlanAnalysis(planId: string | null) {
   return useQuery({
     queryKey: ['planAnalysis', planId],
     queryFn: async () => unwrap(await fetchPlanAnalysis(planId as string), '获取课表分析失败'),
+    enabled: Boolean(planId),
+    retry: 1,
+  })
+}
+
+export function usePlanSeries(planId: string | null) {
+  return useQuery({
+    queryKey: ['planSeries', planId],
+    queryFn: async () => unwrap(await fetchPlanSeries(planId as string), '获取计划周序列失败'),
     enabled: Boolean(planId),
     retry: 1,
   })

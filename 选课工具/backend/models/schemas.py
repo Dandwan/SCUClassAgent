@@ -385,6 +385,43 @@ class WeekPoint(BaseModel):
     expected_periods: float = Field(0.0, description="每日期望课时数")
 
 
+class PlanSeries(BaseModel):
+    """统计图的一条周序列（day × period × metric，任务 010 s4）"""
+    day: str = Field(
+        ...,
+        pattern=r"^(all|[1-7])$",
+        description="整天维度：all 或 1-7（1=周一）",
+    )
+    period: str = Field(
+        ...,
+        pattern=r"^(all|morning|afternoon|evening)$",
+        description="时段：all/morning/afternoon/evening",
+    )
+    metric: str = Field(
+        ...,
+        pattern=r"^(stress|periods|full_probability)$",
+        description="统计量：stress=压力指数、periods=期望节次、full_probability=满课概率",
+    )
+    unit: str = Field(
+        "", description="单位：score/periods/probability（概率取值 0-1）"
+    )
+    values: List[float] = Field(
+        default_factory=list,
+        description="与响应 weeks 一一对齐的每周值（保留 4 位小数，无 NaN）",
+    )
+
+
+class PlanSeriesResponse(BaseModel):
+    """计划周序列响应（任务 010 s4）"""
+    plan_id: str = Field(..., description="计划 ID")
+    weeks: List[int] = Field(
+        default_factory=list, description="周次（升序，1..max_week）"
+    )
+    series: List[PlanSeries] = Field(
+        default_factory=list, description="各 day × period × metric 组合的周序列"
+    )
+
+
 class PlanConflict(BaseModel):
     """两门课程的时间冲突"""
     course_a: str = Field(..., description="课程 A 标识（course_code/seq_code）")
@@ -676,3 +713,261 @@ class PlanVersionDetail(PlanVersionSummary):
 
 # 内部存储别名：与提案中的 ``PlanVersion`` 同义。
 PlanVersion = PlanVersionDetail
+
+
+# ── 教师评价库（任务 010 s7）─────────────────────────────────
+# 仅暴露状态与统计；不暴露原始 jsonl/zip，也不回传本机文件路径或评价正文。
+
+
+class RatingsCounts(BaseModel):
+    """评价数据统计"""
+
+    teachers: int = Field(0, description="教师档案数")
+    courses: int = Field(0, description="课程档案数")
+    evaluations: int = Field(0, description="评价条数")
+
+
+class RatingsStatus(BaseModel):
+    """评价数据状态"""
+
+    enabled: bool = Field(False, description="是否已启用（且有可用数据）")
+    data_present: bool = Field(False, description="本机是否已导入评价数据")
+    schema_version: Optional[int] = Field(None, description="数据 schema 版本")
+    generated_at: Optional[str] = Field(None, description="数据生成时间")
+    imported_at: Optional[str] = Field(None, description="本机导入时间")
+    source: str = Field("", description="数据来源说明")
+    counts: RatingsCounts = Field(
+        default_factory=RatingsCounts, description="教师/课程/评价统计"
+    )
+    error: Optional[str] = Field(None, description="数据读取或校验错误")
+
+
+class RatingsToggleRequest(BaseModel):
+    """启用 / 停用评价数据"""
+
+    enabled: bool = Field(..., description="是否启用评价数据")
+
+
+# ── 教师评价库：搜索 / 详情 / 匹配（任务 010 s8）────────────────
+# 只返回脱敏后的统计与评价正文；不暴露原始 jsonl、zip 或本机路径。
+
+
+class RatingsDistributions(BaseModel):
+    """评价分布统计（键为枚举值的字符串形式）"""
+
+    rate_dist: Dict[str, int] = Field(
+        default_factory=dict, description="评分分布（1.0–5.0 星）"
+    )
+    check_dist: Dict[str, int] = Field(
+        default_factory=dict, description="点名频率分布（10/20/80/90）"
+    )
+    score_dist: Dict[str, int] = Field(
+        default_factory=dict, description="给分档位分布（10–50）"
+    )
+    exam_dist: Dict[str, int] = Field(
+        default_factory=dict, description="考核方式分布（10–40）"
+    )
+
+
+class TeacherRatingSummary(BaseModel):
+    """教师评价摘要（搜索与匹配结果用）"""
+
+    key: str = Field(..., description="教师唯一键：归一化姓名|标准学院")
+    name: str = Field("", description="归一化姓名")
+    college: str = Field("", description="标准学院名")
+    same_name_group: str = Field("", description="同名分组（同名跨学院时相同）")
+    avg_rate: Optional[float] = Field(None, description="平均评分（1–5）")
+    evaluation_count: int = Field(0, description="评价条数")
+    course_count: int = Field(0, description="关联课程数")
+    check_dist: Dict[str, int] = Field(
+        default_factory=dict, description="点名频率分布"
+    )
+    score_dist: Dict[str, int] = Field(
+        default_factory=dict, description="给分档位分布"
+    )
+    exam_dist: Dict[str, int] = Field(
+        default_factory=dict, description="考核方式分布"
+    )
+
+
+class CourseRatingSummary(BaseModel):
+    """课程评价摘要（搜索与匹配结果用；不展示考勤频率）"""
+
+    key: str = Field(..., description="课程唯一键：归一化课名")
+    display_name: str = Field("", description="展示课名")
+    avg_rate: Optional[float] = Field(None, description="平均评分（1–5）")
+    evaluation_count: int = Field(0, description="评价条数")
+    course_count: int = Field(0, description="聚合的班级数")
+    teacher_count: int = Field(0, description="关联教师数")
+
+
+class TeacherRatingCourse(BaseModel):
+    """教师档案中的关联课程条目"""
+
+    id: str = Field("", description="课程 id")
+    name: str = Field("", description="课程原始名")
+    campus: str = Field("", description="校区")
+    category: Optional[int] = Field(None, description="课程类别码")
+    rate: Optional[float] = Field(None, description="该课程评分")
+
+
+class RatingEvaluation(BaseModel):
+    """单条脱敏评价（不含评价者身份）"""
+
+    id: str = Field(..., description="评价 id")
+    course_id: str = Field("", description="课程 id")
+    course_name: str = Field("", description="课程名")
+    rate: Optional[float] = Field(None, description="评分（1–5）")
+    check_probability: Optional[int] = Field(None, description="点名频率枚举")
+    score: Optional[int] = Field(None, description="给分档位枚举")
+    exam_method: Optional[int] = Field(None, description="考核方式枚举")
+    description: str = Field("", description="评价正文（已脱敏）")
+    created_at: Optional[str] = Field(None, description="评价时间")
+    joint_course: bool = Field(False, description="是否为合上课程")
+
+
+class RatingEvaluationPage(BaseModel):
+    """评价明细分页"""
+
+    items: List[RatingEvaluation] = Field(
+        default_factory=list, description="当前页评价"
+    )
+    total: int = Field(0, description="评价总数")
+    limit: int = Field(20, description="每页条数")
+    offset: int = Field(0, description="偏移量")
+
+
+class TeacherRatingDetail(BaseModel):
+    """教师档案详情 + 分页评价"""
+
+    key: str = Field(..., description="教师唯一键")
+    name: str = Field("", description="归一化姓名")
+    college: str = Field("", description="标准学院名")
+    same_name_group: str = Field("", description="同名分组")
+    aliases: List[str] = Field(default_factory=list, description="原始姓名别名")
+    avg_rate: Optional[float] = Field(None, description="平均评分")
+    evaluation_count: int = Field(0, description="评价条数")
+    course_count: int = Field(0, description="关联课程数")
+    stats: RatingsDistributions = Field(
+        default_factory=RatingsDistributions, description="分布统计"
+    )
+    courses: List[TeacherRatingCourse] = Field(
+        default_factory=list, description="关联课程"
+    )
+    evaluations: RatingEvaluationPage = Field(
+        default_factory=RatingEvaluationPage, description="评价分页"
+    )
+
+
+class CourseRatingTeacher(BaseModel):
+    """课程档案中的关联教师条目"""
+
+    key: str = Field("", description="教师唯一键")
+    name: str = Field("", description="归一化姓名")
+    college: str = Field("", description="标准学院名")
+
+
+class CourseRatingDetail(BaseModel):
+    """课程档案详情 + 分页评价（不展示考勤频率）"""
+
+    key: str = Field(..., description="课程唯一键")
+    display_name: str = Field("", description="展示课名")
+    base_name: str = Field("", description="基础课名")
+    course_count: int = Field(0, description="聚合的班级数")
+    teacher_count: int = Field(0, description="关联教师数")
+    teachers: List[CourseRatingTeacher] = Field(
+        default_factory=list, description="关联教师"
+    )
+    campuses: List[str] = Field(default_factory=list, description="开课校区")
+    categories: List[int] = Field(default_factory=list, description="课程类别码")
+    avg_rate: Optional[float] = Field(None, description="平均评分")
+    evaluation_count: int = Field(0, description="评价条数")
+    stats: RatingsDistributions = Field(
+        default_factory=RatingsDistributions, description="分布统计"
+    )
+    evaluations: RatingEvaluationPage = Field(
+        default_factory=RatingEvaluationPage, description="评价分页"
+    )
+
+
+class RatingsTeacherSearchResult(BaseModel):
+    """教师搜索结果"""
+
+    items: List[TeacherRatingSummary] = Field(default_factory=list)
+    total: int = Field(0, description="命中总数")
+    limit: int = Field(20, description="每页条数")
+    offset: int = Field(0, description="偏移量")
+
+
+class RatingsCourseSearchResult(BaseModel):
+    """课程搜索结果"""
+
+    items: List[CourseRatingSummary] = Field(default_factory=list)
+    total: int = Field(0, description="命中总数")
+    limit: int = Field(20, description="每页条数")
+    offset: int = Field(0, description="偏移量")
+
+
+class RatingsResolveRequest(BaseModel):
+    """单条课程 -> 评价档案匹配请求"""
+
+    course_name: str = Field("", description="选课课程名")
+    teacher: str = Field("", description="教务教师原始串（可含 *、多人与「等」）")
+    department: str = Field("", description="教务开课院系简称")
+
+
+class RatingsMatchInfo(BaseModel):
+    """匹配方法"""
+
+    teacher_method: Optional[str] = Field(
+        None, description="教师匹配方法：exact/name；未匹配为 null"
+    )
+    course_method: Optional[str] = Field(
+        None,
+        description="课程匹配方法：exact/strip/teacher-exact/"
+        "teacher-contain/fuzzy；未匹配为 null",
+    )
+
+
+class RatingsResolved(BaseModel):
+    """单条匹配结果（不含评价明细）"""
+
+    matched: bool = Field(False, description="是否至少匹配到教师或课程")
+    teacher: Optional[TeacherRatingSummary] = Field(None, description="教师摘要")
+    course: Optional[CourseRatingSummary] = Field(None, description="课程摘要")
+    match: RatingsMatchInfo = Field(
+        default_factory=RatingsMatchInfo, description="匹配方法"
+    )
+
+
+class RatingsResolveBatchItem(BaseModel):
+    """批量匹配的单条输入"""
+
+    course_code: str = Field("", description="课程号（回显用）")
+    seq_code: str = Field("", description="课序号（回显用）")
+    course_name: str = Field("", description="选课课程名")
+    teacher: str = Field("", description="教务教师原始串")
+    department: str = Field("", description="教务开课院系简称")
+
+
+class RatingsResolveBatchRequest(BaseModel):
+    """批量匹配请求（供课程列表页一次解析当前页）"""
+
+    items: List[RatingsResolveBatchItem] = Field(
+        default_factory=list, description="待匹配课程"
+    )
+
+
+class RatingsResolveBatchItemResult(RatingsResolved):
+    """批量匹配的单条结果，回显课程号与课序号"""
+
+    course_code: str = Field("", description="课程号")
+    seq_code: str = Field("", description="课序号")
+
+
+class RatingsResolveBatchResult(BaseModel):
+    """批量匹配结果"""
+
+    items: List[RatingsResolveBatchItemResult] = Field(
+        default_factory=list, description="逐条匹配结果"
+    )

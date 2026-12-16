@@ -1,19 +1,18 @@
 /**
- * 全局 AI 侧边栏（任务 006 s5）
+ * 全局 AI 侧边栏（任务 010 s1 重做）
  *
- * 固定右侧抽屉，由 Layout 挂载并控制开合。
- * - 展示 AI 当前选择的计划（只读，可跳转 /plans）。
- * - 对话消息、流式输出、工具调用卡片与 askUser 卡片按时间线排列。
- * - askUser 支持多选/单选、自由输入与「聊聊这一点」。
- * - 未配置/未启用上游时提示跳转设置；支持清空会话。
- * - 不引入 UI 框架，沿用内联样式。
+ * - 桌面端作为布局列参与挤压，≤900px 改为覆盖式抽屉（见 styles/layout.css）。
+ * - 保留消息流、流式输出、工具卡、askUser、清空会话与停止流式。
+ * - 发送按钮按真实状态切换：无启用上游 →「设置 API」跳转设置；
+ *   基本要求未填写 →「填写基本信息」展开基本要求栏；就绪 →「发送」。
+ * - 基本要求是否填写以 PlanSettings.my_major / my_grade / campus 均非空判定。
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties, ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import type { ReactNode } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import { useAiChat, useAiProviders, type AiTimelineItem } from '../hooks/useAi'
-import { usePlans } from '../hooks/usePlans'
+import { usePlanSettings, usePlans } from '../hooks/usePlans'
 import type { AiAskUserData, AskUserAnswer } from '../api/client'
 import BasicRequirementsForm from './BasicRequirementsForm'
 
@@ -37,83 +36,7 @@ const TOOL_LABELS: Record<string, string> = {
   plan_restore_version: '回滚版本',
 }
 
-const DRAWER: CSSProperties = {
-  position: 'fixed',
-  top: 0,
-  right: 0,
-  height: '100vh',
-  width: 'min(420px, 100vw)',
-  background: '#fff',
-  borderLeft: '1px solid #e0e0e0',
-  boxShadow: '-2px 0 12px rgba(0,0,0,0.12)',
-  display: 'flex',
-  flexDirection: 'column',
-  zIndex: 1100,
-  transition: 'transform 0.2s ease, visibility 0.2s',
-}
-
-const HEADER: CSSProperties = {
-  padding: '12px 16px',
-  borderBottom: '1px solid #eee',
-  display: 'flex',
-  alignItems: 'center',
-  gap: 8,
-  background: '#1a73e8',
-  color: '#fff',
-}
-
-const ICON_BUTTON: CSSProperties = {
-  border: '1px solid rgba(255,255,255,0.4)',
-  background: 'rgba(255,255,255,0.15)',
-  color: '#fff',
-  borderRadius: 4,
-  cursor: 'pointer',
-  fontSize: 12,
-  padding: '4px 8px',
-}
-
-const MUTED: CSSProperties = { color: '#888', fontSize: 12, lineHeight: 1.5 }
-
-const BUTTON: CSSProperties = {
-  padding: '6px 12px',
-  border: '1px solid #1a73e8',
-  background: '#1a73e8',
-  color: '#fff',
-  borderRadius: 4,
-  cursor: 'pointer',
-  fontSize: 13,
-}
-
-const BUTTON_GHOST: CSSProperties = {
-  ...BUTTON,
-  background: '#fff',
-  color: '#1a73e8',
-}
-
-const BUTTON_DISABLED: CSSProperties = {
-  ...BUTTON,
-  background: '#c5c5c5',
-  borderColor: '#c5c5c5',
-  cursor: 'not-allowed',
-}
-
-const CHIP: CSSProperties = {
-  border: '1px solid #ccc',
-  background: '#fafafa',
-  color: '#333',
-  borderRadius: 4,
-  padding: '6px 10px',
-  cursor: 'pointer',
-  fontSize: 12,
-  textAlign: 'left',
-}
-
-const CHIP_ACTIVE: CSSProperties = {
-  ...CHIP,
-  borderColor: '#1a73e8',
-  background: '#e3f2fd',
-  color: '#0d47a1',
-}
+type SendMode = 'api' | 'info' | 'send'
 
 function summarize(value: unknown, limit = 240): string {
   if (value === undefined) return ''
@@ -174,63 +97,39 @@ function AskUserCard({
   }
 
   return (
-    <div style={{
-      border: '1px solid #ffe082',
-      background: '#fffbea',
-      borderRadius: 8,
-      padding: 12,
-      display: 'flex',
-      flexDirection: 'column',
-      gap: 8,
-    }}>
-      <div style={{ fontSize: 12, fontWeight: 600, color: '#7b5e00' }}>AI 需要你的选择</div>
-      <div style={{ fontSize: 13, color: '#333', whiteSpace: 'pre-wrap' }}>{question.question}</div>
-      {question.context && <div style={MUTED}>{question.context}</div>}
-      {question.options.length > 0 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          {question.options.map((option) => {
-            const active = selected.includes(option.id)
-            return (
-              <button
-                key={option.id}
-                type="button"
-                onClick={() => toggle(option.id)}
-                style={active ? CHIP_ACTIVE : CHIP}
-                aria-pressed={active}
-              >
-                <div style={{ fontWeight: 600 }}>
-                  {multiple ? (active ? '☑ ' : '☐ ') : (active ? '● ' : '○ ')}
-                  {option.label || option.id}
-                </div>
-                {option.description && (
-                  <div style={{ color: '#666', fontSize: 11, marginTop: 2 }}>
-                    {option.description}
-                  </div>
-                )}
-              </button>
-            )
-          })}
-        </div>
-      )}
+    <div className="ask-card">
+      <h4>AI 需要你的选择</h4>
+      <div className="ask-question">{question.question}</div>
+      {question.context && <div className="ask-context">{question.context}</div>}
+      {question.options.map((option) => {
+        const active = selected.includes(option.id)
+        return (
+          <button
+            key={option.id}
+            type="button"
+            className={`ask-option${active ? ' selected' : ''}`}
+            onClick={() => toggle(option.id)}
+            aria-pressed={active}
+          >
+            <span className="ask-option-label">
+              {multiple ? (active ? '☑ ' : '☐ ') : (active ? '● ' : '○ ')}
+              {option.label || option.id}
+            </span>
+            {option.description && <em>{option.description}</em>}
+          </button>
+        )
+      })}
       <textarea
         value={text}
         onChange={(event) => setText(event.target.value)}
         placeholder="也可以自由输入，或写下想深入讨论的一点"
         rows={2}
-        style={{
-          width: '100%',
-          boxSizing: 'border-box',
-          padding: '6px 8px',
-          border: '1px solid #ccc',
-          borderRadius: 4,
-          fontSize: 13,
-          resize: 'vertical',
-        }}
+        className="ask-input"
       />
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      <div className="ask-actions">
         <button
           type="button"
-          style={disabled || (selected.length === 0 && !text.trim()) ? BUTTON_DISABLED : BUTTON}
+          className="btn primary sm"
           onClick={submit}
           disabled={disabled || (selected.length === 0 && !text.trim())}
         >
@@ -238,7 +137,7 @@ function AskUserCard({
         </button>
         <button
           type="button"
-          style={disabled || !text.trim() ? BUTTON_DISABLED : BUTTON_GHOST}
+          className="btn ghost sm"
           onClick={discuss}
           disabled={disabled || !text.trim()}
           title="关闭该问题，把这段文字作为普通消息继续讨论"
@@ -253,33 +152,21 @@ function AskUserCard({
 function ToolCard({ item }: { item: Extract<AiTimelineItem, { kind: 'tool' }> }) {
   const label = TOOL_LABELS[item.name] ?? item.name
   return (
-    <div style={{
-      border: '1px solid #e0e0e0',
-      borderRadius: 6,
-      background: '#fafafa',
-      padding: 10,
-      display: 'flex',
-      flexDirection: 'column',
-      gap: 4,
-    }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, color: '#333' }}>
-        <span style={{ color: item.status === 'running' ? '#e8710a' : '#2e7d32' }}>
-          {item.status === 'running' ? '●' : '✓'}
-        </span>
+    <div className="tool-card">
+      <div className="tool-head">
         <span>{label}</span>
-        <span style={{ ...MUTED, marginLeft: 'auto' }}>{item.name}</span>
+        <span className="tool-name">{item.name}</span>
+        <span className={item.status === 'running' ? 'tag warning' : 'tag success'}>
+          {item.status === 'running' ? '执行中' : '完成'}
+        </span>
       </div>
       {item.args !== undefined && (
-        <div style={{ fontSize: 11, color: '#666', wordBreak: 'break-all' }}>
-          参数：{summarize(item.args)}
-        </div>
+        <div className="tool-body">参数：{summarize(item.args)}</div>
       )}
       {item.status === 'running' ? (
-        <div style={{ fontSize: 11, color: '#e8710a' }}>执行中…</div>
+        <div className="tool-body running">执行中…</div>
       ) : (
-        <div style={{ fontSize: 11, color: '#555', wordBreak: 'break-all' }}>
-          结果：{summarize(item.result, 360)}
-        </div>
+        <div className="tool-body">结果：{summarize(item.result, 360)}</div>
       )}
     </div>
   )
@@ -312,9 +199,7 @@ function renderMarkdown(text: string): ReactNode {
       }
       i += 1
       blocks.push(
-        <pre key={`code-${i}`} style={{ background: '#f8f9fa', padding: 6, borderRadius: 4, overflowX: 'auto', fontSize: 11 }}>
-          {code.join('\n')}
-        </pre>,
+        <pre key={`code-${i}`}>{code.join('\n')}</pre>,
       )
       continue
     }
@@ -329,13 +214,11 @@ function renderMarkdown(text: string): ReactNode {
       if (rows.length > 0) {
         const [header, ...body] = rows
         blocks.push(
-          <table key={`table-${i}`} style={{ borderCollapse: 'collapse', width: '100%', fontSize: 12, margin: '4px 0' }}>
+          <table key={`table-${i}`}>
             <thead>
               <tr>
                 {header.map((cell, ci) => (
-                  <th key={ci} style={{ border: '1px solid #dadce0', padding: '3px 6px', background: '#f8f9fa', textAlign: 'left' }}>
-                    {renderInline(cell)}
-                  </th>
+                  <th key={ci}>{renderInline(cell)}</th>
                 ))}
               </tr>
             </thead>
@@ -343,9 +226,7 @@ function renderMarkdown(text: string): ReactNode {
               {body.map((row, ri) => (
                 <tr key={ri}>
                   {row.map((cell, ci) => (
-                    <td key={ci} style={{ border: '1px solid #e8eaed', padding: '3px 6px' }}>
-                      {renderInline(cell)}
-                    </td>
+                    <td key={ci}>{renderInline(cell)}</td>
                   ))}
                 </tr>
               ))}
@@ -357,19 +238,19 @@ function renderMarkdown(text: string): ReactNode {
     }
     if (/^#{1,6}\s/.test(line)) {
       blocks.push(
-        <div key={i} style={{ fontWeight: 700, margin: '6px 0 2px' }}>
+        <div key={i} className="md-heading">
           {renderInline(line.replace(/^#{1,6}\s/, ''))}
         </div>,
       )
     } else if (/^\s*[-*]\s/.test(line)) {
       blocks.push(
-        <div key={i} style={{ display: 'flex', gap: 6 }}>
+        <div key={i} className="md-list-item">
           <span>•</span>
           <span>{renderInline(line.replace(/^\s*[-*]\s/, ''))}</span>
         </div>,
       )
     } else if (line.trim() === '') {
-      blocks.push(<div key={i} style={{ height: 6 }} />)
+      blocks.push(<div key={i} className="md-space" />)
     } else {
       blocks.push(<div key={i}>{renderInline(line)}</div>)
     }
@@ -382,32 +263,91 @@ export default function AiSidebar({ open, onClose }: { open: boolean; onClose: (
   const { state, send, answer, reset, stop } = useAiChat()
   const providersQuery = useAiProviders()
   const plansQuery = usePlans()
+  const settingsQuery = usePlanSettings()
+  const navigate = useNavigate()
   const [draft, setDraft] = useState('')
   const [requirementsOpen, setRequirementsOpen] = useState(true)
+  const [flash, setFlash] = useState(false)
+  const requirementsRef = useRef<HTMLDivElement>(null)
   const endRef = useRef<HTMLDivElement>(null)
 
   const providers = providersQuery.data ?? []
   const activeProvider = providers.find((provider) => provider.enabled)
-  const noProvider = !providersQuery.isLoading && !providersQuery.error && providers.length === 0
-  const noActive = !providersQuery.isLoading && providers.length > 0 && !activeProvider
-  const unavailable = noProvider || noActive
-  const inputBlocked = unavailable || state.streaming || Boolean(state.pending)
+  const providersReady = Boolean(activeProvider)
+  const unavailable =
+    !providersQuery.isLoading &&
+    !providersQuery.error &&
+    (providers.length === 0 || !activeProvider)
+
+  const settings = settingsQuery.data
+  const infoReady = Boolean(
+    settings &&
+      (settings.my_major ?? '').trim() &&
+      (settings.my_grade ?? '').trim() &&
+      (settings.campus ?? '').trim(),
+  )
+  const readyToSend = providersReady && infoReady
+
+  let sendMode: SendMode = 'send'
+  if (!providersQuery.isLoading && !providersReady) sendMode = 'api'
+  else if (!settingsQuery.isLoading && !infoReady) sendMode = 'info'
+
+  const sendLabel = sendMode === 'api' ? '设置 API' : sendMode === 'info' ? '填写基本信息' : '发送'
+  const inputBlocked = state.streaming || Boolean(state.pending) || !providersReady
 
   const activePlan = useMemo(
     () => plansQuery.data?.find((plan) => plan.id === state.activePlanId) ?? null,
     [plansQuery.data, state.activePlanId],
   )
 
+  const summaryLabel =
+    infoReady && settings
+      ? `${settings.my_major} · ${settings.my_grade} · ${settings.campus}`
+      : '未填写'
+  const modelLabel = activeProvider
+    ? `${activeProvider.model} · 仅操作模拟课表`
+    : '未配置上游 · 仅操作模拟课表'
+
   useEffect(() => {
     if (!open) return
     endRef.current?.scrollIntoView({ block: 'end' })
   }, [open, state.timeline, state.pending, state.streaming])
 
+  useEffect(() => {
+    if (!flash) return
+    const timer = window.setTimeout(() => setFlash(false), 1000)
+    return () => window.clearTimeout(timer)
+  }, [flash])
+
+  const expandRequirements = () => {
+    setRequirementsOpen(true)
+    setFlash(true)
+    window.setTimeout(() => {
+      requirementsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    }, 40)
+  }
+
+  const goSettings = () => {
+    navigate('/settings?tab=ai')
+  }
+
   const submit = () => {
     const text = draft.trim()
-    if (!text || state.streaming || unavailable || state.pending) return
+    if (!text || !readyToSend || state.streaming || state.pending) return
     setDraft('')
     send(text)
+  }
+
+  const handleComposerButton = () => {
+    if (sendMode === 'api') {
+      goSettings()
+      return
+    }
+    if (sendMode === 'info') {
+      expandRequirements()
+      return
+    }
+    submit()
   }
 
   const handleClear = () => {
@@ -415,211 +355,164 @@ export default function AiSidebar({ open, onClose }: { open: boolean; onClose: (
     void reset()
   }
 
+  const composerDisabled =
+    state.streaming ||
+    (sendMode === 'send' && (!readyToSend || Boolean(state.pending) || !draft.trim()))
+
   return (
     <aside
-      style={{
-        ...DRAWER,
-        transform: open ? 'translateX(0)' : 'translateX(102%)',
-        visibility: open ? 'visible' : 'hidden',
-      }}
+      className={`ai-drawer${open ? ' open' : ''}`}
       aria-hidden={!open}
       aria-label="AI 选课助手"
     >
-      <div style={HEADER}>
-        <span style={{ fontWeight: 700, fontSize: 15 }}>🤖 AI 选课助手</span>
-        {activeProvider && (
-          <span style={{ fontSize: 11, opacity: 0.85 }}>{activeProvider.model}</span>
-        )}
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
-          <button type="button" style={ICON_BUTTON} onClick={handleClear}>清空</button>
-          <button type="button" style={ICON_BUTTON} onClick={onClose} aria-label="关闭侧边栏">
-            关闭
+      <header className="ai-head">
+        <div className="ai-title">
+          <span className="ai-logo" aria-hidden="true">
+            <svg viewBox="0 0 24 24" className="icon">
+              <path d="M12 3.5l1.6 4.9 4.9 1.6-4.9 1.6L12 16.5l-1.6-4.9L5.5 10l4.9-1.6z" />
+            </svg>
+          </span>
+          <div>
+            <strong>AI 选课助手</strong>
+            <span className="muted">{modelLabel}</span>
+          </div>
+        </div>
+        <div className="ai-head-actions">
+          <button type="button" className="btn ghost sm" onClick={handleClear}>
+            清空
+          </button>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭侧边栏">
+            ×
           </button>
         </div>
-      </div>
+      </header>
 
-      <div style={{ borderBottom: '1px solid #eee', background: '#fff' }}>
-        <button
-          type="button"
-          onClick={() => setRequirementsOpen((prev) => !prev)}
-          aria-expanded={requirementsOpen}
-          style={{
-            width: '100%',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            padding: '8px 16px',
-            border: 'none',
-            background: '#f8f9fa',
-            cursor: 'pointer',
-            fontSize: 13,
-            color: '#333',
-            textAlign: 'left',
-          }}
-        >
-          <span style={{ fontWeight: 600 }}>基本要求</span>
-          <span style={{ ...MUTED, flex: 1 }}>专业、校区、学分目标与偏好</span>
-          <span style={{ ...MUTED, fontSize: 12 }}>{requirementsOpen ? '收起 ▲' : '展开 ▼'}</span>
-        </button>
-        {requirementsOpen && (
-          <div style={{ padding: '10px 16px 12px', maxHeight: '48vh', overflowY: 'auto' }}>
-            <BasicRequirementsForm />
-          </div>
-        )}
-      </div>
-
-      <div style={{ padding: '8px 16px', borderBottom: '1px solid #eee', background: '#f8f9fa' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, flexWrap: 'wrap' }}>
-          <span style={{ color: '#666' }}>AI 当前计划：</span>
-          {state.activePlanId ? (
-            <>
-              <span style={{ fontWeight: 600, color: '#0d47a1' }}>
-                {activePlan?.name ?? `${state.activePlanId.slice(0, 8)}…`}
-              </span>
-              <Link to="/plans" onClick={onClose} style={{ color: '#1a73e8' }}>查看计划</Link>
-            </>
-          ) : (
-            <span style={MUTED}>尚未选择（AI 会在对话中自行创建或切换）</span>
-          )}
-        </div>
-        <div style={{ ...MUTED, marginTop: 2 }}>
-          AI 只操作模拟课表，不会执行真实选课或抢课。
-        </div>
-      </div>
-
-      <div style={{ flex: 1, overflowY: 'auto', padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div className="ai-body">
         {unavailable && (
-          <div style={{
-            border: '1px solid #ffcc80',
-            background: '#fff8e1',
-            borderRadius: 6,
-            padding: 12,
-            fontSize: 12,
-            color: '#7b5e00',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 6,
-          }}>
+          <div className="ai-setup-banner">
             <span>
-              {noProvider
-                ? '还没有配置 AI 上游，无法开始对话。'
+              {providers.length === 0
+                ? '尚未配置 AI 上游，发送前需要先完成设置。'
                 : 'AI 上游尚未启用，请先在设置页启用一个。'}
             </span>
-            <Link to="/settings" onClick={onClose} style={{ color: '#1a73e8', fontWeight: 600 }}>
-              前往设置
-            </Link>
-          </div>
-        )}
-
-        {state.timeline.length === 0 && !unavailable && (
-          <div style={{ ...MUTED, padding: '24px 8px', textAlign: 'center' }}>
-            直接描述你的选课需求，例如「帮我规划一张晚上没课、少早八的课表」。
-          </div>
-        )}
-
-        {state.timeline.map((item) =>
-          item.kind === 'message' ? (
-            <div
-              key={item.id}
-              style={{
-                alignSelf: item.role === 'user' ? 'flex-end' : 'flex-start',
-                maxWidth: '92%',
-                background: item.role === 'user' ? '#1a73e8' : '#f1f3f4',
-                color: item.role === 'user' ? '#fff' : '#222',
-                borderRadius: 10,
-                padding: '8px 12px',
-                fontSize: 13,
-                whiteSpace: item.role === 'user' ? 'pre-wrap' : undefined,
-                wordBreak: 'break-word',
-              }}
-            >
-              {item.role === 'assistant' ? renderMarkdown(item.content) : item.content}
-            </div>
-          ) : (
-            <ToolCard key={item.id} item={item} />
-          ),
-        )}
-
-        {state.pending && (
-          <AskUserCard
-            key={state.pending.tool_call_id}
-            question={state.pending}
-            disabled={state.streaming}
-            onAnswer={answer}
-          />
-        )}
-
-        {state.streaming && (
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', alignSelf: 'flex-start' }}>
-            <span style={MUTED}>AI 正在回复…</span>
-            <button
-              type="button"
-              onClick={stop}
-              style={{
-                border: '1px solid #dadce0',
-                background: '#fff',
-                borderRadius: 4,
-                padding: '2px 8px',
-                fontSize: 12,
-                cursor: 'pointer',
-                color: '#555',
-              }}
-            >
-              停止
+            <button type="button" className="text-btn" onClick={goSettings}>
+              前往设置 →
             </button>
           </div>
         )}
 
-        {state.error && (
-          <div style={{ background: '#fdecea', color: '#c62828', borderRadius: 6, padding: '8px 12px', fontSize: 12 }}>
-            {state.error}
-          </div>
-        )}
-
-        <div ref={endRef} />
-      </div>
-
-      <div style={{ borderTop: '1px solid #eee', padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <textarea
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-              event.preventDefault()
-              submit()
-            }
-          }}
-          placeholder={
-            unavailable
-              ? '请先在设置页配置并启用上游'
-              : state.pending
-                ? '请先回答上方的问题，或选择「聊聊这一点」'
-                : '描述你的选课需求（Enter 发送，Shift+Enter 换行）'
-          }
-          rows={3}
-          disabled={inputBlocked}
-          style={{
-            width: '100%',
-            boxSizing: 'border-box',
-            padding: '8px',
-            border: '1px solid #ccc',
-            borderRadius: 6,
-            fontSize: 13,
-            resize: 'vertical',
-            background: inputBlocked ? '#f5f5f5' : '#fff',
-          }}
-        />
-        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+        <div
+          className={`requirements${flash ? ' flash' : ''}`}
+          ref={requirementsRef}
+        >
           <button
             type="button"
-            style={inputBlocked || !draft.trim() ? BUTTON_DISABLED : BUTTON}
-            onClick={submit}
-            disabled={inputBlocked || !draft.trim()}
+            className="requirements-summary"
+            onClick={() => setRequirementsOpen((prev) => !prev)}
+            aria-expanded={requirementsOpen}
           >
-            {state.streaming ? '回复中…' : '发送'}
+            <span>基本要求</span>
+            <span className="muted req-summary-label">{summaryLabel}</span>
+            <span className="muted">{requirementsOpen ? '收起 ▲' : '展开 ▼'}</span>
           </button>
+          {requirementsOpen && (
+            <div className="req-body">
+              <BasicRequirementsForm />
+            </div>
+          )}
+        </div>
+
+        <div className="current-plan">
+          <div>
+            <span>AI 当前计划</span>
+            <strong>
+              {state.activePlanId
+                ? activePlan?.name ?? `${state.activePlanId.slice(0, 8)}…`
+                : '尚未选择'}
+            </strong>
+          </div>
+          {state.activePlanId ? (
+            <Link to="/plans" onClick={onClose} className="text-btn">
+              查看 →
+            </Link>
+          ) : (
+            <span className="muted current-plan-hint">AI 会在对话中创建或切换</span>
+          )}
+        </div>
+
+        <div className="chat">
+          {state.timeline.length === 0 && !unavailable && (
+            <div className="ai-empty">
+              直接描述你的选课需求，例如「帮我规划一张晚上没课、少早八的课表」。
+            </div>
+          )}
+
+          {state.timeline.map((item) =>
+            item.kind === 'message' ? (
+              <div key={item.id} className={`msg ${item.role}`}>
+                {item.role === 'assistant' ? renderMarkdown(item.content) : item.content}
+              </div>
+            ) : (
+              <ToolCard key={item.id} item={item} />
+            ),
+          )}
+
+          {state.pending && (
+            <AskUserCard
+              key={state.pending.tool_call_id}
+              question={state.pending}
+              disabled={state.streaming}
+              onAnswer={answer}
+            />
+          )}
+
+          {state.streaming && (
+            <div className="ai-streaming">
+              <span>AI 正在回复…</span>
+              <button type="button" className="btn ghost sm" onClick={stop}>
+                停止
+              </button>
+            </div>
+          )}
+
+          {state.error && <div className="ai-error">{state.error}</div>}
+
+          <div ref={endRef} />
         </div>
       </div>
+
+      <footer className="ai-foot">
+        <div className="ai-composer">
+          <textarea
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault()
+                handleComposerButton()
+              }
+            }}
+            placeholder={
+              !providersReady
+                ? '请先在设置页配置并启用上游'
+                : state.pending
+                  ? '请先回答上方的问题，或选择「聊聊这一点」'
+                  : '描述你的选课需求（Enter 发送，Shift+Enter 换行）'
+            }
+            rows={2}
+            disabled={inputBlocked}
+          />
+          <button
+            type="button"
+            className={`btn sm ${sendMode === 'send' ? 'primary' : 'tonal'}`}
+            onClick={handleComposerButton}
+            disabled={composerDisabled}
+          >
+            {sendLabel}
+          </button>
+        </div>
+        <p className="ai-note">AI 不会执行真实选课，也不具备任何选课工具。</p>
+      </footer>
     </aside>
   )
 }

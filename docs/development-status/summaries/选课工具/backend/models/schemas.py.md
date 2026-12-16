@@ -19,6 +19,7 @@ Pydantic 数据模型定义。为所有 API 响应提供结构化数据模型。
 - `plans/optimizer.py` — 使用 `OptimizeConstraints`、`OptimizeResult`、`PlanConflict`、`PlanItem`
 - `plans/tools.py` — 使用查询、预览、批量、指标与优化契约
 - `routers/plans.py` — 使用计划设置、批量、预览、指标与优化请求模型
+- `routers/ratings.py` — 使用 `RatingsStatus`、`RatingsToggleRequest`（任务 010 s7）
 
 ## 关键词
 
@@ -103,3 +104,21 @@ Pydantic 数据模型定义。为所有 API 响应提供结构化数据模型。
   `SelectPreflightResult`（`candidates`、`skipped`、`failed` 三组清单），用于一键选课只读预检；
   不包含任何真实选课请求/结果字段。
 
+## 任务 010 s4（计划周序列）
+
+- 新增 `PlanSeries`：单条统计图周序列，字段 `day`（`all`/`1`-`7`）、`period`
+  （`all`/`morning`/`afternoon`/`evening`）、`metric`（`stress`/`periods`/
+  `full_probability`）、`unit`（`score`/`periods`/`probability`）与 `values`。
+  `values` 与响应 `weeks` 一一对齐，保留 4 位小数且不含 NaN。
+- 新增 `PlanSeriesResponse`：`plan_id`、`weeks`（1..max_week）与 `series` 列表。
+- 均为追加模型，不改变既有分析/计划模型字段与语义。
+
+
+## 任务 010 s7（评价数据状态）
+
+- 新增 `RatingsCounts`：`teachers`、`courses`、`evaluations` 三个计数。
+- 新增 `RatingsStatus`：`enabled`、`data_present`、`schema_version`、`generated_at`、
+  `imported_at`、`source`、`counts`、`error`；只描述状态与统计，不含本机路径、
+  原始文件内容或评价正文。
+- 新增 `RatingsToggleRequest`：`enabled`，用于启用/停用评价数据。
+- 均为追加模型，不改变既有课程/计划/AI 模型。

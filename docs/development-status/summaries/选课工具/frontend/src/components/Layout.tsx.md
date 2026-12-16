@@ -2,23 +2,36 @@
 
 ## 功能
 
-页面布局壳组件。包含顶部导航栏（Logo、首页/可选课程/我的课表/模拟课表/设置导航链接、登录状态指示器/退出按钮）和 `Outlet` 主内容区域。已登录时显示完整导航，未登录时仅显示 Logo。任务 005 在导航中新增「模拟课表」（`/plans`）；任务 006 s5 新增「设置」（`/settings`）、「🤖 AI 助手」开合按钮，并在已登录时挂载全局 `AiSidebar`。
+页面布局壳组件（任务 010 s1 重做）。
+
+- 新顶栏：品牌（SCU 选课）、主导航（概览/可选课程/我的课表/模拟课表/评价库/设置）、抢课状态栏、打开教务处、AI 助手开关与退出登录；当前路由用 `NavLink` 高亮。
+- 打开教务处保留原行为：`window.open('http://localhost:8000/', '_blank')`。
+- AI 侧栏开关写入 `localStorage`（键 `scuclass.ai.open`），默认打开、刷新保持；≤900px 同时渲染遮罩，点击关闭。
+- 布局：`.app-shell` 横向 flex，`.app` 为内容列，`AiSidebar` 作为右侧列参与布局（桌面挤压、移动覆盖由 `styles/layout.css` 控制）。
+- 保留退出登录、`GrabTaskBar`（含 ErrorBoundary 兜底）与登录守卫。
 
 ## 关系
 
 ### 调用 / 引用
 
-- `hooks/useAuth.ts` — 获取登录状态、退出登录
-- `components/AiSidebar.tsx` — 全局 AI 右侧抽屉，`open`/`onClose` 由本地状态控制
+- `hooks/useAuth.ts` — 登录状态与退出
+- `components/AiSidebar.tsx` — 全局 AI 侧栏，`open`/`onClose` 由本地状态控制
+- `components/GrabTaskBar.tsx` — 顶栏抢课状态
+- `components/ErrorBoundary.tsx` — 抢课状态栏异常兜底
+- `react-router-dom` — `Link`/`NavLink`/`Outlet`/`useNavigate`
 
 ## 关键词
 
 ### 组件
 
-- `Layout` — 页面布局壳，使用 react-router-dom `Outlet` 渲染子路由
-- `aiOpen` / `setAiOpen` — AI 侧边栏开合状态
+- `Layout` — 页面布局壳，使用 `Outlet` 渲染子路由
+- `NAV_ITEMS` — 主导航配置
+- `readAiOpen()` / `AI_OPEN_KEY` — AI 开关持久化
 
 ## 被依赖
 
 <!-- 无已知消费者 -->
 
+## 任务 010 s12（收尾修复）
+
+- `aiOpen` 变化时同步 `document.body.classList.toggle('ai-open', ...)`，供 fixed 抽屉在桌面端让出 420px 的 AI 侧栏宽度。

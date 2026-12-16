@@ -247,5 +247,18 @@ class Settings:
         )
     )
 
+    # ── 教师评价数据（任务 010 s7）─────────────────────────────
+    # 评价数据根目录（项目外）：导入后的 data/ 与启用状态文件放在其下/同级。
+    RATINGS_DIR: str = field(
+        default_factory=lambda: os.getenv(
+            "RATINGS_DIR",
+            str(Path.home() / ".config" / "scu-course-tool" / "ratings"),
+        )
+    )
+    # 允许导入的评价 zip 大小上限（MB）。
+    RATINGS_MAX_ZIP_MB: int = field(
+        default_factory=lambda: int(os.getenv("RATINGS_MAX_ZIP_MB", "50"))
+    )
+
 
 settings = Settings()

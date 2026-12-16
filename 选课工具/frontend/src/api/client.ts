@@ -34,12 +34,26 @@ function combineAbortSignals(...signals: AbortSignal[]): AbortSignal {
   return controller.signal
 }
 
+interface RequestBehavior {
+  /**
+   * 401 时是否跳转登录页，默认 true。
+   * 需登录但计划页可优雅降级的端点（如计划周序列）传 false，
+   * 由调用方展示提示，不打断页面其他功能。
+   */
+  redirectOn401?: boolean
+  /** 是否默认发送 `Content-Type: application/json`，默认 true；multipart 上传传 false。 */
+  jsonContentType?: boolean
+  /** 自定义超时毫秒数，默认 15s。 */
+  timeoutMs?: number
+}
+
 async function request<T>(
   url: string,
   options?: RequestInit,
+  behavior?: RequestBehavior,
 ): Promise<T> {
   const timeoutController = new AbortController()
-  const timeoutId = setTimeout(() => timeoutController.abort(), TIMEOUT_MS)
+  const timeoutId = setTimeout(() => timeoutController.abort(), behavior?.timeoutMs ?? TIMEOUT_MS)
 
   // 合并外部 signal 与超时 signal
   const externalSignal = options?.signal
@@ -53,7 +67,7 @@ async function request<T>(
       signal: combinedSignal,
       credentials: 'include',
       headers: {
-        'Content-Type': 'application/json',
+        ...(behavior?.jsonContentType === false ? {} : { 'Content-Type': 'application/json' }),
         'X-Client-Id': getClientId(),
         ...options?.headers,
       },
@@ -62,8 +76,10 @@ async function request<T>(
     clearTimeout(timeoutId)
 
     if (res.status === 401) {
-      // 未登录，跳转登录页
-      window.location.href = '/login'
+      // 未登录；默认跳转登录页，标记 redirectOn401=false 时交由调用方降级处理。
+      if (behavior?.redirectOn401 !== false) {
+        window.location.href = '/login'
+      }
       throw new ApiError('未登录', 401)
     }
 
@@ -572,6 +588,28 @@ export interface PlanAnalysis {
   notes: string[]
 }
 
+// ── 计划周序列（任务 010 s4/s5，统计图数据）─────────────────
+
+export type PlanSeriesDay = 'all' | '1' | '2' | '3' | '4' | '5' | '6' | '7'
+export type PlanSeriesPeriod = 'all' | 'morning' | 'afternoon' | 'evening'
+export type PlanSeriesMetric = 'stress' | 'periods' | 'full_probability'
+
+export interface PlanSeries {
+  day: PlanSeriesDay
+  period: PlanSeriesPeriod
+  metric: PlanSeriesMetric
+  unit: 'score' | 'periods' | 'probability'
+  /** 与响应 `weeks` 一一对齐的每周原始值；满课概率为 0–1 小数。 */
+  values: number[]
+}
+
+export interface PlanSeriesResponse {
+  plan_id: string
+  /** 周次 1..max_week；无可用周次时为空数组。 */
+  weeks: number[]
+  series: PlanSeries[]
+}
+
 // ── 一键选课只读预检（任务 007 s5）──────────────────────────
 // 预检端点只读：不写计划、不调用任何真实选课端点。
 
@@ -692,6 +730,18 @@ export function updatePlanSettings(value: PlanSettings): Promise<ApiResponse<Pla
 
 export function fetchPlanAnalysis(planId: string): Promise<ApiResponse<PlanAnalysis>> {
   return request<ApiResponse<PlanAnalysis>>(`${planPath(planId)}/analysis`)
+}
+
+/**
+ * 只读计划周序列（统计图数据）。
+ * 该端点需登录教务；401 时不跳转登录页，交由计划页显示提示并保持其余功能可用。
+ */
+export function fetchPlanSeries(planId: string): Promise<ApiResponse<PlanSeriesResponse>> {
+  return request<ApiResponse<PlanSeriesResponse>>(
+    `${planPath(planId)}/series`,
+    undefined,
+    { redirectOn401: false },
+  )
 }
 
 /** 一键选课只读预检：返回候选/跳过/失败清单，不提交任何选课。 */
@@ -984,4 +1034,262 @@ export function resetAiConversation(
     `/ai/conversations/${encodeURIComponent(conversationId)}`,
     { method: 'DELETE' },
   )
+}
+
+// ── 教师评价库（任务 010 s9）──────────────────────────────────
+// 评价数据由用户导入并启用；以下接口只读写统计数据与脱敏评价正文，
+// 不包含 API Key、原始 zip/jsonl 或评价者身份。
+
+export interface RatingsCounts {
+  teachers: number
+  courses: number
+  evaluations: number
+}
+
+export interface RatingsStatus {
+  enabled: boolean
+  data_present: boolean
+  schema_version: number | null
+  generated_at: string | null
+  imported_at: string | null
+  source: string
+  counts: RatingsCounts
+  error: string | null
+}
+
+/** 评价分布；键为枚举值的字符串形式（如 "10"/"80"）。 */
+export interface RatingsDistributions {
+  rate_dist: Record<string, number>
+  check_dist: Record<string, number>
+  score_dist: Record<string, number>
+  exam_dist: Record<string, number>
+}
+
+export interface TeacherRatingSummary {
+  key: string
+  name: string
+  college: string
+  same_name_group: string
+  avg_rate: number | null
+  evaluation_count: number
+  course_count: number
+  check_dist: Record<string, number>
+  score_dist: Record<string, number>
+  exam_dist: Record<string, number>
+}
+
+export interface CourseRatingSummary {
+  key: string
+  display_name: string
+  avg_rate: number | null
+  evaluation_count: number
+  course_count: number
+  teacher_count: number
+}
+
+export interface TeacherRatingCourse {
+  id: string
+  name: string
+  campus: string
+  category: number | null
+  rate: number | null
+}
+
+export interface RatingEvaluation {
+  id: string
+  course_id: string
+  course_name: string
+  rate: number | null
+  check_probability: number | null
+  score: number | null
+  exam_method: number | null
+  description: string
+  created_at: string | null
+  joint_course: boolean
+}
+
+export interface RatingEvaluationPage {
+  items: RatingEvaluation[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export interface TeacherRatingDetail {
+  key: string
+  name: string
+  college: string
+  same_name_group: string
+  aliases: string[]
+  avg_rate: number | null
+  evaluation_count: number
+  course_count: number
+  stats: RatingsDistributions
+  courses: TeacherRatingCourse[]
+  evaluations: RatingEvaluationPage
+}
+
+export interface CourseRatingTeacher {
+  key: string
+  name: string
+  college: string
+}
+
+export interface CourseRatingDetail {
+  key: string
+  display_name: string
+  base_name: string
+  course_count: number
+  teacher_count: number
+  teachers: CourseRatingTeacher[]
+  campuses: string[]
+  categories: number[]
+  avg_rate: number | null
+  evaluation_count: number
+  stats: RatingsDistributions
+  evaluations: RatingEvaluationPage
+}
+
+export interface RatingsTeacherSearchResult {
+  items: TeacherRatingSummary[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export interface RatingsCourseSearchResult {
+  items: CourseRatingSummary[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export interface RatingsResolveRequest {
+  course_name: string
+  teacher: string
+  department: string
+}
+
+export interface RatingsMatchInfo {
+  teacher_method: string | null
+  course_method: string | null
+}
+
+export interface RatingsResolved {
+  matched: boolean
+  teacher: TeacherRatingSummary | null
+  course: CourseRatingSummary | null
+  match: RatingsMatchInfo
+}
+
+export interface RatingsResolveBatchItem {
+  course_code: string
+  seq_code: string
+  course_name: string
+  teacher: string
+  department: string
+}
+
+export interface RatingsResolveBatchItemResult extends RatingsResolved {
+  course_code: string
+  seq_code: string
+}
+
+export interface RatingsResolveBatchResult {
+  items: RatingsResolveBatchItemResult[]
+}
+
+export function fetchRatingsStatus(): Promise<ApiResponse<RatingsStatus>> {
+  return request<ApiResponse<RatingsStatus>>('/ratings/status')
+}
+
+/**
+ * 上传评价数据 zip。multipart 上传不设置 JSON Content-Type，
+ * 由浏览器写入 boundary；50MB 上限由后端校验。
+ */
+export function importRatings(file: File): Promise<ApiResponse<RatingsStatus>> {
+  const form = new FormData()
+  form.append('file', file)
+  return request<ApiResponse<RatingsStatus>>(
+    '/ratings/import',
+    { method: 'POST', body: form },
+    { jsonContentType: false, timeoutMs: 120000 },
+  )
+}
+
+export function toggleRatings(enabled: boolean): Promise<ApiResponse<RatingsStatus>> {
+  return request<ApiResponse<RatingsStatus>>('/ratings/toggle', {
+    method: 'POST',
+    body: JSON.stringify({ enabled }),
+  })
+}
+
+export function deleteRatings(): Promise<ApiResponse<RatingsStatus>> {
+  return request<ApiResponse<RatingsStatus>>('/ratings/data', { method: 'DELETE' })
+}
+
+function ratingsQuery(params: Record<string, string | number>): string {
+  const search = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    search.set(key, String(value))
+  }
+  return search.toString()
+}
+
+export function searchRatingTeachers(
+  q = '',
+  limit = 20,
+  offset = 0,
+): Promise<ApiResponse<RatingsTeacherSearchResult>> {
+  return request<ApiResponse<RatingsTeacherSearchResult>>(
+    `/ratings/teachers?${ratingsQuery({ q, limit, offset })}`,
+  )
+}
+
+export function fetchTeacherRatingDetail(
+  key: string,
+  limit = 20,
+  offset = 0,
+): Promise<ApiResponse<TeacherRatingDetail>> {
+  return request<ApiResponse<TeacherRatingDetail>>(
+    `/ratings/teachers/detail?${ratingsQuery({ key, limit, offset })}`,
+  )
+}
+
+export function searchRatingCourses(
+  q = '',
+  limit = 20,
+  offset = 0,
+): Promise<ApiResponse<RatingsCourseSearchResult>> {
+  return request<ApiResponse<RatingsCourseSearchResult>>(
+    `/ratings/courses?${ratingsQuery({ q, limit, offset })}`,
+  )
+}
+
+export function fetchCourseRatingDetail(
+  key: string,
+  limit = 20,
+  offset = 0,
+): Promise<ApiResponse<CourseRatingDetail>> {
+  return request<ApiResponse<CourseRatingDetail>>(
+    `/ratings/courses/detail?${ratingsQuery({ key, limit, offset })}`,
+  )
+}
+
+export function resolveRatings(
+  body: RatingsResolveRequest,
+): Promise<ApiResponse<RatingsResolved>> {
+  return request<ApiResponse<RatingsResolved>>('/ratings/resolve', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+export function resolveRatingsBatch(
+  items: RatingsResolveBatchItem[],
+): Promise<ApiResponse<RatingsResolveBatchResult>> {
+  return request<ApiResponse<RatingsResolveBatchResult>>('/ratings/resolve-batch', {
+    method: 'POST',
+    body: JSON.stringify({ items }),
+  })
 }

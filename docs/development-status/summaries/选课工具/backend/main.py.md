@@ -8,6 +8,8 @@ FastAPI 应用入口。创建 FastAPI 实例，注册 CORS 中间件（开发/�
 
 任务 006 s3 在此挂载 `ai.router`（`prefix="/api"`），暴露 AI 上游设置端点（`/api/ai/providers*`）。
 
+任务 010 s7 在此挂载 `ratings.router`（`prefix="/api"`），暴露评价数据管理端点（`/api/ratings/*`）。
+
 ## 关系
 
 ### 调用 / 引用

@@ -24,6 +24,7 @@
 - `usePlans()` — 计划摘要列表（queryKey `['plans']`）
 - `usePlan(planId)` — 计划详情（`['plan', planId]`，无 id 时不启用）
 - `usePlanAnalysis(planId)` — 计划分析（`['planAnalysis', planId]`）
+- `usePlanSeries(planId)` — 计划周序列（`['planSeries', planId]`，无 id 时不启用）
 - `usePlanSettings()` — 计划设置（`['planSettings']`）
 - `usePlanVersions(planId)` — 版本历史摘要列表（`['planVersions', planId]`，无 id 时不启用）
 
@@ -38,7 +39,7 @@
 ### 内部函数
 
 - `unwrap<T>()` — 解包 `{success, data, error}` 并在失败时抛错
-- `useInvalidatePlanQueries()` — 统一失效 plans/plan/planAnalysis/planSettings/planVersions 相关 query
+- `useInvalidatePlanQueries()` — 统一失效 plans/plan/planAnalysis/planSeries/planSettings/planVersions 相关 query
 
 ## 任务 005 追加（资格/强选）
 
@@ -47,6 +48,11 @@
 ## 审查修复（s5）
 
 - `usePatchPlanItem` 的 patch 类型增加 `forced`。
+
+## 任务 010 s5（计划周序列查询）
+
+- 新增 `usePlanSeries(planId)` 查询（queryKey `['planSeries', planId]`，无 id 时不启用），调用 `fetchPlanSeries`。
+- `useInvalidatePlanQueries` 增加失效 `['planSeries']`，计划/分析相关 mutation 后统计图数据同步刷新。
 
 ## 被依赖
 

@@ -25,25 +25,43 @@ import { useCourses, useSchedule, useFilterOptions, useFullCachedCourses } from 
 import { fetchCourses, refreshEnrollments, fetchMajors, ApiError, type CourseInfo, type SingleSelectResult } from '../api/client'
 import { setFullCache, clearFullCache, clearPageCache, CACHE_TTL } from '../utils/courseCache'
 import { usePlans, useAddPlanItem } from '../hooks/usePlans'
+import {
+  indexRatingResolveResults,
+  ratingResolveKey,
+  useRatingsResolveBatch,
+  useRatingsStatus,
+} from '../hooks/useRatings'
 import CourseCard from '../components/CourseCard'
+import CourseDetailDrawer from '../components/CourseDetailDrawer'
+import RatingDrawer, { type RatingTarget } from '../components/RatingDrawer'
 import FilterBar, { type FilterValues } from '../components/FilterBar'
 import { submitSelectCourse, fetchSelectCaptcha, batchSelectCourses, startGrab, getGrabStatus, stopGrab, submitGrabCaptcha, listGrabTasks, addGrabCourses, type GrabStatusData } from '../api/client'
-import type { ScheduleCourse } from '../api/client'
+import type {
+  RatingsResolveBatchItem,
+  RatingsResolveBatchItemResult,
+  ScheduleCourse,
+} from '../api/client'
 
 // ── 工具函数 ──────────────────────────────────────────────────
 
-/** 检查课程是否与已有课表存在时间段重叠冲突 */
-function hasTimeConflict(course: CourseInfo, schedule: ScheduleCourse[]): boolean {
-  return schedule.some(sc =>
-    course.time_slots.some(ts1 =>
+/** 当前课表中与本课程时间重叠的其他课程（排除课程号相同的已选课程） */
+function conflictingCourses(course: CourseInfo, schedule: ScheduleCourse[]): ScheduleCourse[] {
+  return schedule.filter(sc => {
+    if (sc.course_code === course.course_code) return false
+    return course.time_slots.some(ts1 =>
       sc.time_slots.some(ts2 => {
         if (ts1.weekday !== ts2.weekday) return false
         const ts1End = ts1.start_period + ts1.duration
         const ts2End = ts2.start_period + ts2.duration
         return !(ts1End <= ts2.start_period || ts2End <= ts1.start_period)
       }),
-    ),
-  )
+    )
+  })
+}
+
+/** 检查课程是否与已有课表存在时间段重叠冲突（自身已选不算冲突） */
+function hasTimeConflict(course: CourseInfo, schedule: ScheduleCourse[]): boolean {
+  return conflictingCourses(course, schedule).length > 0
 }
 
 /** 解析课程限制文本，判断某专业是否有资格选课（前端版，与后端逻辑一致） */
@@ -322,6 +340,10 @@ export default function CoursesPage() {
   const [captchaLoading, setCaptchaLoading] = useState(false)
   const [captchaRequired, setCaptchaRequired] = useState(false)
   const [inputCode, setInputCode] = useState('')
+
+  // ── 课程详情抽屉与评价抽屉 ──
+  const [detailCourse, setDetailCourse] = useState<CourseInfo | null>(null)
+  const [ratingTarget, setRatingTarget] = useState<RatingTarget | null>(null)
 
   // ── 批量选课状态 ──
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set())
@@ -609,6 +631,31 @@ export default function CoursesPage() {
   const showingTotal = displayResult.total
   const showingTotalPages = Math.max(1, Math.ceil(showingTotal / pageSize))
 
+  // ── 当前页课程的评价摘要（批量解析，按课程号+课序号缓存） ──
+  const ratingsStatus = useRatingsStatus()
+  const ratingsEnabled = Boolean(ratingsStatus.data?.enabled)
+  const ratingItems = useMemo<RatingsResolveBatchItem[]>(
+    () =>
+      showingCourses.map(course => ({
+        course_code: course.course_code,
+        seq_code: course.seq_code,
+        course_name: course.name,
+        teacher: course.teachers.join('、'),
+        department: course.department,
+      })),
+    [showingCourses],
+  )
+  const ratingBatch = useRatingsResolveBatch(ratingItems, ratingsEnabled)
+  const ratingMap = useMemo(() => {
+    const map = new Map<string, RatingsResolveBatchItemResult>()
+    if (ratingsEnabled && ratingBatch.data) {
+      for (const [key, result] of indexRatingResolveResults(ratingBatch.data.items)) {
+        map.set(key, result)
+      }
+    }
+    return map
+  }, [ratingsEnabled, ratingBatch.data])
+
   const scheduleIds = new Set(
     (scheduleRes?.data || []).map(c => c.course_code),
   )
@@ -616,8 +663,9 @@ export default function CoursesPage() {
   // ── 全选状态（计算属性） ──
   const selectableCourses = showingCourses.filter(c => {
     const isFull = c.remaining <= 0
-    const isConflict = scheduleIds.has(c.course_code)
-    return !isFull && !isConflict
+    const isSelected = scheduleIds.has(c.course_code)
+    const isConflict = !isSelected && hasTimeConflict(c, scheduleData)
+    return !isFull && !isSelected && !isConflict
   })
   const allSelected = selectableCourses.length > 0 &&
     selectableCourses.every(c => selectedKeys.has(`${c.course_code}_${c.seq_code}`))
@@ -765,14 +813,15 @@ export default function CoursesPage() {
       const keys = new Set<string>()
       for (const c of showingCourses) {
         const isFull = c.remaining <= 0
-        const isConflict = scheduleIds.has(c.course_code)
-        if (!isFull && !isConflict) {
+        const isSelected = scheduleIds.has(c.course_code)
+        const isConflict = !isSelected && hasTimeConflict(c, scheduleData)
+        if (!isFull && !isSelected && !isConflict) {
           keys.add(`${c.course_code}_${c.seq_code}`)
         }
       }
       setSelectedKeys(keys)
     }
-  }, [allSelected, showingCourses, scheduleIds])
+  }, [allSelected, showingCourses, scheduleIds, scheduleData])
 
   /** 一键提交批量选课 */
   const handleBatchSelect = useCallback(async () => {
@@ -1115,149 +1164,65 @@ export default function CoursesPage() {
   // 无缓存数据时才需要看 cacheLoaded（第一次请求或正在逐页拉取）
   const loading = !hasCacheData && (!cacheLoaded || (hasFilter && isFetching && showingCourses.length === 0))
 
+  const selectedInPage = showingCourses.filter(c => scheduleIds.has(c.course_code)).length
+  const conflictInPage = showingCourses.filter(
+    c => !scheduleIds.has(c.course_code) && hasTimeConflict(c, scheduleData),
+  ).length
+
+  const closeSelectDialog = () => {
+    if (selectingLoading) return
+    setSelecting(null)
+    setSelectError(null)
+  }
+
+  const refreshCaptcha = () => {
+    setCaptchaLoading(true)
+    fetchSelectCaptcha()
+      .then(res => {
+        if (res.success && res.data?.captcha) setCaptchaUrl(res.data.captcha)
+      })
+      .catch(() => {})
+      .finally(() => setCaptchaLoading(false))
+  }
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      {/* ── 标题栏 ── */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <h2 style={{ margin: 0, fontSize: 22 }}>可选课程</h2>
-          <span style={{ fontSize: 13, color: '#888' }}>
+    <div className="page courses-page">
+      {/* ── 页头 ── */}
+      <div className="page-head">
+        <div>
+          <p className="overline">课程目录</p>
+          <h1>可选课程</h1>
+          <p className="lede">
             {hasCacheData || hasFullCache || fullPhase === 'done'
-              ? `共 ${(hasCacheData ? cachedCourses : fullState.courses).length} 门课程${displayResult.total !== (hasCacheData ? cachedCourses : fullState.courses).length ? `（筛选后 ${displayResult.total} 门）` : ''}`
-              : `共 ${showingTotal} 门课程`
-            }
-          </span>
-          {/* 全选复选框 — 仅当有课程时显示 */}
-          {showingCourses.length > 0 && (
-            <label style={{
-              display: 'flex', alignItems: 'center', gap: 4,
-              fontSize: 13, cursor: 'pointer', userSelect: 'none',
-              color: '#555', marginLeft: 8,
-            }}>
-              <input
-                type="checkbox"
-                checked={allSelected}
-                onChange={handleSelectAll}
-                style={{ width: 16, height: 16, cursor: 'pointer', accentColor: '#1a73e8' }}
-              />
-              <span>全选</span>
-            </label>
-          )}
+              ? `共 ${(hasCacheData ? cachedCourses : fullState.courses).length} 门课程${displayResult.total !== (hasCacheData ? cachedCourses : fullState.courses).length ? `，筛选后 ${displayResult.total} 门` : ''}。可查看上课地点与剩余名额，加入模拟课表或直接选课。`
+              : `当前显示 ${showingTotal} 门课程。可查看上课地点与剩余名额，加入模拟课表或直接选课。`}
+          </p>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          {/* 全量获取进度 */}
+        <div className="head-actions">
           {!hasCacheData && !hasFullCache && fullPhase === 'running' && (
-            <span style={{ fontSize: 12, color: '#1976d2', background: '#e3f2fd', padding: '2px 8px', borderRadius: 4 }}>
+            <span className="tag blue">
               同步中 {fullState.courses.length}{fullState.total > 0 ? `/${fullState.total}` : ''}
             </span>
           )}
-          {/* 缓存状态标签 */}
           {(hasCacheData || hasFullCache) && (
-            <>
-              <span className="cache-badge" style={{
-                fontSize: 12, color: '#2e7d32', background: '#e8f5e9',
-                padding: '2px 8px', borderRadius: 4,
-              }}>
-                📦 缓存 • {cacheTimestamp ? formatTTL(cacheTimestamp) + '有效' : ''}
-              </span>
-              {cacheTimestamp > 0 && (
-                <span style={{ fontSize: 11, color: '#999' }}>
-                  ({formatTime(cacheTimestamp)})
-                </span>
-              )}
-            </>
-          )}
-          {cacheSource === 'page' && (
-            <span style={{ fontSize: 12, color: '#f57c00', background: '#fff3e0', padding: '2px 8px', borderRadius: 4 }}>
-              页面缓存
+            <span className="tag success">
+              📦 缓存{cacheTimestamp ? ` · ${formatTTL(cacheTimestamp)}有效` : ''}
             </span>
           )}
-        </div>
-      </div>
-
-      {/* ── 操作栏：自动同步开关 / 刷新 / 刷新人数 ── */}
-      <div style={{
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        padding: '8px 12px',
-        background: '#fafafa',
-        borderRadius: 8,
-        border: '1px solid #eee',
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          {/* 自动同步开关 */}
-          <label style={{
-            display: 'flex', alignItems: 'center', gap: 6,
-            fontSize: 13, cursor: 'pointer', userSelect: 'none',
-          }}>
-            <div
-              onClick={() => setAutoFetch(!autoFetch)}
-              style={{
-                width: 36, height: 20, borderRadius: 10,
-                background: autoFetch ? '#1a73e8' : '#ccc',
-                position: 'relative', cursor: 'pointer',
-                transition: 'background 0.2s',
-              }}
-            >
-              <div style={{
-                width: 16, height: 16, borderRadius: 8,
-                background: '#fff', position: 'absolute',
-                top: 2, left: autoFetch ? 18 : 2,
-                transition: 'left 0.2s',
-                boxShadow: '0 1px 2px rgba(0,0,0,0.2)',
-              }} />
-            </div>
-            <span>自动同步{autoFetch ? '（后台拉取全量）' : ''}</span>
-          </label>
-          {!autoFetch && (
-            <span style={{ fontSize: 11, color: '#e65100' }}>
-              已暂停全量获取，仅显示当前页面数据
-            </span>
-          )}
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          {/* 缓存信息 */}
-          {cacheTimestamp > 0 && (
-            <span style={{ fontSize: 11, color: '#999' }}>
-              缓存于 {formatTime(cacheTimestamp)}
-            </span>
-          )}
-
-          {/* 刷新人数 */}
+          {cacheSource === 'page' && <span className="tag warning">页面缓存</span>}
           <button
-            onClick={handleRefreshEnrollments}
-            disabled={refreshingEnroll || showingCourses.length === 0}
-            title="仅更新选课人数，不更新课程内容"
-            style={{
-              padding: '6px 14px',
-              border: '1px solid #ddd',
-              borderRadius: 4,
-              background: refreshingEnroll ? '#f0f0f0' : '#fff',
-              color: refreshingEnroll ? '#aaa' : '#555',
-              cursor: refreshingEnroll ? 'default' : 'pointer',
-              fontSize: 13, whiteSpace: 'nowrap',
-            }}
-          >
-            {refreshingEnroll ? '⏳ 刷新中...' : lastRefreshTime ? `🔄 人数（上次: ${lastRefreshTime}）` : '🔄 刷新人数'}
-          </button>
-
-          {/* 刷新 */}
-          <button
+            type="button"
+            className="btn outline"
             onClick={handleFullRefresh}
             title="清除本地缓存，重新从教务系统获取全部课程"
-            style={{
-              padding: '6px 14px',
-              border: '1px solid #ddd',
-              borderRadius: 4,
-              background: '#fff',
-              color: '#555',
-              cursor: 'pointer',
-              fontSize: 13, whiteSpace: 'nowrap',
-            }}
           >
-            🔄 刷新课程
+            <svg viewBox="0 0 24 24" className="icon" aria-hidden="true">
+              <path d="M4 12a8 8 0 0 1 13.7-5.7L20 8.5" />
+              <path d="M20 4v4.5h-4.5" />
+              <path d="M20 12a8 8 0 0 1-13.7 5.7L4 15.5" />
+              <path d="M4 20v-4.5h4.5" />
+            </svg>
+            全量同步
           </button>
         </div>
       </div>
@@ -1270,18 +1235,90 @@ export default function CoursesPage() {
         majors={majors}
       />
 
-      {/* 加入模拟课表的目标计划 */}
-      <div style={{
-        display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
-        padding: '8px 12px', background: '#faf5ff', border: '1px solid #e1bee7',
-        borderRadius: 8, fontSize: 13,
-      }}>
-        <span style={{ color: '#6a1b9a', fontWeight: 600 }}>模拟课表</span>
+      {/* ── 列表工具栏 ── */}
+      <div className="list-toolbar courses-toolbar">
+        <span className="list-count">
+          共 <strong>{showingTotal}</strong> 门 · 当前显示 {showingCourses.length} 门
+          <span className="tag success">已选 {selectedInPage}</span>
+          <span className="tag danger">冲突 {conflictInPage}</span>
+          {cacheTimestamp > 0 && <span className="list-cache-time">缓存于 {formatTime(cacheTimestamp)}</span>}
+        </span>
+        <div className="toolbar-actions">
+          {showingCourses.length > 0 && (
+            <button type="button" className="text-btn" onClick={handleSelectAll}>
+              {allSelected ? '取消全选' : '全选本页'}
+            </button>
+          )}
+          <label className="select-field compact">
+            <span>排序</span>
+            <select value={sortBy} onChange={(e) => { setSortBy(e.target.value); setPage(1) }}>
+              <option value="default">默认排序</option>
+              <option value="probability_desc">选中概率 ↓</option>
+              <option value="probability_asc">选中概率 ↑</option>
+            </select>
+          </label>
+
+          <div className="prob-filter">
+            <span>概率 {probMin}% ~ {probMax}%</span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={probMin}
+              aria-label="最低选中概率"
+              onChange={(e) => {
+                const value = Math.min(Number(e.target.value), probMax - 5)
+                setProbMin(value)
+                setPage(1)
+              }}
+            />
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={probMax}
+              aria-label="最高选中概率"
+              onChange={(e) => {
+                const value = Math.max(Number(e.target.value), probMin + 5)
+                setProbMax(value)
+                setPage(1)
+              }}
+            />
+            {(probMin > 0 || probMax < 100) && (
+              <button type="button" className="text-btn" onClick={() => { setProbMin(0); setProbMax(100); setPage(1) }}>
+                清除
+              </button>
+            )}
+          </div>
+
+          <label className="switch">
+            <input type="checkbox" checked={autoFetch} onChange={() => setAutoFetch(!autoFetch)} />
+            <span>自动同步</span>
+          </label>
+
+          <button
+            type="button"
+            className="btn outline sm"
+            onClick={handleRefreshEnrollments}
+            disabled={refreshingEnroll || showingCourses.length === 0}
+            title="仅更新选课人数，不更新课程内容"
+          >
+            {refreshingEnroll ? '刷新中…' : lastRefreshTime ? `刷新人数（上次 ${lastRefreshTime}）` : '刷新人数'}
+          </button>
+        </div>
+      </div>
+      {!autoFetch && <p className="toolbar-hint">已暂停全量获取，仅显示当前页面数据。</p>}
+
+      {/* ── 加入模拟课表的目标计划 ── */}
+      <div className="plan-bar">
+        <span className="plan-bar-label">模拟课表</span>
         {plans.length > 0 ? (
           <select
+            className="plan-select"
             value={targetPlanId}
-            onChange={e => { setTargetPlanId(e.target.value); setPlanNotice(null) }}
-            style={{ padding: '4px 8px', borderRadius: 4, border: '1px solid #ce93d8' }}
+            onChange={(e) => { setTargetPlanId(e.target.value); setPlanNotice(null) }}
           >
             {plans.map(plan => (
               <option key={plan.id} value={plan.id}>
@@ -1290,285 +1327,91 @@ export default function CoursesPage() {
             ))}
           </select>
         ) : (
-          <span style={{ color: '#888' }}>暂无计划，请先到「模拟课表」页创建</span>
+          <span className="plan-bar-muted">暂无计划，请先到「模拟课表」页创建</span>
         )}
-        <span style={{ color: '#888' }}>在课程卡点「＋模拟课表」加入；满员/限制课程会先提示，可强制加入。</span>
+        <span className="plan-bar-hint">在课程卡点「＋ 模拟课表」加入；满员/限制课程会先提示，可强制加入。</span>
         {planNotice && (
-          <span style={{ color: planNotice.startsWith('❌') ? '#c62828' : '#2e7d32' }}>
-            {planNotice}
-          </span>
+          <span className={`plan-notice${planNotice.startsWith('❌') ? ' error' : ''}`}>{planNotice}</span>
         )}
       </div>
 
-      {/* 选课成功提示 */}
+      {/* ── 选课成功提示 ── */}
       {selectSuccess && (
-        <div style={{
-          background: '#e8f5e9', color: '#2e7d32',
-          padding: '10px 16px', borderRadius: 8, fontSize: 14,
-          display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-        }}>
+        <div className="banner success">
           <span>✅ {selectSuccess}</span>
-          <button onClick={() => setSelectSuccess(null)} style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#2e7d32', fontSize: 16 }}>✕</button>
+          <button type="button" className="icon-btn" onClick={() => setSelectSuccess(null)} aria-label="关闭">✕</button>
         </div>
       )}
 
-      {/* 选课弹窗 */}
-      {selecting && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-          background: 'rgba(0,0,0,0.4)', display: 'flex',
-          alignItems: 'center', justifyContent: 'center', zIndex: 100,
-        }}>
-          <div style={{
-            background: '#fff', borderRadius: 12, padding: 24,
-            minWidth: 360, maxWidth: 420, boxShadow: '0 4px 24px rgba(0,0,0,0.15)',
-          }}>
-            <h3 style={{ margin: '0 0 16px 0' }}>确认选课</h3>
-            <p style={{ fontSize: 14, color: '#444', marginBottom: 16 }}>
-              确认要选课程 <strong>{selecting}</strong> ？
-            </p>
-            <p style={{ fontSize: 12, color: '#888', marginBottom: 16 }}>
-              {captchaRequired ? '请输入验证码后重试' : '点击确认提交选课'}
-            </p>
-
-            {selectError && (
-              <div style={{
-                color: '#c62828', fontSize: 13, marginBottom: 12,
-                background: '#ffebee', padding: '8px 12px', borderRadius: 4,
-              }}>
-                ❌ {selectError}
-              </div>
-            )}
-
-            {selectingLoading && (
-              <div style={{
-                fontSize: 13, color: '#1976d2', marginBottom: 12,
-                background: '#e3f2fd', padding: '8px 12px', borderRadius: 4,
-              }}>
-                ⏳ 正在提交选课请求...
-              </div>
-            )}
-
-            {/* 需要验证码时才展示 */}
-            {captchaRequired && (
-              <div style={{ marginBottom: 16 }}>
-                {captchaLoading && (
-                  <div style={{ fontSize: 12, color: '#888', marginBottom: 8 }}>
-                    加载验证码...
-                  </div>
-                )}
-                {captchaUrl && (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                    <img
-                      src={captchaUrl}
-                      alt="验证码"
-                      style={{
-                        height: 36, borderRadius: 4, border: '1px solid #ddd',
-                        cursor: 'pointer',
-                      }}
-                      onClick={() => {
-                        setCaptchaLoading(true)
-                        fetchSelectCaptcha().then(res => {
-                          if (res.success && res.data?.captcha) setCaptchaUrl(res.data.captcha)
-                        }).catch(() => {}).finally(() => setCaptchaLoading(false))
-                      }}
-                      title="点击刷新验证码"
-                    />
-                    <input
-                      value={inputCode}
-                      onChange={e => setInputCode(e.target.value)}
-                      placeholder="输入验证码"
-                      disabled={selectingLoading}
-                      style={{
-                        flex: 1, padding: '8px 10px', border: '1px solid #ddd',
-                        borderRadius: 4, fontSize: 14, outline: 'none',
-                        ...(selectingLoading ? { background: '#f5f5f5', color: '#aaa' } : {}),
-                      }}
-                      onKeyDown={e => e.key === 'Enter' && handleConfirmSelect()}
-                    />
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
-              <button
-                onClick={() => { setSelecting(null); setSelectError(null) }}
-                disabled={selectingLoading}
-                style={{
-                  padding: '8px 20px', border: '1px solid #ddd',
-                  borderRadius: 4, background: selectingLoading ? '#f5f5f5' : '#fff',
-                  cursor: selectingLoading ? 'default' : 'pointer',
-                  fontSize: 14, color: selectingLoading ? '#aaa' : '#333',
-                }}
-              >
-                取消
-              </button>
-              <button
-                onClick={handleConfirmSelect}
-                disabled={selectingLoading}
-                style={{
-                  padding: '8px 20px', border: 'none',
-                  borderRadius: 4, background: selectingLoading ? '#90caf9' : '#1a73e8',
-                  color: '#fff', cursor: selectingLoading ? 'default' : 'pointer',
-                  fontSize: 14, fontWeight: 600,
-                }}
-              >
-                {selectingLoading ? '提交中...' : '确认选课'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 排序和概率筛选行 */}
-      <div style={{
-        display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-        gap: 12, flexWrap: 'wrap',
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <label style={{ fontSize: 13, color: '#555', whiteSpace: 'nowrap' }}>排序:</label>
-          <select
-            value={sortBy}
-            onChange={(e) => { setSortBy(e.target.value); setPage(1) }}
-            style={{
-              padding: '6px 10px', border: '1px solid #ddd', borderRadius: 4,
-              fontSize: 13, background: '#fff',
-            }}
-          >
-            <option value="default">默认排序</option>
-            <option value="probability_desc">选中概率 ↓（高→低）</option>
-            <option value="probability_asc">选中概率 ↑（低→高）</option>
-          </select>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, maxWidth: 360 }}>
-          <span style={{ fontSize: 13, color: '#555', whiteSpace: 'nowrap' }}>
-            概率: {probMin}% ~ {probMax}%
-          </span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1 }}>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              step={5}
-              value={probMin}
-              onChange={(e) => {
-                const v = Math.min(Number(e.target.value), probMax - 5)
-                setProbMin(v)
-                setPage(1)
-              }}
-              style={{ flex: 1, height: 4, accentColor: '#1a73e8' }}
-            />
-            <input
-              type="range"
-              min={0}
-              max={100}
-              step={5}
-              value={probMax}
-              onChange={(e) => {
-                const v = Math.max(Number(e.target.value), probMin + 5)
-                setProbMax(v)
-                setPage(1)
-              }}
-              style={{ flex: 1, height: 4, accentColor: '#1a73e8' }}
-            />
-          </div>
-          {(probMin > 0 || probMax < 100) && (
-            <button
-              onClick={() => { setProbMin(0); setProbMax(100); setPage(1) }}
-              style={{
-                border: 'none', background: '#f0f0f0', borderRadius: 4,
-                padding: '4px 8px', fontSize: 11, cursor: 'pointer', color: '#666',
-              }}
-            >
-              清除
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* 加载骨架屏 */}
+      {/* ── 加载骨架 ── */}
       {loading && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 12 }}>
-          {[1, 2, 3, 4, 5, 6].map(i => (
-            <SkeletonCard key={i} />
-          ))}
+        <div className="course-grid">
+          {[1, 2, 3, 4, 5, 6].map(i => <SkeletonCard key={i} />)}
         </div>
       )}
 
-      {/* 错误 */}
-      {error && (
-        <div style={{ textAlign: 'center', padding: 48, color: '#c62828' }}>
-          课程数据加载失败，请稍后重试
-        </div>
-      )}
+      {error && <div className="empty-state danger-text">课程数据加载失败，请稍后重试</div>}
 
-      {/* 空状态 */}
       {!loading && !error && showingCourses.length === 0 && (
-        <div style={{ textAlign: 'center', padding: 48, color: '#888' }}>
+        <div className="empty-state">
           {!hasCacheData && fullPhase === 'running' && fullState.courses.length === 0
-            ? '正在加载课程数据...'
-            : '暂无符合条件的课程'}
+            ? '正在加载课程数据…'
+            : '没有符合当前筛选条件的课程，试试重置筛选。'}
         </div>
       )}
 
-      {/* 课程卡片 */}
+      {/* ── 课程卡片网格 ── */}
       {!loading && showingCourses.length > 0 && (
         <>
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))',
-            gap: 12,
-          }}>
+          <div className="course-grid">
             {showingCourses.map(course => {
               const courseKey = `${course.course_code}_${course.seq_code}`
+              const isSelected = scheduleIds.has(course.course_code)
+              const isConflict = !isSelected && hasTimeConflict(course, scheduleData)
+              const resolvedRating = ratingMap.get(
+                ratingResolveKey(course.course_code, course.seq_code),
+              )
               return (
                 <CourseCard
                   key={courseKey}
                   course={course}
-                  isConflict={scheduleIds.has(course.course_code)}
+                  isSelected={isSelected}
+                  isConflict={isConflict}
                   onSelect={() => handleSelectCourse(course)}
-                  schedule={scheduleRes?.data}
+                  schedule={scheduleData}
                   keyword={filter.keyword}
                   checked={selectedKeys.has(courseKey)}
                   onToggle={() => toggleSelected(course)}
                   onAddToPlan={() => handleAddToPlan(course)}
+                  onOpenDetail={() => setDetailCourse(course)}
+                  courseRating={resolvedRating?.course ?? null}
+                  teacherRating={resolvedRating?.teacher ?? null}
+                  onOpenTeacherRating={
+                    ratingsEnabled
+                      ? (key) => setRatingTarget({ kind: 'teacher', key })
+                      : undefined
+                  }
                 />
               )
             })}
           </div>
 
-          {/* 分页 */}
           {showingTotalPages > 1 && (
-            <div style={{
-              display: 'flex', justifyContent: 'center', alignItems: 'center',
-              gap: 16, padding: '12px 0',
-            }}>
+            <div className="pager">
               <button
+                type="button"
+                className="btn ghost sm"
                 onClick={() => setPage(p => Math.max(1, p - 1))}
                 disabled={page <= 1}
-                style={{
-                  padding: '6px 16px', border: '1px solid #ddd', borderRadius: 4,
-                  background: page <= 1 ? '#f0f0f0' : '#fff',
-                  color: page <= 1 ? '#aaa' : '#333',
-                  cursor: page <= 1 ? 'default' : 'pointer', fontSize: 14,
-                }}
               >
                 上一页
               </button>
-              <span style={{ fontSize: 14, color: '#555' }}>
-                第 {page} / {showingTotalPages} 页
-              </span>
+              <span className="pager-info">第 <strong>{page}</strong> / {showingTotalPages} 页</span>
               <button
+                type="button"
+                className="btn ghost sm"
                 onClick={() => setPage(p => Math.min(showingTotalPages, p + 1))}
                 disabled={page >= showingTotalPages}
-                style={{
-                  padding: '6px 16px', border: '1px solid #ddd', borderRadius: 4,
-                  background: page >= showingTotalPages ? '#f0f0f0' : '#fff',
-                  color: page >= showingTotalPages ? '#aaa' : '#333',
-                  cursor: page >= showingTotalPages ? 'default' : 'pointer', fontSize: 14,
-                }}
               >
                 下一页
               </button>
@@ -1577,694 +1420,452 @@ export default function CoursesPage() {
         </>
       )}
 
+      {/* ── 共享课程详情抽屉 ── */}
+      <CourseDetailDrawer
+        course={detailCourse}
+        open={detailCourse !== null}
+        onClose={() => setDetailCourse(null)}
+        isSelected={detailCourse ? scheduleIds.has(detailCourse.course_code) : false}
+        isConflict={detailCourse ? !scheduleIds.has(detailCourse.course_code) && hasTimeConflict(detailCourse, scheduleData) : false}
+        onSelect={() => {
+          const course = detailCourse
+          setDetailCourse(null)
+          if (course) handleSelectCourse(course)
+        }}
+        onAddToPlan={() => {
+          const course = detailCourse
+          setDetailCourse(null)
+          if (course) void handleAddToPlan(course)
+        }}
+        rating={
+          detailCourse
+            ? ratingMap.get(
+                ratingResolveKey(detailCourse.course_code, detailCourse.seq_code),
+              )
+            : undefined
+        }
+      />
+
+      {/* ── 教师评价抽屉（课程卡教师名入口） ── */}
+      <RatingDrawer
+        key={ratingTarget ? `${ratingTarget.kind}|${ratingTarget.key}` : 'closed'}
+        target={ratingTarget}
+        enabled={ratingsEnabled}
+        onClose={() => setRatingTarget(null)}
+        onNavigate={next => setRatingTarget(next)}
+      />
+
       {/* ── 浮动底栏：已选课程数 + 一键选课 + 一键抢课 ── */}
       {selectedKeys.size > 0 && (
-        <div style={{
-          position: 'fixed',
-          bottom: 0,
-          left: 0,
-          right: 0,
-          padding: '12px 24px',
-          background: '#fff',
-          borderTop: '1px solid #e0e0e0',
-          boxShadow: '0 -2px 12px rgba(0,0,0,0.1)',
-          display: 'flex',
-          justifyContent: 'center',
-          alignItems: 'center',
-          zIndex: 200,
-          gap: 16,
-        }}>
-          <span style={{ fontSize: 14, color: '#444' }}>
-            已选 <strong style={{ color: '#1a73e8', fontSize: 16 }}>{selectedKeys.size}</strong> 门课程
-          </span>
-          <button
-            onClick={() => { setSelectedKeys(new Set()) }}
-            style={{
-              padding: '6px 14px',
-              border: '1px solid #ddd',
-              borderRadius: 4,
-              background: '#fff',
-              cursor: 'pointer',
-              fontSize: 13,
-              color: '#666',
-            }}
-          >
+        <div className="selection-bar">
+          <span className="selection-count">已选 <strong>{selectedKeys.size}</strong> 门课程</span>
+          <button type="button" className="btn ghost sm" onClick={() => setSelectedKeys(new Set())}>
             取消选择
           </button>
           <button
+            type="button"
+            className="btn primary"
             onClick={handleBatchSelect}
             disabled={batchSelecting || selectedKeys.size === 0}
-            style={{
-              padding: '10px 28px',
-              border: 'none',
-              borderRadius: 6,
-              background: batchSelecting ? '#90caf9' : '#1a73e8',
-              color: '#fff',
-              cursor: batchSelecting ? 'default' : 'pointer',
-              fontSize: 15,
-              fontWeight: 600,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-            }}
           >
-            {batchSelecting ? (
-              <>
-                <span style={{
-                  display: 'inline-block', width: 16, height: 16,
-                  border: '2px solid rgba(255,255,255,0.3)',
-                  borderTopColor: '#fff', borderRadius: '50%',
-                  animation: 'spin 0.8s linear infinite',
-                }} />
-                提交中...
-              </>
-            ) : (
-              '一键选课'
-            )}
+            {batchSelecting ? <><span className="spinner" /> 提交中…</> : '一键选课'}
           </button>
-
-          {/* ── 一键抢课按钮 ── */}
           <button
+            type="button"
+            className="btn warn"
             onClick={handleOpenGrabDialog}
             disabled={batchSelecting || selectedKeys.size === 0}
             title="在指定时间按指定频率自动重试选课"
-            style={{
-              padding: '10px 28px',
-              border: 'none',
-              borderRadius: 6,
-              background: batchSelecting ? '#f5f5f5' : '#e65100',
-              color: batchSelecting ? '#aaa' : '#fff',
-              cursor: batchSelecting ? 'default' : 'pointer',
-              fontSize: 15,
-              fontWeight: 600,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-            }}
           >
             ⏰ 一键抢课
           </button>
-
-          {/* ── 追加到抢课（有活跃抢课任务时显示） ── */}
           {activeGrabTasks.length > 0 && (
             <button
+              type="button"
+              className="btn outline sm"
               onClick={handleAddToGrab}
               disabled={addingToGrab || selectedKeys.size === 0}
               title={`追加到 ${activeGrabTasks[0].task_id}`}
-              style={{
-                padding: '8px 18px',
-                border: '1px solid #ff9800',
-                borderRadius: 6,
-                background: addingToGrab ? '#fff3e0' : '#fff8e1',
-                color: addingToGrab ? '#aaa' : '#e65100',
-                cursor: addingToGrab || selectedKeys.size === 0 ? 'default' : 'pointer',
-                fontSize: 13,
-                fontWeight: 500,
-                whiteSpace: 'nowrap',
-              }}
             >
-              {addingToGrab ? '追加中...' : '📋 追加到抢课'}
+              {addingToGrab ? '追加中…' : '📋 追加到抢课'}
             </button>
           )}
-
         </div>
+      )}
+
+      {/* ── 选课确认弹窗 ── */}
+      {selecting && (
+        <>
+          <div className="modal-scrim open" onClick={closeSelectDialog} aria-hidden="true" />
+          <div className="modal open" role="dialog" aria-modal="true" aria-label="确认选课">
+            <div className="modal-head">
+              <div>
+                <p className="overline">确认选课</p>
+                <h2>{selecting.replace('_', ' · ')}</h2>
+              </div>
+              <button type="button" className="icon-btn" onClick={closeSelectDialog} aria-label="关闭">✕</button>
+            </div>
+            <div className="modal-body">
+              <p className="dialog-note">
+                {captchaRequired ? '该课程需要验证码，请输入后重试。' : '点击确认提交选课，结果以教务系统返回为准。'}
+              </p>
+
+              {selectError && <div className="form-feedback error">❌ {selectError}</div>}
+              {selectingLoading && <div className="form-feedback">⏳ 正在提交选课请求…</div>}
+
+              {captchaRequired && (
+                <div className="captcha-block">
+                  {captchaLoading && <p className="dialog-note">加载验证码…</p>}
+                  {captchaUrl && (
+                    <div className="captcha-row">
+                      <img
+                        className="captcha-img"
+                        src={captchaUrl}
+                        alt="验证码"
+                        title="点击刷新验证码"
+                        onClick={refreshCaptcha}
+                      />
+                      <input
+                        className="input captcha-input"
+                        value={inputCode}
+                        onChange={(e) => setInputCode(e.target.value)}
+                        placeholder="输入验证码"
+                        disabled={selectingLoading}
+                        onKeyDown={(e) => e.key === 'Enter' && handleConfirmSelect()}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+            <div className="modal-foot">
+              <button type="button" className="btn outline" onClick={closeSelectDialog} disabled={selectingLoading}>
+                取消
+              </button>
+              <button type="button" className="btn primary" onClick={handleConfirmSelect} disabled={selectingLoading}>
+                {selectingLoading ? '提交中…' : '确认选课'}
+              </button>
+            </div>
+          </div>
+        </>
       )}
 
       {/* ── 批量选课结果弹窗 ── */}
       {batchResults !== null && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-          background: 'rgba(0,0,0,0.4)', display: 'flex',
-          alignItems: 'center', justifyContent: 'center', zIndex: 300,
-        }}>
-          <div style={{
-            background: '#fff', borderRadius: 12, padding: 24,
-            minWidth: 400, maxWidth: 520, maxHeight: '70vh',
-            boxShadow: '0 4px 24px rgba(0,0,0,0.15)',
-            display: 'flex', flexDirection: 'column',
-          }}>
-            <h3 style={{ margin: '0 0 8px 0' }}>批量选课结果</h3>
-            {batchStatusMessage && (
-              <div style={{
-                fontSize: 14, color: '#444', marginBottom: 16,
-                padding: '8px 12px', borderRadius: 4,
-                background: batchStatusMessage.includes('✅') ? '#e8f5e9'
-                  : batchStatusMessage.includes('❌') ? '#ffebee'
-                    : '#fff3e0',
-              }}>
-                {batchStatusMessage}
+        <>
+          <div className="modal-scrim open" aria-hidden="true" />
+          <div className="modal open" role="dialog" aria-modal="true" aria-label="批量选课结果">
+            <div className="modal-head">
+              <div>
+                <p className="overline">批量选课</p>
+                <h2>选课结果</h2>
               </div>
-            )}
-
-            {/* 结果列表 */}
-            <div style={{
-              flex: 1, overflowY: 'auto', marginBottom: 16,
-              display: 'flex', flexDirection: 'column', gap: 6,
-            }}>
-              {batchResults.map((r, i) => (
-                <div key={i} style={{
-                  display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                  padding: '6px 10px', borderRadius: 4, fontSize: 13,
-                  background: r.success ? '#f1f8e9'
-                    : r.need_captcha ? '#fff8e1'
-                      : '#fce4ec',
-                }}>
-                  <span>
-                    <span style={{ fontWeight: 600 }}>{r.course_code}</span>
-                    <span style={{ color: '#888' }}>_{r.seq_code}</span>
-                  </span>
-                  <span style={{
-                    color: r.success ? '#2e7d32'
-                      : r.need_captcha ? '#f57c00'
-                        : '#c62828',
-                    fontWeight: 500,
-                  }}>
-                    {r.success ? '✅ 成功' : r.need_captcha ? `🔒 ${r.message}` : `❌ ${r.message.slice(0, 40)}`}
-                  </span>
-                </div>
-              ))}
-            </div>
-
-            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
               <button
-                onClick={() => {
-                  setBatchResults(null)
-                  setBatchStatusMessage(null)
-                }}
-                style={{
-                  padding: '8px 20px', border: 'none', borderRadius: 4,
-                  background: '#1a73e8', color: '#fff', cursor: 'pointer',
-                  fontSize: 14, fontWeight: 600,
-                }}
+                type="button"
+                className="icon-btn"
+                aria-label="关闭"
+                onClick={() => { setBatchResults(null); setBatchStatusMessage(null) }}
+              >✕</button>
+            </div>
+            <div className="modal-body">
+              {batchStatusMessage && (
+                <div className={`banner${batchStatusMessage.includes('✅') ? ' success' : batchStatusMessage.includes('❌') ? ' error' : ' warning'}`}>
+                  <span>{batchStatusMessage}</span>
+                </div>
+              )}
+              <ul className="result-list">
+                {batchResults.map((result, index) => (
+                  <li
+                    key={`${result.course_code}-${result.seq_code}-${index}`}
+                    className={`result-row${result.success ? ' success' : result.need_captcha ? ' warn' : ' error'}`}
+                  >
+                    <span className="result-code">
+                      <strong>{result.course_code}</strong>
+                      <span className="muted">_{result.seq_code}</span>
+                    </span>
+                    <span className="result-msg">
+                      {result.success ? '✅ 成功' : result.need_captcha ? `🔒 ${result.message}` : `❌ ${result.message.slice(0, 40)}`}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="modal-foot">
+              <button
+                type="button"
+                className="btn primary"
+                onClick={() => { setBatchResults(null); setBatchStatusMessage(null) }}
               >
                 关闭
               </button>
             </div>
           </div>
-        </div>
+        </>
       )}
 
       {/* ── 批量选课验证码弹窗 ── */}
       {batchCaptchaOpen && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-          background: 'rgba(0,0,0,0.4)', display: 'flex',
-          alignItems: 'center', justifyContent: 'center', zIndex: 350,
-        }}>
-          <div style={{
-            background: '#fff', borderRadius: 12, padding: 24,
-            minWidth: 380, maxWidth: 460,
-            boxShadow: '0 4px 24px rgba(0,0,0,0.15)',
-          }}>
-            <h3 style={{ margin: '0 0 4px 0' }}>🔒 批量选课 — 需要验证码</h3>
-            <p style={{ fontSize: 13, color: '#888', marginBottom: 16 }}>
-              以下 {batchCaptchaPendingCourses.length} 门课程需要验证码，输入后重试
-            </p>
-
-            {/* 待验证码课程列表 */}
-            <div style={{
-              display: 'flex', flexDirection: 'column', gap: 4,
-              marginBottom: 16, maxHeight: 120, overflowY: 'auto',
-            }}>
-              {batchCaptchaPendingCourses.map((c, i) => (
-                <div key={i} style={{
-                  padding: '4px 8px', fontSize: 12, borderRadius: 4,
-                  background: '#fff3e0', color: '#e65100',
-                }}>
-                  🔒 {c.course_code}_{c.seq_code}
-                </div>
-              ))}
+        <>
+          <div className="modal-scrim open" aria-hidden="true" />
+          <div className="modal open" role="dialog" aria-modal="true" aria-label="批量选课验证码">
+            <div className="modal-head">
+              <div>
+                <p className="overline">批量选课</p>
+                <h2>需要验证码</h2>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="关闭"
+                onClick={() => { setBatchCaptchaOpen(false); setBatchCaptchaUrl(null); setBatchCaptchaPendingCourses([]) }}
+              >✕</button>
             </div>
+            <div className="modal-body">
+              <p className="dialog-note">以下 {batchCaptchaPendingCourses.length} 门课程需要验证码，输入后重试。</p>
+              <ul className="captcha-pending-list">
+                {batchCaptchaPendingCourses.map((course, index) => (
+                  <li key={`${course.course_code}-${course.seq_code}-${index}`} className="captcha-pending">
+                    🔒 {course.course_code}_{course.seq_code}
+                  </li>
+                ))}
+              </ul>
 
-            {/* 验证码图片 + 输入框 */}
-            <div style={{ marginBottom: 16 }}>
               {batchCaptchaUrl ? (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
-                  <img
-                    src={batchCaptchaUrl}
-                    alt="验证码"
-                    style={{
-                      height: 36, borderRadius: 4, border: '1px solid #ddd',
-                    }}
+                <div className="captcha-row">
+                  <img className="captcha-img" src={batchCaptchaUrl} alt="验证码" />
+                  <input
+                    className="input captcha-input"
+                    value={batchCaptchaCode}
+                    onChange={(e) => setBatchCaptchaCode(e.target.value)}
+                    placeholder="输入验证码"
+                    disabled={batchCaptchaSubmitting}
+                    onKeyDown={(e) => e.key === 'Enter' && handleBatchCaptchaSubmit()}
+                    autoFocus
+                    maxLength={6}
                   />
-                  <span style={{ fontSize: 11, color: '#999' }}>
-                    验证码错误时自动刷新
-                  </span>
                 </div>
               ) : (
-                <div style={{ fontSize: 12, color: '#888', marginBottom: 12 }}>
-                  正在加载验证码...
-                </div>
+                <p className="dialog-note">正在加载验证码…</p>
               )}
-              <input
-                value={batchCaptchaCode}
-                onChange={e => setBatchCaptchaCode(e.target.value)}
-                placeholder="输入验证码"
-                disabled={batchCaptchaSubmitting}
-                style={{
-                  width: '100%', padding: '10px 12px',
-                  border: '1px solid #ddd', borderRadius: 4, fontSize: 16,
-                  outline: 'none', boxSizing: 'border-box',
-                  letterSpacing: 4, textTransform: 'uppercase',
-                  ...(batchCaptchaSubmitting ? { background: '#f5f5f5', color: '#aaa' } : {}),
-                }}
-                onKeyDown={e => e.key === 'Enter' && handleBatchCaptchaSubmit()}
-                autoFocus
-                maxLength={6}
-              />
+
+              {batchCaptchaError && <div className="form-feedback error">❌ {batchCaptchaError}</div>}
             </div>
-
-            {batchCaptchaError && (
-              <div style={{
-                color: '#c62828', fontSize: 13, marginBottom: 12,
-                background: '#ffebee', padding: '8px 12px', borderRadius: 4,
-              }}>
-                ❌ {batchCaptchaError}
-              </div>
-            )}
-
-            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+            <div className="modal-foot">
               <button
+                type="button"
+                className="btn outline"
                 onClick={() => { setBatchCaptchaOpen(false); setBatchCaptchaUrl(null); setBatchCaptchaPendingCourses([]) }}
                 disabled={batchCaptchaSubmitting}
-                style={{
-                  padding: '8px 20px', border: '1px solid #ddd', borderRadius: 4,
-                  background: batchCaptchaSubmitting ? '#f5f5f5' : '#fff',
-                  cursor: batchCaptchaSubmitting ? 'default' : 'pointer', fontSize: 14,
-                  color: batchCaptchaSubmitting ? '#aaa' : '#333',
-                }}
               >
                 取消
               </button>
               <button
+                type="button"
+                className="btn primary"
                 onClick={handleBatchCaptchaSubmit}
                 disabled={batchCaptchaSubmitting || !batchCaptchaCode.trim()}
-                style={{
-                  padding: '8px 20px', border: 'none', borderRadius: 4,
-                  background: batchCaptchaSubmitting ? '#90caf9' : '#1a73e8',
-                  color: '#fff', cursor: batchCaptchaSubmitting ? 'default' : 'pointer',
-                  fontSize: 14, fontWeight: 600,
-                  display: 'flex', alignItems: 'center', gap: 6,
-                }}
               >
-                {batchCaptchaSubmitting ? (
-                  <>
-                    <span style={{
-                      display: 'inline-block', width: 14, height: 14,
-                      border: '2px solid rgba(255,255,255,0.3)',
-                      borderTopColor: '#fff', borderRadius: '50%',
-                      animation: 'spin 0.8s linear infinite',
-                    }} />
-                    提交中...
-                  </>
-                ) : (
-                  '提交验证码'
-                )}
+                {batchCaptchaSubmitting ? '提交中…' : '提交验证码'}
               </button>
             </div>
           </div>
-        </div>
+        </>
       )}
 
       {/* ── 抢课配置弹窗 ── */}
       {grabDialogOpen && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-          background: 'rgba(0,0,0,0.4)', display: 'flex',
-          alignItems: 'center', justifyContent: 'center', zIndex: 400,
-        }}>
-          <div style={{
-            background: '#fff', borderRadius: 12, padding: 24,
-            minWidth: 380, maxWidth: 440,
-            boxShadow: '0 4px 24px rgba(0,0,0,0.15)',
-          }}>
-            <h3 style={{ margin: '0 0 4px 0' }}>⏰ 一键抢课</h3>
-            <p style={{ fontSize: 13, color: '#888', marginBottom: 20 }}>
-              共 {selectedKeys.size} 门课程 · 在指定时间自动开始抢课
-            </p>
-
-            {/* 开始时间 */}
-            <div style={{ marginBottom: 16 }}>
-              <label style={{ fontSize: 14, color: '#444', display: 'block', marginBottom: 6, fontWeight: 500 }}>
-                开始时间
-              </label>
-              <input
-                type="datetime-local"
-                value={grabStartTime}
-                onChange={e => setGrabStartTime(e.target.value)}
-                style={{
-                  width: '100%', padding: '10px 12px',
-                  border: '1px solid #ddd', borderRadius: 4, fontSize: 14,
-                  outline: 'none', boxSizing: 'border-box',
-                }}
-              />
-              <span style={{ fontSize: 12, color: '#999', marginTop: 4, display: 'block' }}>
-                当前时间: {new Date().toLocaleTimeString()} · 现在 +10 秒为默认
-              </span>
-            </div>
-
-            {/* 最大频率 */}
-            <div style={{ marginBottom: 16 }}>
-              <label style={{ fontSize: 14, color: '#444', display: 'block', marginBottom: 6, fontWeight: 500 }}>
-                最大频率
-              </label>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                <input
-                  type="range"
-                  min={0.1}
-                  max={5}
-                  step={0.1}
-                  value={grabFrequency}
-                  onChange={e => setGrabFrequency(Number(e.target.value))}
-                  style={{ flex: 1, height: 4, accentColor: '#e65100' }}
-                />
-                <span style={{
-                  fontSize: 14, fontWeight: 600, color: '#e65100',
-                  minWidth: 70, textAlign: 'right',
-                }}>
-                  {grabFrequency.toFixed(1)} 次/秒
-                </span>
+        <>
+          <div className="modal-scrim open" aria-hidden="true" />
+          <div className="modal open" role="dialog" aria-modal="true" aria-label="一键抢课">
+            <div className="modal-head">
+              <div>
+                <p className="overline">一键抢课</p>
+                <h2>抢课设置</h2>
+                <p className="dialog-note">共 {selectedKeys.size} 门课程 · 在指定时间自动开始抢课</p>
               </div>
-              <span style={{ fontSize: 12, color: '#999', marginTop: 4, display: 'block' }}>
-                每 {(1 / grabFrequency).toFixed(1)} 秒重试一次 · 仅在失败后等待，成功不占用
-              </span>
+              <button type="button" className="icon-btn" aria-label="关闭" onClick={() => setGrabDialogOpen(false)}>✕</button>
             </div>
+            <div className="modal-body">
+              <div className="form-stack">
+                <label className="field">
+                  <span>开始时间</span>
+                  <input
+                    className="input"
+                    type="datetime-local"
+                    value={grabStartTime}
+                    onChange={(e) => setGrabStartTime(e.target.value)}
+                  />
+                </label>
+                <p className="form-hint">当前时间：{new Date().toLocaleTimeString()} · 现在 +10 秒为默认。</p>
 
-            {grabStartError && (
-              <div style={{
-                color: '#c62828', fontSize: 13, marginBottom: 12,
-                background: '#ffebee', padding: '8px 12px', borderRadius: 4,
-              }}>
-                ❌ {grabStartError}
+                <label className="field">
+                  <span>最大频率</span>
+                  <div className="range-row">
+                    <input
+                      type="range"
+                      min={0.1}
+                      max={5}
+                      step={0.1}
+                      value={grabFrequency}
+                      onChange={(e) => setGrabFrequency(Number(e.target.value))}
+                    />
+                    <strong>{grabFrequency.toFixed(1)} 次/秒</strong>
+                  </div>
+                </label>
+                <p className="form-hint">每 {(1 / grabFrequency).toFixed(1)} 秒重试一次 · 仅在失败后等待，成功不占用。</p>
               </div>
-            )}
 
-            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
-              <button
-                onClick={() => setGrabDialogOpen(false)}
-                disabled={grabStarting}
-                style={{
-                  padding: '8px 20px', border: '1px solid #ddd', borderRadius: 4,
-                  background: grabStarting ? '#f5f5f5' : '#fff',
-                  cursor: grabStarting ? 'default' : 'pointer', fontSize: 14,
-                  color: grabStarting ? '#aaa' : '#333',
-                }}
-              >
+              {grabStartError && <div className="form-feedback error">❌ {grabStartError}</div>}
+            </div>
+            <div className="modal-foot">
+              <button type="button" className="btn outline" onClick={() => setGrabDialogOpen(false)} disabled={grabStarting}>
                 取消
               </button>
               <button
+                type="button"
+                className="btn warn"
                 onClick={handleStartGrab}
                 disabled={grabStarting || selectedKeys.size === 0}
-                style={{
-                  padding: '8px 20px', border: 'none', borderRadius: 4,
-                  background: grabStarting ? '#ffb74d' : '#e65100',
-                  color: '#fff', cursor: grabStarting ? 'default' : 'pointer',
-                  fontSize: 14, fontWeight: 600,
-                  display: 'flex', alignItems: 'center', gap: 6,
-                }}
               >
-                {grabStarting ? (
-                  <>
-                    <span style={{
-                      display: 'inline-block', width: 14, height: 14,
-                      border: '2px solid rgba(255,255,255,0.3)',
-                      borderTopColor: '#fff', borderRadius: '50%',
-                      animation: 'spin 0.8s linear infinite',
-                    }} />
-                    启动中...
-                  </>
-                ) : (
-                  '🚀 开始抢课'
-                )}
+                {grabStarting ? '启动中…' : '🚀 开始抢课'}
               </button>
             </div>
           </div>
-        </div>
+        </>
       )}
 
       {/* ── 抢课状态弹窗 ── */}
       {grabTaskId !== null && grabStatusData !== null && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-          background: 'rgba(0,0,0,0.4)', display: 'flex',
-          alignItems: 'center', justifyContent: 'center', zIndex: 400,
-        }}>
-          <div style={{
-            background: '#fff', borderRadius: 12, padding: 24,
-            minWidth: 420, maxWidth: 520, maxHeight: '80vh',
-            boxShadow: '0 4px 24px rgba(0,0,0,0.15)',
-            display: 'flex', flexDirection: 'column',
-          }}>
-            {/* 标题 */}
-            <div style={{
-              display: 'flex', justifyContent: 'space-between',
-              alignItems: 'center', marginBottom: 16,
-            }}>
-              <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
-                ⏰ 抢课进度
-                {grabStatusData.status === 'waiting' && (
-                  <span style={{
-                    fontSize: 12, background: '#fff3e0', color: '#e65100',
-                    padding: '2px 8px', borderRadius: 4,
-                  }}>
-                    等待开始
-                  </span>
-                )}
-                {grabStatusData.status === 'running' && (
-                  <span style={{
-                    fontSize: 12, background: '#e3f2fd', color: '#1976d2',
-                    padding: '2px 8px', borderRadius: 4,
-                  }}>
-                    运行中
-                  </span>
-                )}
-                {grabStatusData.status === 'completed' && (
-                  <span style={{
-                    fontSize: 12, background: '#e8f5e9', color: '#2e7d32',
-                    padding: '2px 8px', borderRadius: 4,
-                  }}>
-                    已完成
-                  </span>
-                )}
-                {grabStatusData.status === 'stopped' && (
-                  <span style={{
-                    fontSize: 12, background: '#fce4ec', color: '#c62828',
-                    padding: '2px 8px', borderRadius: 4,
-                  }}>
-                    已停止
-                  </span>
-                )}
-                {grabStatusData.status === 'captcha' && (
-                  <span style={{
-                    fontSize: 12, background: '#fff3e0', color: '#e65100',
-                    padding: '2px 8px', borderRadius: 4,
-                  }}>
-                    待验证码
-                  </span>
-                )}
-              </h3>
-              <span style={{ fontSize: 12, color: '#999' }}>
-                ID: {grabTaskId}
-              </span>
-            </div>
-
-            {/* 统计概览 */}
-            <div style={{
-              display: 'flex', gap: 12, marginBottom: 16,
-              flexWrap: 'wrap',
-            }}>
-              <StatBadge label="总课程" value={grabStatusData.total} color="#555" />
-              <StatBadge label="✅ 成功" value={grabStatusData.success} color="#2e7d32" />
-              <StatBadge label="❌ 失败" value={grabStatusData.failed} color="#c62828" />
-              <StatBadge label="🔒 阻塞" value={grabStatusData.blocked} color="#e65100" />
-              <StatBadge label="⏳ 等待" value={grabStatusData.pending} color="#1976d2" />
-            </div>
-
-            {/* 等待开始倒计时 */}
-            {grabStatusData.status === 'waiting' && (
-              <div style={{
-                fontSize: 13, color: '#e65100', marginBottom: 12,
-                background: '#fff3e0', padding: '8px 12px', borderRadius: 4,
-                textAlign: 'center',
-              }}>
-                {formatCountdown(grabStartTime)} 开始抢课
-              </div>
-            )}
-
-            {/* ⭐ 验证码输入 — 抢课被验证码阻塞时显示 */}
-            {grabStatusData.status === 'captcha' && grabStatusData.captcha_image && (
-              <div style={{
-                marginBottom: 12, padding: '12px 14px',
-                background: '#fff8e1', borderRadius: 8,
-                border: '1px solid #ffe0b2',
-              }}>
-                <div style={{ fontSize: 13, fontWeight: 500, color: '#e65100', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span>🔒 抢课需要验证码</span>
-                  <span style={{ fontSize: 11, fontWeight: 400, color: '#999' }}>
-                    （关闭弹窗将自动停止抢课）
-                  </span>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <img
-                    src={grabStatusData.captcha_image}
-                    alt="验证码"
-                    style={{
-                      height: 38, borderRadius: 4, border: '1px solid #ddd',
-                      cursor: 'pointer',
-                    }}
-                    title="关闭弹窗后重新开始可获取新验证码"
-                  />
-                  <input
-                    value={grabCaptchaCode}
-                    onChange={e => setGrabCaptchaCode(e.target.value)}
-                    placeholder="输入验证码"
-                    disabled={grabCaptchaSubmitting}
-                    style={{
-                      flex: 1, padding: '8px 10px', border: '1px solid #ddd',
-                      borderRadius: 4, fontSize: 14, outline: 'none',
-                      ...(grabCaptchaSubmitting ? { background: '#f5f5f5', color: '#aaa' } : {}),
-                    }}
-                    onKeyDown={e => e.key === 'Enter' && handleGrabCaptchaSubmit()}
-                    autoFocus
-                  />
-                  <button
-                    onClick={handleGrabCaptchaSubmit}
-                    disabled={grabCaptchaSubmitting || !grabCaptchaCode.trim()}
-                    style={{
-                      padding: '8px 18px', border: 'none', borderRadius: 4,
-                      background: grabCaptchaSubmitting ? '#ffb74d' : '#e65100',
-                      color: '#fff', cursor: grabCaptchaSubmitting ? 'default' : 'pointer',
-                      fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {grabCaptchaSubmitting ? '提交中...' : '提交验证码'}
-                  </button>
-                </div>
-                <div style={{ fontSize: 11, color: '#999', marginTop: 6 }}>
-                  验证码错误时会自动刷新新图片，请重新输入
+        <>
+          <div className="modal-scrim open" aria-hidden="true" />
+          <div className="modal open" role="dialog" aria-modal="true" aria-label="抢课进度">
+            <div className="modal-head">
+              <div>
+                <p className="overline">抢课进度</p>
+                <h2>任务 {grabTaskId}</h2>
+                <div className="tag-row">
+                  {grabStatusData.status === 'waiting' && <span className="tag warning">等待开始</span>}
+                  {grabStatusData.status === 'running' && <span className="tag blue">运行中</span>}
+                  {grabStatusData.status === 'completed' && <span className="tag success">已完成</span>}
+                  {grabStatusData.status === 'stopped' && <span className="tag danger">已停止</span>}
+                  {grabStatusData.status === 'captcha' && <span className="tag warning">待验证码</span>}
                 </div>
               </div>
-            )}
+              <button type="button" className="icon-btn" aria-label="关闭" onClick={handleCloseGrabStatus}>✕</button>
+            </div>
+            <div className="modal-body">
+              <div className="stat-row">
+                <StatBadge label="总课程" value={grabStatusData.total} />
+                <StatBadge label="✅ 成功" value={grabStatusData.success} tone="success" />
+                <StatBadge label="❌ 失败" value={grabStatusData.failed} tone="danger" />
+                <StatBadge label="🔒 阻塞" value={grabStatusData.blocked} tone="warn" />
+                <StatBadge label="⏳ 等待" value={grabStatusData.pending} tone="info" />
+              </div>
 
-            {/* 每门课程的状态列表 */}
-            <div style={{
-              flex: 1, overflowY: 'auto', marginBottom: 16,
-              display: 'flex', flexDirection: 'column', gap: 4,
-            }}>
-              {grabStatusData.courses.map((c, i) => (
-                <div key={i} style={{
-                  display: 'flex', justifyContent: 'space-between',
-                  alignItems: 'center', padding: '6px 10px',
-                  borderRadius: 4, fontSize: 13,
-                  background: c.status === 'success' ? '#f1f8e9'
-                    : c.status === 'failed' ? '#fce4ec'
-                      : c.status === 'blocked' ? '#fff3e0'
-                        : '#f5f5f5',
-                }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                    {/* 状态图标 */}
-                    <span>
-                      {c.status === 'pending' && '⏳'}
-                      {c.status === 'success' && '✅'}
-                      {c.status === 'failed' && '❌'}
-                      {c.status === 'blocked' && '🔒'}
-                    </span>
-                    <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
-                      {c.course_code}
-                    </span>
-                    <span style={{ color: '#888' }}>
-                      _{c.seq_code}
-                    </span>
-                    {c.attempts > 1 && (
-                      <span style={{ fontSize: 11, color: '#999' }}>
-                        (×{c.attempts})
-                      </span>
-                    )}
+              {grabStatusData.status === 'waiting' && (
+                <div className="banner warning">{formatCountdown(grabStartTime)} 开始抢课</div>
+              )}
+
+              {grabStatusData.status === 'captcha' && grabStatusData.captcha_image && (
+                <div className="captcha-panel">
+                  <p className="captcha-panel-title">
+                    🔒 抢课需要验证码
+                    <span>（关闭弹窗将自动停止抢课）</span>
+                  </p>
+                  <div className="captcha-row">
+                    <img
+                      className="captcha-img"
+                      src={grabStatusData.captcha_image}
+                      alt="验证码"
+                      title="关闭弹窗后重新开始可获取新验证码"
+                    />
+                    <input
+                      className="input captcha-input"
+                      value={grabCaptchaCode}
+                      onChange={(e) => setGrabCaptchaCode(e.target.value)}
+                      placeholder="输入验证码"
+                      disabled={grabCaptchaSubmitting}
+                      onKeyDown={(e) => e.key === 'Enter' && handleGrabCaptchaSubmit()}
+                      autoFocus
+                    />
+                    <button
+                      type="button"
+                      className="btn warn sm"
+                      onClick={handleGrabCaptchaSubmit}
+                      disabled={grabCaptchaSubmitting || !grabCaptchaCode.trim()}
+                    >
+                      {grabCaptchaSubmitting ? '提交中…' : '提交验证码'}
+                    </button>
                   </div>
-                  <span style={{
-                    fontSize: 12, color: c.status === 'success' ? '#2e7d32'
-                      : c.status === 'failed' ? '#c62828'
-                        : c.status === 'blocked' ? '#e65100'
-                          : '#888',
-                    marginLeft: 8, textAlign: 'right',
-                    maxWidth: 180, overflow: 'hidden',
-                    textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                  }}>
-                    {c.status === 'pending' && '等待中'}
-                    {c.status === 'success' && '成功'}
-                    {c.status === 'failed' && (c.message || '失败')}
-                    {c.status === 'blocked' && '需验证码'}
-                  </span>
+                  <p className="form-hint">验证码错误时会自动刷新新图片，请重新输入。</p>
                 </div>
-              ))}
-            </div>
+              )}
 
-            {/* 操作按钮 */}
-            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
-              {(grabStatusData.status === 'running' || grabStatusData.status === 'waiting' || grabStatusData.status === 'captcha') ? (
-                <button
-                  onClick={handleStopGrab}
-                  style={{
-                    padding: '8px 20px', border: '1px solid #e0e0e0',
-                    borderRadius: 4, background: '#fff',
-                    cursor: 'pointer', fontSize: 14, color: '#c62828',
-                    fontWeight: 500,
-                  }}
-                >
-                  ⏹ 停止抢课
-                </button>
-              ) : null}
-              <button
-                onClick={handleCloseGrabStatus}
-                style={{
-                  padding: '8px 20px', border: 'none', borderRadius: 4,
-                  background: '#1a73e8', color: '#fff', cursor: 'pointer',
-                  fontSize: 14, fontWeight: 600,
-                }}
-              >
-                关闭
-              </button>
+              <ul className="result-list">
+                {grabStatusData.courses.map((course, index) => (
+                  <li
+                    key={`${course.course_code}-${course.seq_code}-${index}`}
+                    className={`result-row${course.status === 'success' ? ' success' : course.status === 'failed' ? ' error' : course.status === 'blocked' ? ' warn' : ''}`}
+                  >
+                    <div className="result-code">
+                      <span>
+                        {course.status === 'pending' && '⏳'}
+                        {course.status === 'success' && '✅'}
+                        {course.status === 'failed' && '❌'}
+                        {course.status === 'blocked' && '🔒'}
+                      </span>
+                      <strong>{course.course_code}</strong>
+                      <span className="muted">_{course.seq_code}</span>
+                      {course.attempts > 1 && <span className="muted">（×{course.attempts}）</span>}
+                    </div>
+                    <span className="result-msg">
+                      {course.status === 'pending' && '等待中'}
+                      {course.status === 'success' && '成功'}
+                      {course.status === 'failed' && (course.message || '失败')}
+                      {course.status === 'blocked' && '需验证码'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="modal-foot">
+              {(grabStatusData.status === 'running' || grabStatusData.status === 'waiting' || grabStatusData.status === 'captcha') && (
+                <button type="button" className="btn ghost danger" onClick={handleStopGrab}>⏹ 停止抢课</button>
+              )}
+              <button type="button" className="btn primary" onClick={handleCloseGrabStatus}>关闭</button>
             </div>
           </div>
-        </div>
+        </>
       )}
-
-      {/* 加载 spinner 动画 */}
-      <style>{`
-        @keyframes spin {
-          to { transform: rotate(360deg); }
-        }
-      `}</style>
     </div>
   )
 }
 
 /** 统计徽章组件 */
-function StatBadge({ label, value, color }: { label: string; value: number; color: string }) {
+function StatBadge({
+  label,
+  value,
+  tone = 'default',
+}: {
+  label: string
+  value: number
+  tone?: 'default' | 'success' | 'danger' | 'warn' | 'info'
+}) {
   return (
-    <div style={{
-      display: 'flex', alignItems: 'center', gap: 4,
-      padding: '4px 10px', borderRadius: 6,
-      background: '#f5f5f5', fontSize: 13,
-    }}>
-      <span style={{ color: '#888' }}>{label}</span>
-      <span style={{ fontWeight: 700, color }}>{value}</span>
+    <div className={`stat-badge ${tone}`}>
+      <span>{label}</span>
+      <strong>{value}</strong>
     </div>
   )
 }
 
 function SkeletonCard() {
   return (
-    <div style={{
-      border: '1px solid #e0e0e0',
-      borderRadius: 8,
-      padding: 16,
-      background: '#fff',
-    }}>
-      <div style={{ height: 16, width: '60%', background: '#f0f0f0', borderRadius: 4, marginBottom: 8 }} />
-      <div style={{ height: 12, width: '40%', background: '#f0f0f0', borderRadius: 4, marginBottom: 12 }} />
-      <div style={{ height: 12, width: '80%', background: '#f0f0f0', borderRadius: 4, marginBottom: 4 }} />
-      <div style={{ height: 12, width: '50%', background: '#f0f0f0', borderRadius: 4 }} />
+    <div className="skeleton-card">
+      <div className="skeleton-line" style={{ width: '60%' }} />
+      <div className="skeleton-line" style={{ width: '40%' }} />
+      <div className="skeleton-line" style={{ width: '80%' }} />
+      <div className="skeleton-line" style={{ width: '50%' }} />
     </div>
   )
 }

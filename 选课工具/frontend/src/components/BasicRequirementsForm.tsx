@@ -1,5 +1,5 @@
 /**
- * AI 选课「基本要求」表单（任务 007 s3）
+ * AI 选课「基本要求」表单（任务 007 s3；任务 010 s1 改用新样式类）
  *
  * 编辑并保存按客户端持久化的 PlanSettings 基本要求字段：
  * 专业、年级、校区、预期学分、预计课程量、必选课程名、希望/规避词条、
@@ -9,10 +9,10 @@
  * - 保存复用现有设置 mutation，展示保存中、成功与失败。
  * - 额外注意事项的默认长文来自后端 settings，本组件不重复硬编码。
  * - 预设词条仅作为勾选候选，取消后仍可再次勾选恢复。
+ * - 保存以最新服务端设置为底，只覆盖本表单字段，保留作息/换校区用时等。
  */
 
 import { useEffect, useRef, useState } from 'react'
-import type { CSSProperties } from 'react'
 import { usePlanSettings, useUpdatePlanSettings } from '../hooks/usePlans'
 import type { PlanSettings } from '../api/client'
 import ChipEditor from './ChipEditor'
@@ -33,41 +33,6 @@ const PREFERRED_PRESETS = [
 const AVOID_PRESETS = ['给分低', '考勤频繁', '作业多', '早八', '晚课']
 const INTEREST_PRESETS: string[] = []
 const DISINTEREST_PRESETS: string[] = []
-
-const MUTED: CSSProperties = { color: '#888', fontSize: 11, lineHeight: 1.5 }
-
-const FIELD: CSSProperties = {
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 4,
-  fontSize: 12,
-  color: '#555',
-  flex: '1 1 120px',
-  minWidth: 100,
-}
-
-const INPUT: CSSProperties = {
-  padding: '5px 8px',
-  border: '1px solid #ccc',
-  borderRadius: 4,
-  fontSize: 12,
-  width: '100%',
-  boxSizing: 'border-box',
-}
-
-const SECTION: CSSProperties = {
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 5,
-  fontSize: 12,
-  color: '#555',
-}
-
-const ROW: CSSProperties = {
-  display: 'flex',
-  gap: 8,
-  flexWrap: 'wrap',
-}
 
 function toNumber(value: string): number {
   const parsed = Number(value)
@@ -145,54 +110,51 @@ export default function BasicRequirementsForm() {
   if (!draft) {
     if (settingsQuery.error) {
       return (
-        <div style={{ color: '#c62828', fontSize: 12 }}>
+        <div className="form-hint danger-text">
           {settingsQuery.error instanceof Error
             ? settingsQuery.error.message
             : '基本要求加载失败'}
         </div>
       )
     }
-    return <div style={MUTED}>加载基本要求中...</div>
+    return <div className="form-hint">加载基本要求中...</div>
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <div style={MUTED}>
+    <div className="form-stack">
+      <div className="form-hint">
         这些要求会作为偏好注入 AI 对话，并参与软提示；只有余量与时间冲突会硬性影响可选性。
       </div>
 
-      <div style={ROW}>
-        <label style={FIELD}>
+      <div className="form-row">
+        <label className="field">
           专业
           <input
             value={draft.my_major ?? ''}
             onChange={(event) => update('my_major', event.target.value)}
-            style={INPUT}
             placeholder="如：计算机科学与技术"
           />
         </label>
-        <label style={{ ...FIELD, flex: '0 0 90px' }}>
+        <label className="field fixed-sm">
           年级
           <input
             value={draft.my_grade ?? ''}
             onChange={(event) => update('my_grade', event.target.value)}
-            style={INPUT}
             placeholder="如：2024"
           />
         </label>
       </div>
 
-      <div style={ROW}>
-        <label style={{ ...FIELD, flex: '1 1 160px' }}>
+      <div className="form-row">
+        <label className="field">
           校区
           <input
             value={draft.campus ?? ''}
             onChange={(event) => update('campus', event.target.value)}
-            style={INPUT}
             placeholder="如：江安校区"
           />
         </label>
-        <label style={{ ...FIELD, flex: '0 0 96px' }}>
+        <label className="field fixed-sm">
           预期学分
           <input
             type="number"
@@ -200,10 +162,9 @@ export default function BasicRequirementsForm() {
             step={0.5}
             value={draft.expected_credits ?? 0}
             onChange={(event) => update('expected_credits', toNumber(event.target.value))}
-            style={INPUT}
           />
         </label>
-        <label style={{ ...FIELD, flex: '0 0 96px' }}>
+        <label className="field fixed-sm">
           预计课程量
           <input
             type="number"
@@ -211,12 +172,11 @@ export default function BasicRequirementsForm() {
             step={1}
             value={draft.expected_course_count ?? 0}
             onChange={(event) => update('expected_course_count', toNumber(event.target.value))}
-            style={INPUT}
           />
         </label>
       </div>
 
-      <div style={SECTION}>
+      <div className="form-section">
         <span>必选课程名</span>
         <ChipEditor
           presets={REQUIRED_PRESETS}
@@ -226,7 +186,7 @@ export default function BasicRequirementsForm() {
         />
       </div>
 
-      <div style={SECTION}>
+      <div className="form-section">
         <span>希望类型</span>
         <ChipEditor
           presets={PREFERRED_PRESETS}
@@ -236,7 +196,7 @@ export default function BasicRequirementsForm() {
         />
       </div>
 
-      <div style={SECTION}>
+      <div className="form-section">
         <span>规避类型</span>
         <ChipEditor
           presets={AVOID_PRESETS}
@@ -246,7 +206,7 @@ export default function BasicRequirementsForm() {
         />
       </div>
 
-      <div style={SECTION}>
+      <div className="form-section">
         <span>感兴趣方向</span>
         <ChipEditor
           presets={INTEREST_PRESETS}
@@ -256,7 +216,7 @@ export default function BasicRequirementsForm() {
         />
       </div>
 
-      <div style={SECTION}>
+      <div className="form-section">
         <span>不感兴趣方向</span>
         <ChipEditor
           presets={DISINTEREST_PRESETS}
@@ -266,44 +226,27 @@ export default function BasicRequirementsForm() {
         />
       </div>
 
-      <label style={SECTION}>
+      <label className="field">
         额外注意事项
         <textarea
           value={draft.extra_notes ?? ''}
           onChange={(event) => update('extra_notes', event.target.value)}
           rows={4}
-          style={{ ...INPUT, resize: 'vertical' }}
           placeholder="默认内容来自后端设置，可直接修改"
         />
       </label>
 
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+      <div className="form-actions">
         <button
           type="button"
+          className="btn primary sm"
           onClick={handleSave}
           disabled={updateMutation.isPending}
-          style={{
-            padding: '6px 14px',
-            border: '1px solid #1a73e8',
-            background: updateMutation.isPending ? '#c5c5c5' : '#1a73e8',
-            borderColor: updateMutation.isPending ? '#c5c5c5' : '#1a73e8',
-            color: '#fff',
-            borderRadius: 4,
-            cursor: updateMutation.isPending ? 'not-allowed' : 'pointer',
-            fontSize: 13,
-          }}
         >
           {updateMutation.isPending ? '保存中…' : '保存基本要求'}
         </button>
         {feedback && (
-          <span
-            style={{
-              fontSize: 12,
-              color: feedback.kind === 'success' ? '#2e7d32' : '#c62828',
-            }}
-          >
-            {feedback.text}
-          </span>
+          <span className={`form-feedback ${feedback.kind}`}>{feedback.text}</span>
         )}
       </div>
     </div>

@@ -1,14 +1,35 @@
 /**
- * 课程信息卡片组件
+ * 课程信息卡片组件（任务 010 s2）
  *
- * 展示单门课程关键信息：课程名、教师、时间、地点、课余量标签。
- * 支持选课按钮（已选课程禁用）。
+ * 瘦高流媒体式卡片：课程名、课程号/班号/教师、学分、考核、类别、
+ * 时间（节次 + 钟点）、校区/教学楼/教室、周次、余量/概率，
+ * 以及铺满卡宽的 7×12 周内时段小课表。
+ *
+ * 小课表三态：
+ *  - 本课程：课程类别色
+ *  - 已选的其他课程：浅绿
+ *  - 冲突：红色描边（只标冲突格，不整块填红）
+ *
+ * 已选 / 冲突课程显示徽标、禁用选课按钮与计数提示。
+ * 卡片可点击打开共享课程详情抽屉；有评价数据时在课程名旁显示均分徽标，
+ * 并让匹配到的教师名可点开教师评价抽屉。业务回调（选课、勾选、加入模拟课表）
+ * 保持原有语义。
  */
 
-import type { CourseInfo, ScheduleCourse } from '../api/client'
+import type { KeyboardEvent, MouseEvent, ReactNode } from 'react'
+import type {
+  CourseInfo,
+  CourseRatingSummary,
+  ScheduleCourse,
+  TeacherRatingSummary,
+} from '../api/client'
+import RatingBadge from './RatingBadge'
 
 interface CourseCardProps {
   course: CourseInfo
+  /** 该课程是否已在当前课表中 */
+  isSelected?: boolean
+  /** 该课程是否与当前课表中的其他课程时间冲突 */
   isConflict?: boolean
   onSelect?: () => void
   /** 当前已选课表，用于在卡片内渲染迷你课表预览 */
@@ -21,25 +42,19 @@ interface CourseCardProps {
   onToggle?: () => void
   /** 加入模拟课表回调（模拟层不受满员/冲突限制） */
   onAddToPlan?: () => void
+  /** 打开共享课程详情抽屉 */
+  onOpenDetail?: () => void
+  /** 批量解析得到的课程评价摘要；无数据时不渲染评分徽标 */
+  courseRating?: CourseRatingSummary | null
+  /** 批量解析得到的教师评价摘要；存在时教师名可点开评价抽屉 */
+  teacherRating?: TeacherRatingSummary | null
+  /** 打开教师评价抽屉 */
+  onOpenTeacherRating?: (key: string) => void
 }
 
-/**
- * 高亮文本中第一次出现的搜索关键词（大小写不敏感）
- */
-function highlightText(text: string, keyword: string, shouldHighlight: boolean): React.ReactNode {
-  if (!keyword || !shouldHighlight) return text
-  const idx = text.toLowerCase().indexOf(keyword.toLowerCase())
-  if (idx === -1) return text
-  return (
-    <>
-      {text.slice(0, idx)}
-      <span style={{ background: '#fff176', borderRadius: 2, padding: '0 2px', fontWeight: 600 }}>
-        {text.slice(idx, idx + keyword.length)}
-      </span>
-      {text.slice(idx + keyword.length)}
-    </>
-  )
-}
+type Tone = 'blue' | 'green' | 'amber' | 'violet' | 'teal' | 'rose'
+
+const TONES: readonly Tone[] = ['blue', 'green', 'amber', 'violet', 'teal', 'rose']
 
 const WEEKDAY_NAMES: Record<number, string> = {
   1: '周一', 2: '周二', 3: '周三', 4: '周四',
@@ -48,414 +63,324 @@ const WEEKDAY_NAMES: Record<number, string> = {
 
 const DAY_LABELS = ['一', '二', '三', '四', '五', '六', '日']
 
-function formatTimeSlots(slots: CourseInfo['time_slots']): string {
-  return slots
-    .map(s => `${WEEKDAY_NAMES[s.weekday] || `周${s.weekday}`} ${s.start_period}-${s.start_period + s.duration - 1}节`)
-    .join(' ')
+/** 四川大学 12 节作息钟点，用于把节次换算为具体时间 */
+const PERIOD_TIMES: ReadonlyArray<readonly [string, string]> = [
+  ['08:15', '09:00'], ['09:10', '09:55'], ['10:15', '11:00'], ['11:10', '11:55'],
+  ['13:50', '14:35'], ['14:45', '15:30'], ['15:40', '16:25'], ['16:45', '17:30'],
+  ['17:40', '18:25'], ['19:20', '20:05'], ['20:15', '21:00'], ['21:10', '21:55'],
+]
+
+/** 根据课程类别稳定地分配一个类别色，避免每次渲染跳色 */
+function toneFor(course: CourseInfo): Tone {
+  const key = course.course_category || course.department || course.course_code
+  let hash = 0
+  for (let i = 0; i < key.length; i += 1) hash = (hash * 31 + key.charCodeAt(i)) >>> 0
+  return TONES[hash % TONES.length]
 }
 
-/**
- * 迷你课表图 — 仅用色块标记已有课程和当前课程的位置
- */
+function periodClock(start: number, duration: number): string {
+  const from = PERIOD_TIMES[start - 1]?.[0]
+  const to = PERIOD_TIMES[start + duration - 2]?.[1]
+  return from && to ? `${from}–${to}` : ''
+}
+
+function highlightText(text: string, keyword: string, shouldHighlight: boolean): ReactNode {
+  if (!keyword || !shouldHighlight) return text
+  const idx = text.toLowerCase().indexOf(keyword.toLowerCase())
+  if (idx === -1) return text
+  return (
+    <>
+      {text.slice(0, idx)}
+      <mark className="search-hl">{text.slice(idx, idx + keyword.length)}</mark>
+      {text.slice(idx + keyword.length)}
+    </>
+  )
+}
+
+function slotsOverlap(a: CourseInfo['time_slots'][number], b: ScheduleCourse['time_slots'][number]): boolean {
+  if (a.weekday !== b.weekday) return false
+  const aEnd = a.start_period + a.duration
+  const bEnd = b.start_period + b.duration
+  return !(aEnd <= b.start_period || bEnd <= a.start_period)
+}
+
+function occupiedAt(slots: CourseInfo['time_slots'], weekday: number, period: number): boolean {
+  return slots.some(slot => weekday === slot.weekday && period >= slot.start_period && period < slot.start_period + slot.duration)
+}
+
+/** 周内时段小课表（7 列 × 12 节，铺满卡宽） */
 function TimetableMini({
+  course,
   schedule,
-  courseSlots,
-  courseCode,
-  isConflict = false,
+  tone,
 }: {
+  course: CourseInfo
   schedule: ScheduleCourse[]
-  courseSlots: CourseInfo['time_slots']
-  courseCode: string
-  isConflict?: boolean
+  tone: Tone
 }) {
-  if (courseSlots.length === 0) return null
+  const others = schedule.filter(item => item.course_code !== course.course_code)
 
-  // 构建已有课程占用表（排除当前课程）
-  const occupied = new Map<number, Set<number>>()
-  const coursePeriods = new Map<number, Set<number>>()
-  for (let w = 1; w <= 7; w++) {
-    occupied.set(w, new Set())
-    coursePeriods.set(w, new Set())
-  }
+  const heads = DAY_LABELS.map(day => (
+    <span key={`head-${day}`} className="mw-head">{day}</span>
+  ))
 
-  schedule
-    .filter(c => c.course_code !== courseCode)
-    .forEach(c =>
-      c.time_slots.forEach(slot => {
-        for (let p = slot.start_period; p < slot.start_period + slot.duration; p++)
-          occupied.get(slot.weekday)?.add(p)
-      }),
-    )
-
-  // 当前课程的时间段
-  courseSlots.forEach(slot => {
-    for (let p = slot.start_period; p < slot.start_period + slot.duration; p++)
-      coursePeriods.get(slot.weekday)?.add(p)
-  })
-
-  // 检查是否有内容需要显示
-  let hasContent = false
-  for (let w = 1; w <= 7; w++) {
-    if ((occupied.get(w)?.size ?? 0) > 0 || (coursePeriods.get(w)?.size ?? 0) > 0) {
-      hasContent = true
-      break
-    }
-  }
-  if (!hasContent) return null
-
-  const CELL = 18
-  const GAP = 1
-  const LABEL_W = 16
-  const PERIODS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
-
-  // 颜色定义
-  const COLOR_EXISTING_BG = '#bbdefb'
-  const COLOR_EXISTING_BORDER = '#90caf9'
-  const COLOR_CONFLICT_BG = '#ef9a9a'
-  const COLOR_CONFLICT_BORDER = '#e53935'
-  const COLOR_CURRENT_BG = '#ffcc80'
-  const COLOR_CURRENT_BORDER = '#f57c00'
-  const COLOR_EMPTY_BG = '#fafafa'
-  const COLOR_EMPTY_BORDER = '#ececec'
-
-  const cells: React.ReactNode[] = []
-
-  // 表头行
-  cells.push(<div key="tl" style={{ width: LABEL_W, height: CELL }} />)
-  for (const d of DAY_LABELS) {
-    cells.push(
-      <div
-        key={`h-${d}`}
-        style={{
-          width: CELL,
-          height: CELL,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          fontSize: 9,
-          color: '#999',
-        }}
-      >
-        {d}
-      </div>,
-    )
-  }
-
-  // 数据行
-  for (const p of PERIODS) {
-    cells.push(
-      <div
-        key={`l-${p}`}
-        style={{
-          width: LABEL_W,
-          height: CELL,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          fontSize: 8,
-          color: '#bbb',
-        }}
-      >
-        {p}
-      </div>,
-    )
-    for (let di = 0; di < 7; di++) {
-      const w = di + 1
-      const isCurrent = coursePeriods.get(w)?.has(p) ?? false
-      const isExisting = occupied.get(w)?.has(p) ?? false
-      // 只有同时属于当前课程和已有课程的时间段才叫冲突
-      const isConflictCell = isCurrent && isExisting
-
-      cells.push(
-        <div
-          key={`${p}-${w}`}
-          style={{
-            width: CELL,
-            height: CELL,
-            borderRadius: 2,
-            background: isConflictCell
-              ? COLOR_CONFLICT_BG
-              : isCurrent
-                ? COLOR_CURRENT_BG
-                : isExisting
-                  ? COLOR_EXISTING_BG
-                  : COLOR_EMPTY_BG,
-            border: isConflictCell
-              ? `1px solid ${COLOR_CONFLICT_BORDER}`
-              : isCurrent
-                ? `1px solid ${COLOR_CURRENT_BORDER}`
-                : isExisting
-                  ? `1px solid ${COLOR_EXISTING_BORDER}`
-                  : `1px solid ${COLOR_EMPTY_BORDER}`,
-            transition: 'background 0.15s',
-          }}
-        />,
-      )
+  const cells: ReactNode[] = []
+  for (let period = 1; period <= 12; period += 1) {
+    for (let weekday = 1; weekday <= 7; weekday += 1) {
+      const own = occupiedAt(course.time_slots, weekday, period)
+      const other = others.some(item => occupiedAt(item.time_slots, weekday, period))
+      let cls = 'mw-cell'
+      if (own && other) cls += ` conflict on tone-${tone}`
+      else if (own) cls += ` on tone-${tone}`
+      else if (other) cls += ' other'
+      cells.push(<i key={`cell-${period}-${weekday}`} className={cls} />)
     }
   }
 
   return (
-    <div style={{ marginTop: 4 }}>
-      <div
-        style={{
-          display: 'flex',
-          gap: 12,
-          fontSize: 10,
-          color: '#888',
-          marginBottom: 4,
-        }}
-      >
-        <span style={{ fontWeight: 500 }}>课表</span>
-        <span>
-          <span style={{ color: '#1976d2', fontWeight: 700 }}>■</span> 已有
-        </span>
-        <span>
-          <span style={{ color: isConflict ? '#e53935' : '#f57c00', fontWeight: 700 }}>■</span>{' '}
-          {isConflict ? '冲突' : '当前'}
-        </span>
-      </div>
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: `${LABEL_W}px repeat(7, ${CELL}px)`,
-          gap: `${GAP}px`,
-          width: 'fit-content',
-        }}
-      >
-        {cells}
-      </div>
+    <div className="mini-week">
+      {heads}
+      {cells}
     </div>
   )
 }
 
-export default function CourseCard({ course, isConflict = false, onSelect, schedule, keyword = '', checked = false, onToggle, onAddToPlan }: CourseCardProps) {
+/** 教务教师串可能带「*」主讲标记或空格，比较时去掉这些字符。 */
+function normalizeTeacherName(name: string): string {
+  return name.replace(/[*＊\s]/g, '')
+}
+
+export default function CourseCard({
+  course,
+  isSelected = false,
+  isConflict = false,
+  onSelect,
+  schedule,
+  keyword = '',
+  checked = false,
+  onToggle,
+  onAddToPlan,
+  onOpenDetail,
+  courseRating = null,
+  teacherRating = null,
+  onOpenTeacherRating,
+}: CourseCardProps) {
+  const tone = toneFor(course)
   const remainingRate = course.capacity > 0
     ? Math.round((course.remaining / course.capacity) * 100)
     : 0
   const isFull = course.remaining <= 0
+  const selectionDisabled = !onSelect || isFull || isSelected || isConflict
+  const toggleDisabled = isFull || isSelected || isConflict
 
-  const isDisabled = isConflict || !onSelect || isFull
-  const disabledTitle = isFull ? '该课程已满' : isConflict ? '已选课程，不可重复选课' : '点击选课'
+  const disabledTitle = isSelected
+    ? '已选课程，不可重复选课'
+    : isConflict
+      ? '与当前课表时间冲突'
+      : isFull
+        ? '该课程已满'
+        : '点击选课'
 
-  const checkboxDisabled = isDisabled
+  const status = isSelected
+    ? { label: '已选', tone: 'success' }
+    : isConflict
+      ? { label: '冲突', tone: 'danger' }
+      : isFull
+        ? { label: '已满', tone: 'warning' }
+        : { label: '可选', tone: '' }
+
+  const selectLabel = isSelected ? '已选' : isConflict ? '冲突' : isFull ? '已满' : '选课'
+
+  const conflictNames = schedule
+    ? [...new Set(
+      schedule
+        .filter(item => item.course_code !== course.course_code)
+        .filter(item => item.time_slots.some(other => course.time_slots.some(slot => slotsOverlap(slot, other))))
+        .map(item => item.name),
+    )]
+    : []
+
+  const probability = Math.round((course.selection_probability ?? 0) * 100)
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (!onOpenDetail) return
+    if (event.target !== event.currentTarget) return
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      onOpenDetail()
+    }
+  }
+
+  const stop = (event: MouseEvent) => event.stopPropagation()
 
   return (
-    <div style={{
-      border: isConflict ? '1px solid #ffcdd2' : isFull ? '1px solid #e0e0e0' : '1px solid #e0e0e0',
-      borderRadius: 8,
-      padding: 16,
-      display: 'flex',
-      flexDirection: 'column',
-      gap: 8,
-      background: isConflict ? '#fff5f5' : isFull ? '#fafafa' : '#fff',
-      boxShadow: isFull ? 'none' : '0 1px 3px rgba(0,0,0,0.08)',
-      opacity: isFull ? 0.5 : checked ? 1 : 0.85,
-      transition: 'opacity 0.15s, box-shadow 0.15s',
-      outline: checked ? '2px solid #1a73e8' : 'none',
-      outlineOffset: checked ? -2 : 0,
-    }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-        {/* 复选框 — 批量选课勾选 */}
-        {onToggle && (
-          <label
-            onClick={(e) => { e.stopPropagation() }}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              cursor: checkboxDisabled ? 'not-allowed' : 'pointer',
-              opacity: checkboxDisabled ? 0.4 : 1,
-              flexShrink: 0,
-              paddingTop: 2,
-            }}
-            title={checkboxDisabled ? disabledTitle : (checked ? '取消勾选' : '加入批量选课')}
-          >
-            <input
-              type="checkbox"
-              checked={checked}
-              disabled={checkboxDisabled}
-              onChange={onToggle}
-              style={{
-                width: 18,
-                height: 18,
-                cursor: checkboxDisabled ? 'not-allowed' : 'pointer',
-                accentColor: '#1a73e8',
-              }}
-            />
-          </label>
-        )}
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <h3 style={{ margin: 0, fontSize: 16, fontWeight: 600, color: isFull ? '#999' : undefined }}>
+    <article
+      className={`course-card${isSelected ? ' selected' : ''}${isConflict ? ' conflict' : ''}`}
+      onClick={onOpenDetail}
+      onKeyDown={onOpenDetail ? handleKeyDown : undefined}
+      tabIndex={onOpenDetail ? 0 : undefined}
+      role={onOpenDetail ? 'button' : undefined}
+      aria-label={onOpenDetail ? `${course.name} 课程详情` : undefined}
+    >
+      <span className={`cc-accent tone-${tone}`} />
+      <div className="cc-inner">
+        <div className="cc-topline">
+          <div className="cc-topline-left">
+            {onToggle && (
+              <input
+                type="checkbox"
+                className="cc-check"
+                checked={checked}
+                disabled={toggleDisabled}
+                onChange={onToggle}
+                onClick={stop}
+                title={toggleDisabled ? disabledTitle : checked ? '取消勾选' : '加入批量选课'}
+              />
+            )}
+            <span className="cc-code">
+              {highlightText(course.course_code, keyword, course.matched_fields?.includes('course_code') ?? false)}
+              {' '}· {course.seq_code} 班
+            </span>
+          </div>
+          <span className={`tag ${status.tone} cc-status`}>{status.label}</span>
+        </div>
+
+        <div className="cc-title-row">
+          <h3 className="cc-name">
             {highlightText(course.name, keyword, course.matched_fields?.includes('name') ?? false)}
           </h3>
-          <span style={{ fontSize: 12, color: isFull ? '#bbb' : '#666' }}>
-            {highlightText(course.course_code, keyword, course.matched_fields?.includes('course_code') ?? false)} · {course.seq_code}
-          </span>
+          <RatingBadge
+            avg={courseRating?.avg_rate}
+            count={courseRating?.evaluation_count}
+          />
         </div>
-        {isFull ? (
-          <div style={{
-            background: '#f5f5f5',
-            color: '#999',
-            padding: '2px 8px',
-            borderRadius: 4,
-            fontSize: 12,
-            fontWeight: 600,
-            whiteSpace: 'nowrap',
-          }}>
-            已满
-          </div>
-        ) : (
-          <div style={{
-            background: remainingRate > 30 ? '#e8f5e9' : remainingRate > 0 ? '#fff3e0' : '#ffebee',
-            color: remainingRate > 30 ? '#2e7d32' : remainingRate > 0 ? '#e65100' : '#c62828',
-            padding: '2px 8px',
-            borderRadius: 4,
-            fontSize: 12,
-            fontWeight: 600,
-            whiteSpace: 'nowrap',
-          }}>
-            余 {course.remaining}/{course.capacity}
-          </div>
-        )}
-      </div>
 
-      <div style={{ fontSize: 14, color: '#444', display: 'flex', flexDirection: 'column', gap: 4 }}>
-        {course.teachers.length > 0 && (
-          <div>👨‍🏫 {course.teachers.map((t, i) => (
-            <span key={i}>
-              {i > 0 && '、'}
-              {highlightText(t, keyword, course.matched_fields?.includes('teachers') ?? false)}
+        <div className="cc-teacher">
+          {course.teachers.length > 0
+            ? course.teachers.map((teacher, index) => {
+              const rated =
+                teacherRating !== null &&
+                onOpenTeacherRating !== undefined &&
+                normalizeTeacherName(teacher) ===
+                  normalizeTeacherName(teacherRating.name)
+              return (
+                <span key={teacher + index}>
+                  {index > 0 && '、'}
+                  {rated ? (
+                    <button
+                      type="button"
+                      className="teacher-link"
+                      title="查看教师评价"
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        onOpenTeacherRating(teacherRating.key)
+                      }}
+                    >
+                      {highlightText(teacher, keyword, course.matched_fields?.includes('teachers') ?? false)}
+                    </button>
+                  ) : (
+                    highlightText(teacher, keyword, course.matched_fields?.includes('teachers') ?? false)
+                  )}
+                </span>
+              )
+            })
+            : '教师待定'}
+          {course.credit > 0 && ` · ${course.credit} 学分`}
+          {course.exam_type && ` · ${course.exam_type}`}
+        </div>
+
+        <div className="cc-tags">
+          {course.course_category && <span className="tag blue">{course.course_category}</span>}
+          {course.selection_mode && <span className="tag">{course.selection_mode}</span>}
+          {isFull && !isSelected && !isConflict && <span className="tag warning">余量紧张</span>}
+        </div>
+
+        <div className="cc-info">
+          <div className="cc-info-row">
+            <span>时间</span>
+            <div>
+              {course.time_slots.length > 0
+                ? course.time_slots.map((slot, index) => (
+                  <p key={`${slot.weekday}-${slot.start_period}-${index}`}>
+                    {WEEKDAY_NAMES[slot.weekday] || `周${slot.weekday}`}{' '}
+                    {slot.start_period}-{slot.start_period + slot.duration - 1} 节
+                    <em>{periodClock(slot.start_period, slot.duration)}</em>
+                  </p>
+                ))
+                : '时间待定'}
+            </div>
+          </div>
+          <div className="cc-info-row">
+            <span>地点</span>
+            <div>
+              <p>{course.campus || '校区待定'}</p>
+              {course.classroom && <p>{course.classroom}</p>}
+            </div>
+          </div>
+          <div className="cc-info-row">
+            <span>院系</span>
+            <div>{course.department || '—'}{course.week_desc ? ` · ${course.week_desc}` : ''}</div>
+          </div>
+        </div>
+
+        <div className="cc-seats">
+          <div className="seats-line">
+            <span className={`seats-num${course.remaining <= 10 ? ' low' : ''}`}>
+              {course.remaining}<span> / {course.capacity}</span>
             </span>
-          ))}</div>
+            <span className="prob">选中概率 {probability}%</span>
+          </div>
+          <div className="progress"><i style={{ width: `${remainingRate}%` }} /></div>
+        </div>
+
+        {schedule && (
+          <div className="cc-week">
+            <div className="cc-week-head"><span>周内时段</span><span>周一–周日 · 1–12 节</span></div>
+            <TimetableMini course={course} schedule={schedule} tone={tone} />
+            <div className="cc-week-legend">
+              <span><i className={`lg-own tone-${tone}`} />本课程</span>
+              <span><i className="lg-other" />已选</span>
+              <span><i className="lg-conflict" />冲突</span>
+            </div>
+            {conflictNames.length > 0 && (
+              <p className="cc-conflict-note">与 {conflictNames.join('、')} 时间冲突</p>
+            )}
+          </div>
         )}
-        {course.time_slots.length > 0 && (
-          <div>🕐 {formatTimeSlots(course.time_slots)}</div>
-        )}
-        {course.week_desc && (
-          <div style={{ fontSize: 12, color: '#666' }}>📅 {course.week_desc}</div>
-        )}
-        {course.classroom && (
-          <div>📍 {course.campus} {course.classroom}</div>
-        )}
-        <div style={{ display: 'flex', gap: 12, fontSize: 12, color: '#888', flexWrap: 'wrap' }}>
-          {course.credit > 0 && <span>学分: {course.credit}</span>}
-          {course.exam_type && <span>{course.exam_type}</span>}
-          {course.course_category && (
-            <span style={{
-              background: '#e3f2fd', color: '#1565c0',
-              padding: '1px 6px', borderRadius: 3,
-            }}>
-              {course.course_category}
+
+        <div className="cc-footer">
+          <div className="cc-actions">
+            <button
+              type="button"
+              className="btn tonal sm"
+              disabled={selectionDisabled}
+              title={disabledTitle}
+              onClick={(event) => { stop(event); onSelect?.() }}
+            >
+              {selectLabel}
+            </button>
+            {onAddToPlan && (
+              <button
+                type="button"
+                className="btn ghost sm"
+                title="加入模拟课表（模拟层可无视满员/冲突）"
+                onClick={(event) => { stop(event); onAddToPlan() }}
+              >
+                ＋ 模拟课表
+              </button>
+            )}
+          </div>
+          {onOpenDetail && (
+            <span
+              className="text-btn"
+              role="presentation"
+              onClick={(event) => { stop(event); onOpenDetail() }}
+            >
+              详情 →
             </span>
           )}
-          {course.department && <span>{course.department}</span>}
-          {course.selection_mode && (
-            <span style={{ color: course.selection_mode === '直选式' ? '#2e7d32' : '#e65100' }}>
-              {course.selection_mode}
-            </span>
-          )}
-        </div>
-        {course.restriction && (
-          <div style={{ fontSize: 11, color: '#bbb', lineHeight: 1.3 }}>
-            限制: {course.restriction.length > 80 ? course.restriction.slice(0, 80) + '...' : course.restriction}
-          </div>
-        )}
-      </div>
-
-      {/* 选中概率进度条 */}
-      <div style={{ marginTop: 2 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#666', marginBottom: 2 }}>
-          <span>选中概率</span>
-          <span style={{ fontWeight: 600 }}>{(course.selection_probability * 100).toFixed(0)}%</span>
-        </div>
-        <div style={{
-          height: 6,
-          borderRadius: 3,
-          background: '#e8e8e8',
-          overflow: 'hidden',
-        }}>
-          <div style={{
-            height: '100%',
-            width: `${course.selection_probability * 100}%`,
-            borderRadius: 3,
-            background: course.selection_probability >= 0.7
-              ? '#4caf50'
-              : course.selection_probability >= 0.3
-                ? '#ff9800'
-                : '#f44336',
-            transition: 'width 0.3s ease',
-          }} />
         </div>
       </div>
-
-      {/* 迷你课表预览: 已有课程蓝 / 当前课程(橙/红) */}
-      {schedule && (
-        <TimetableMini
-          schedule={schedule}
-          courseSlots={course.time_slots}
-          courseCode={course.course_code}
-          isConflict={isConflict}
-        />
-      )}
-
-      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
-        {onToggle && (
-          <button
-            disabled={checkboxDisabled}
-            title={checkboxDisabled ? disabledTitle : '加入批量选课队列'}
-            onClick={onToggle}
-            style={{
-              padding: '5px 12px',
-              border: `1px solid ${checked ? '#1a73e8' : '#ddd'}`,
-              borderRadius: 4,
-              fontSize: 12,
-              cursor: checkboxDisabled ? 'not-allowed' : 'pointer',
-              background: checked ? '#e8f0fe' : '#fff',
-              color: checked ? '#1a73e8' : checkboxDisabled ? '#bbb' : '#555',
-              fontWeight: 500,
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {checked ? '✓ 已勾选' : '勾选'}
-          </button>
-        )}
-        {onAddToPlan && (
-          <button
-            title="加入模拟课表（模拟层可无视满员/冲突）"
-            onClick={onAddToPlan}
-            style={{
-              padding: '5px 12px',
-              border: '1px solid #ce93d8',
-              borderRadius: 4,
-              fontSize: 12,
-              cursor: 'pointer',
-              background: '#f3e5f5',
-              color: '#6a1b9a',
-              fontWeight: 500,
-              whiteSpace: 'nowrap',
-            }}
-          >
-            ＋模拟课表
-          </button>
-        )}
-        <button
-          disabled={isDisabled}
-          title={disabledTitle}
-          onClick={onSelect}
-          style={{
-            padding: '5px 12px',
-            border: 'none',
-            borderRadius: 4,
-            fontSize: 13,
-            cursor: isDisabled ? 'not-allowed' : 'pointer',
-            background: isDisabled ? '#e0e0e0' : '#1a73e8',
-            color: isDisabled ? '#999' : '#fff',
-            fontWeight: 500,
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {isConflict ? '已选' : isFull ? '已满' : '选课'}
-        </button>
-      </div>
-    </div>
+    </article>
   )
 }

@@ -7,8 +7,9 @@ AI Agent 循环（任务 006 s4）
   tools** 与流式响应；上游不支持 tools 时明确报错，不降级为 JSON 模式。
 - 维护按 ``(client_id, conversation_id)`` 隔离的内存会话：消息、当前计划、
   pending 问题、最近工具结果；提供重置。
-- 工具注册表为硬编码白名单，只含课程检索、模拟计划、分析/指标/优化、版本与
-  ``ask_user``；**不含任何真实选课/抢课能力**（模块加载时自检）。
+- 工具注册表为硬编码白名单，只含课程检索、模拟计划、分析/指标/优化、版本、
+  教师评价库查询（任务 010 s11）与 ``ask_user``；**不含任何真实选课/抢课能力**
+  （模块加载时自检）。
 - ``ask_user`` 暂停：保存 pending tool_call 与会话，发出 ``ask_user`` 事件后结束
   本次流；answer 端点恢复循环。重复/并发回答抛 409。
 - 工具结果裁剪由常量约束；工具轮次与对话历史均不设人为上限，由上游模型
@@ -51,6 +52,9 @@ from models.schemas import (
 from plans import store
 from plans import tools as plans_tools
 from plans.course_resolver import resolve_plan_item
+from ratings.matcher import match_course
+from ratings.normalize import norm_course_name, normalize_name
+from ratings.store import get_store
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +62,12 @@ logger = logging.getLogger(__name__)
 MAX_TOOL_RESULT_CHARS = 8000
 # 课程检索结果回传给模型的最大条数。
 MAX_SEARCH_RESULTS = 30
+# 评价搜索/教师课程列表回传给模型的最大条数。
+MAX_RATING_RESULTS = 20
+# 单个评价档案随工具返回的最近评价条数。
+MAX_RATING_DETAIL_EVALS = 10
+# 单条评价正文回传给模型的最大字符数。
+MAX_REVIEW_CHARS = 300
 # 事件中回显的工具结果最大字符数。
 MAX_EVENT_RESULT_CHARS = 4000
 # 会话中保留的最近工具结果条数。
@@ -254,7 +264,9 @@ TOOL_SPECS: List[dict] = [
     _tool(
         "search_courses",
         "检索可选课程目录（只读）。可按关键词、教师、校区、院系、类别、星期、"
-        "节次范围、学分、余量过滤。返回紧凑课程摘要。需已登录教务系统。",
+        "节次范围、学分、余量过滤。返回紧凑课程摘要，不含评价；需要评分、"
+        "点名或给分信息时，另行调用 search_teacher_ratings、get_teacher_rating、"
+        "get_course_ratings 或 search_reviews。需已登录教务系统。",
         _obj(
             {
                 "keyword": _STR,
@@ -278,6 +290,35 @@ TOOL_SPECS: List[dict] = [
         "get_course_detail",
         "查询单门课程（课程号 + 课序号）的详细信息（只读）。需已登录教务系统。",
         _obj({"course_code": _STR, "seq_code": _STR}, required=["course_code"]),
+    ),
+    _tool(
+        "search_teacher_ratings",
+        "在教师评价库中按教师姓名或学院关键词搜索（只读）。返回教师均分、"
+        "评价数、点名/给分/考核分布；需要给分或点名偏好时使用。"
+        "数据未导入时返回可读错误。",
+        _obj({"keyword": _STR, "limit": _INT}, required=["keyword"]),
+    ),
+    _tool(
+        "get_teacher_rating",
+        "查询单个教师的评价档案与最近评价正文（只读）。name 为教师姓名，"
+        "college 可指定标准学院以消歧。数据未导入时返回可读错误。",
+        _obj({"name": _STR, "college": _STR}, required=["name"]),
+    ),
+    _tool(
+        "get_course_ratings",
+        "查询课程评价（只读）。返回课程均分、评价数、任课教师与最近评价；"
+        "teacher 可缩小到某位教师。课程只展示给分与考核，不展示考勤频率。"
+        "数据未导入时返回可读错误。",
+        _obj({"course_name": _STR, "teacher": _STR}, required=["course_name"]),
+    ),
+    _tool(
+        "search_reviews",
+        "在脱敏评价正文中检索关键词（只读），可按教师或课程过滤；"
+        "返回命中的评价条目。数据未导入时返回可读错误。",
+        _obj(
+            {"keyword": _STR, "teacher": _STR, "course": _STR, "limit": _INT},
+            required=["keyword"],
+        ),
     ),
     _tool(
         "plan_list",
@@ -552,6 +593,412 @@ async def _tool_get_course_detail(ctx: ToolContext, args: dict) -> dict:
     return _item_brief(item)
 
 
+# ── 教师评价库（只读，任务 010 s11）────────────────────────
+
+
+def _ratings_unavailable() -> dict:
+    return {"error": "评价数据未导入或未启用"}
+
+
+def _clamp_int(value: Any, default: int, minimum: int, maximum: int) -> int:
+    if not isinstance(value, int) or isinstance(value, bool):
+        return default
+    return max(minimum, min(value, maximum))
+
+
+def _rating_stats(profile: dict) -> dict:
+    stats = profile.get("stats")
+    return stats if isinstance(stats, dict) else {}
+
+
+def _rating_evaluation_count(profile: dict) -> int:
+    stats = _rating_stats(profile)
+    count = stats.get("evaluation_count")
+    if isinstance(count, int) and not isinstance(count, bool):
+        return count
+    ids = profile.get("evaluation_ids")
+    return len(ids) if isinstance(ids, list) else 0
+
+
+def _rating_teacher_brief(profile: dict) -> dict:
+    stats = _rating_stats(profile)
+    course_count = stats.get("course_count")
+    if not isinstance(course_count, int) or isinstance(course_count, bool):
+        course_ids = profile.get("course_ids")
+        course_count = len(course_ids) if isinstance(course_ids, list) else 0
+    return {
+        "key": str(profile.get("key") or ""),
+        "name": str(profile.get("name") or ""),
+        "college": str(profile.get("college") or ""),
+        "avg_rate": stats.get("avg_rate"),
+        "evaluation_count": _rating_evaluation_count(profile),
+        "course_count": course_count,
+        "check_dist": stats.get("check_dist") or {},
+        "score_dist": stats.get("score_dist") or {},
+        "exam_dist": stats.get("exam_dist") or {},
+    }
+
+
+def _rating_course_brief(profile: dict) -> dict:
+    stats = _rating_stats(profile)
+    course_count = stats.get("course_count")
+    if not isinstance(course_count, int) or isinstance(course_count, bool):
+        course_ids = profile.get("course_ids")
+        course_count = len(course_ids) if isinstance(course_ids, list) else 0
+    teachers = profile.get("teachers")
+    return {
+        "key": str(profile.get("key") or ""),
+        "display_name": str(profile.get("display_name") or ""),
+        "avg_rate": stats.get("avg_rate"),
+        "evaluation_count": _rating_evaluation_count(profile),
+        "course_count": course_count,
+        "teacher_count": len(teachers) if isinstance(teachers, list) else 0,
+        "rate_dist": stats.get("rate_dist") or {},
+        "score_dist": stats.get("score_dist") or {},
+        "exam_dist": stats.get("exam_dist") or {},
+    }
+
+
+def _rating_evaluation_brief(evaluation: dict, data) -> dict:
+    teacher_names: List[str] = []
+    teacher_keys = evaluation.get("teacher_keys")
+    if isinstance(teacher_keys, list):
+        for teacher_key in teacher_keys:
+            if not isinstance(teacher_key, str):
+                continue
+            teacher = data.teachers_by_key.get(teacher_key)
+            if isinstance(teacher, dict):
+                name = str(teacher.get("name") or "")
+                if name and name not in teacher_names:
+                    teacher_names.append(name)
+    description = str(evaluation.get("description") or "").strip()
+    if len(description) > MAX_REVIEW_CHARS:
+        description = description[: MAX_REVIEW_CHARS - 1] + "…"
+    return {
+        "course_name": str(evaluation.get("course_name") or ""),
+        "teachers": teacher_names,
+        "rate": evaluation.get("rate"),
+        "check_probability": evaluation.get("check_probability"),
+        "score": evaluation.get("score"),
+        "exam_method": evaluation.get("exam_method"),
+        "created_at": evaluation.get("created_at"),
+        "description": description,
+    }
+
+
+def _rating_profile_evaluations(
+    data, profile: dict, index: Optional[Dict[str, List[dict]]]
+) -> List[dict]:
+    ids = profile.get("evaluation_ids")
+    if isinstance(ids, list) and ids:
+        resolved = [
+            data.evals_by_id[evaluation_id]
+            for evaluation_id in ids
+            if isinstance(evaluation_id, str)
+            and evaluation_id in data.evals_by_id
+        ]
+        if resolved:
+            return resolved
+    key = profile.get("key")
+    if index and isinstance(key, str):
+        return list(index.get(key) or [])
+    return []
+
+
+def _rating_recent_evaluations(evaluations: List[dict], limit: int) -> List[dict]:
+    ordered = sorted(
+        evaluations,
+        key=lambda item: (
+            str(item.get("created_at") or ""),
+            str(item.get("id") or ""),
+        ),
+        reverse=True,
+    )
+    return ordered[:limit]
+
+
+def _find_teacher_profile(
+    data, name: str, college: str = ""
+) -> Optional[dict]:
+    raw = str(name or "").strip()
+    if not raw:
+        return None
+    normalized = normalize_name(raw) or raw
+    candidates = [normalized]
+    if normalized != raw:
+        candidates.append(raw)
+    college = str(college or "").strip()
+
+    for candidate in candidates:
+        if college:
+            profile = data.teachers_by_key.get(f"{candidate}|{college}")
+            if profile is not None:
+                return profile
+        profiles = data.teachers_by_name.get(candidate) or []
+        if not profiles:
+            continue
+        if college:
+            same_college = [
+                profile
+                for profile in profiles
+                if str(profile.get("college") or "") == college
+            ]
+            if same_college:
+                return max(
+                    same_college,
+                    key=lambda item: (
+                        _rating_evaluation_count(item),
+                        str(item.get("key") or ""),
+                    ),
+                )
+        if len(profiles) == 1:
+            return profiles[0]
+        return max(
+            profiles,
+            key=lambda item: (
+                _rating_evaluation_count(item),
+                str(item.get("key") or ""),
+            ),
+        )
+    return None
+
+
+def _find_course_profile(
+    data, course_name: str, teacher_name: str = ""
+) -> Optional[dict]:
+    teacher_profile = (
+        _find_teacher_profile(data, teacher_name) if teacher_name else None
+    )
+    profile, _ = match_course(data, course_name, teacher_profile)
+    if profile is not None:
+        return profile
+
+    needle = str(course_name or "").strip().casefold()
+    if not needle:
+        return None
+    needle_norm = norm_course_name(str(course_name or ""))
+    best: Optional[dict] = None
+    best_count = -1
+    for candidate in data.courses:
+        key = str(candidate.get("key") or "")
+        display_name = str(candidate.get("display_name") or "").casefold()
+        base_name = str(candidate.get("base_name") or "").casefold()
+        if not (
+            (needle_norm and needle_norm in key)
+            or (display_name and needle in display_name)
+            or (base_name and needle in base_name)
+        ):
+            continue
+        count = _rating_evaluation_count(candidate)
+        if count > best_count:
+            best = candidate
+            best_count = count
+    return best
+
+
+async def _current_ratings_data():
+    """惰性读取评价数据；未导入/未启用返回 None。"""
+    return await asyncio.to_thread(get_store().get_data)
+
+
+async def _tool_search_teacher_ratings(ctx: ToolContext, args: dict) -> dict:
+    data = await _current_ratings_data()
+    if data is None:
+        return _ratings_unavailable()
+    keyword = str(args.get("keyword") or "").strip().casefold()
+    if not keyword:
+        return {"error": "keyword 不能为空"}
+    limit = _clamp_int(
+        args.get("limit"), default=10, minimum=1, maximum=MAX_RATING_RESULTS
+    )
+    matched: List[dict] = []
+    for profile in data.teachers:
+        fields = [
+            profile.get("name"),
+            profile.get("college"),
+            profile.get("same_name_group"),
+        ]
+        aliases = profile.get("aliases")
+        if isinstance(aliases, list):
+            fields.extend(aliases)
+        if any(
+            keyword in str(field).casefold()
+            for field in fields
+            if isinstance(field, str) and field
+        ):
+            matched.append(profile)
+    matched.sort(
+        key=lambda profile: (
+            -_rating_evaluation_count(profile),
+            str(profile.get("name") or ""),
+            str(profile.get("key") or ""),
+        )
+    )
+    page = matched[:limit]
+    return {
+        "count": len(matched),
+        "teachers": [_rating_teacher_brief(profile) for profile in page],
+        "truncated": len(matched) > limit,
+    }
+
+
+async def _tool_get_teacher_rating(ctx: ToolContext, args: dict) -> dict:
+    data = await _current_ratings_data()
+    if data is None:
+        return _ratings_unavailable()
+    name = str(args.get("name") or "").strip()
+    if not name:
+        return {"error": "name 不能为空"}
+    profile = _find_teacher_profile(
+        data, name, str(args.get("college") or "")
+    )
+    if profile is None:
+        return {"error": "未找到该教师的评价档案"}
+    evaluations = _rating_profile_evaluations(
+        data, profile, data.evals_by_teacher_key
+    )
+    payload = _rating_teacher_brief(profile)
+    courses = profile.get("courses")
+    payload["courses"] = [
+        {
+            "name": str(course.get("name") or ""),
+            "campus": str(course.get("campus") or ""),
+            "rate": course.get("rate"),
+        }
+        for course in (courses if isinstance(courses, list) else [])
+        if isinstance(course, dict)
+    ][:MAX_RATING_RESULTS]
+    payload["evaluation_total"] = len(evaluations)
+    payload["recent_reviews"] = [
+        _rating_evaluation_brief(evaluation, data)
+        for evaluation in _rating_recent_evaluations(
+            evaluations, MAX_RATING_DETAIL_EVALS
+        )
+    ]
+    return payload
+
+
+async def _tool_get_course_ratings(ctx: ToolContext, args: dict) -> dict:
+    data = await _current_ratings_data()
+    if data is None:
+        return _ratings_unavailable()
+    course_name = str(args.get("course_name") or "").strip()
+    if not course_name:
+        return {"error": "course_name 不能为空"}
+    teacher_name = str(args.get("teacher") or "").strip()
+    profile = _find_course_profile(data, course_name, teacher_name)
+    if profile is None:
+        return {"error": "未找到该课程的评价档案"}
+
+    evaluations = _rating_profile_evaluations(
+        data, profile, data.evals_by_course_key
+    )
+    if teacher_name:
+        teacher_profile = _find_teacher_profile(data, teacher_name)
+        if teacher_profile is not None:
+            teacher_key = str(teacher_profile.get("key") or "")
+            if teacher_key:
+                evaluations = [
+                    evaluation
+                    for evaluation in evaluations
+                    if teacher_key
+                    in (evaluation.get("teacher_keys") or [])
+                ]
+
+    teachers = profile.get("teachers")
+    payload = _rating_course_brief(profile)
+    payload["teachers"] = [
+        {
+            "key": str(teacher.get("key") or ""),
+            "name": str(teacher.get("name") or ""),
+            "college": str(teacher.get("college") or ""),
+        }
+        for teacher in (teachers if isinstance(teachers, list) else [])
+        if isinstance(teacher, dict)
+    ][:MAX_RATING_RESULTS]
+    payload["evaluation_total"] = len(evaluations)
+    payload["recent_reviews"] = [
+        _rating_evaluation_brief(evaluation, data)
+        for evaluation in _rating_recent_evaluations(
+            evaluations, MAX_RATING_DETAIL_EVALS
+        )
+    ]
+    return payload
+
+
+async def _tool_search_reviews(ctx: ToolContext, args: dict) -> dict:
+    data = await _current_ratings_data()
+    if data is None:
+        return _ratings_unavailable()
+    keyword = str(args.get("keyword") or "").strip()
+    if not keyword:
+        return {"error": "keyword 不能为空"}
+    teacher_name = str(args.get("teacher") or "").strip()
+    course_name = str(args.get("course") or "").strip()
+    limit = _clamp_int(
+        args.get("limit"), default=20, minimum=1, maximum=MAX_RATING_RESULTS
+    )
+
+    needle = keyword.casefold()
+    teacher_profile = (
+        _find_teacher_profile(data, teacher_name) if teacher_name else None
+    )
+    teacher_key = (
+        str(teacher_profile.get("key") or "") if teacher_profile else ""
+    )
+    course_profile = (
+        _find_course_profile(data, course_name, teacher_name)
+        if course_name
+        else None
+    )
+    course_key = str(course_profile.get("key") or "") if course_profile else ""
+
+    matched: List[dict] = []
+    for evaluation in data.evals_by_id.values():
+        description = str(evaluation.get("description") or "")
+        if needle not in description.casefold():
+            continue
+        teacher_keys = evaluation.get("teacher_keys") or []
+        if teacher_key:
+            if teacher_key not in teacher_keys:
+                continue
+        elif teacher_name:
+            if not any(
+                teacher_name in str(key) for key in teacher_keys
+                if isinstance(key, str)
+            ):
+                continue
+        if course_key:
+            evaluation_course = str(
+                evaluation.get("course_name_norm")
+                or evaluation.get("course_name")
+                or ""
+            )
+            if (
+                course_key not in evaluation_course
+                and evaluation_course not in course_key
+            ):
+                continue
+        elif course_name:
+            evaluation_course = str(
+                evaluation.get("course_name_norm")
+                or evaluation.get("course_name")
+                or ""
+            ).casefold()
+            if course_name.casefold() not in evaluation_course:
+                continue
+        matched.append(evaluation)
+
+    recent = _rating_recent_evaluations(matched, limit)
+    return {
+        "count": len(matched),
+        "reviews": [
+            _rating_evaluation_brief(evaluation, data) for evaluation in recent
+        ],
+        "truncated": len(matched) > limit,
+    }
+
+
 async def _tool_plan_list(ctx: ToolContext, args: dict) -> dict:
     plans = await plans_tools.list_plans(ctx.client_id)
     return {
@@ -791,6 +1238,10 @@ async def _tool_plan_restore_version(ctx: ToolContext, args: dict) -> dict:
 _HANDLERS: Dict[str, Callable[[ToolContext, dict], Awaitable[dict]]] = {
     "search_courses": _tool_search_courses,
     "get_course_detail": _tool_get_course_detail,
+    "search_teacher_ratings": _tool_search_teacher_ratings,
+    "get_teacher_rating": _tool_get_teacher_rating,
+    "get_course_ratings": _tool_get_course_ratings,
+    "search_reviews": _tool_search_reviews,
     "plan_list": _tool_plan_list,
     "plan_create": _tool_plan_create,
     "plan_duplicate": _tool_plan_duplicate,

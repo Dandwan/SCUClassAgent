@@ -11,6 +11,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from fastapi import FastAPI
@@ -116,6 +117,118 @@ async def _collect(events):
 
 def _names(events):
     return [event["event"] for event in events]
+
+
+# ── 评价库假数据 ─────────────────────────────────────────────
+
+
+RATING_TEACHER = {
+    "key": "吴永超|马克思主义学院",
+    "name": "吴永超",
+    "college": "马克思主义学院",
+    "same_name_group": "吴永超",
+    "aliases": ["吴永超"],
+    "course_ids": ["course-1"],
+    "courses": [
+        {
+            "id": "course-1",
+            "name": "习近平新时代中国特色社会主义思想概论",
+            "campus": "江安",
+            "category": 33,
+            "rate": 4.0,
+        }
+    ],
+    "stats": {
+        "course_count": 1,
+        "evaluation_count": 2,
+        "avg_rate": 4.5,
+        "rate_dist": {"4.0": 1, "5.0": 1},
+        "check_dist": {"10": 1, "80": 1},
+        "score_dist": {"40": 1, "50": 1},
+        "exam_dist": {"20": 2},
+    },
+    "evaluation_ids": ["eval-2", "eval-1"],
+}
+
+RATING_COURSE = {
+    "key": "习近平新时代中国特色社会主义思想概论",
+    "display_name": "习近平新时代中国特色社会主义思想概论",
+    "base_name": "习近平新时代中国特色社会主义思想概论",
+    "course_ids": ["course-1"],
+    "course_count": 1,
+    "teachers": [
+        {
+            "key": "吴永超|马克思主义学院",
+            "name": "吴永超",
+            "college": "马克思主义学院",
+        }
+    ],
+    "campuses": ["江安"],
+    "categories": [33],
+    "stats": {
+        "course_count": 1,
+        "evaluation_count": 2,
+        "avg_rate": 4.5,
+        "rate_dist": {"4.0": 1, "5.0": 1},
+        "check_dist": {"10": 1, "80": 1},
+        "score_dist": {"40": 1, "50": 1},
+        "exam_dist": {"20": 2},
+    },
+    "evaluation_ids": ["eval-2", "eval-1"],
+}
+
+RATING_EVALUATIONS = {
+    "eval-1": {
+        "id": "eval-1",
+        "course_id": "course-1",
+        "course_name": "习近平新时代中国特色社会主义思想概论",
+        "course_name_norm": "习近平新时代中国特色社会主义思想概论",
+        "teacher_keys": ["吴永超|马克思主义学院"],
+        "rate": 4.0,
+        "check_probability": 10,
+        "score": 40,
+        "exam_method": 20,
+        "description": "课程内容充实，作业适中。",
+        "created_at": "2025-01-02T00:00:00+08:00",
+    },
+    "eval-2": {
+        "id": "eval-2",
+        "course_id": "course-1",
+        "course_name": "习近平新时代中国特色社会主义思想概论",
+        "course_name_norm": "习近平新时代中国特色社会主义思想概论",
+        "teacher_keys": ["吴永超|马克思主义学院"],
+        "rate": 5.0,
+        "check_probability": 80,
+        "score": 50,
+        "exam_method": 20,
+        "description": "老师人很好，上课回答问题可以加分。",
+        "created_at": "2026-01-02T00:00:00+08:00",
+    },
+}
+
+
+def _make_rating_data():
+    teacher = RATING_TEACHER
+    course = RATING_COURSE
+    evaluations = RATING_EVALUATIONS
+    return SimpleNamespace(
+        teachers=[teacher],
+        courses=[course],
+        teachers_by_key={teacher["key"]: teacher},
+        teachers_by_name={teacher["name"]: [teacher]},
+        courses_by_key={course["key"]: course},
+        evals_by_id=dict(evaluations),
+        evals_by_teacher_key={teacher["key"]: list(evaluations.values())},
+        evals_by_course_key={course["key"]: list(evaluations.values())},
+    )
+
+
+class _FakeRatingsStore:
+    def __init__(self, data):
+        self._data = data
+
+    def get_data(self):
+        return self._data
 
 
 # ── 基础夹具 ─────────────────────────────────────────────────
@@ -499,6 +612,108 @@ class TestAgentLoop(AgentBase):
         self.assertIn("需要登录教务系统", result["error"])
 
 
+class TestRatingTools(AgentBase):
+    def _context(self):
+        return agent.ToolContext(
+            client_id=CID,
+            conversation=agent.Conversation(
+                client_id=CID, conversation_id="conv-ratings"
+            ),
+        )
+
+    async def test_rating_tools_report_unavailable_without_exception(self):
+        store = _FakeRatingsStore(None)
+        calls = (
+            ("search_teacher_ratings", {"keyword": "吴"}),
+            ("get_teacher_rating", {"name": "吴永超"}),
+            ("get_course_ratings", {"course_name": "军事理论"}),
+            ("search_reviews", {"keyword": "给分"}),
+        )
+        context = self._context()
+        with mock.patch("ai.agent.get_store", return_value=store):
+            for name, args in calls:
+                result = await agent._execute_tool(context, name, args)
+                self.assertEqual(
+                    result, {"error": "评价数据未导入或未启用"}, name
+                )
+
+    async def test_search_teacher_ratings_returns_distributions(self):
+        store = _FakeRatingsStore(_make_rating_data())
+        with mock.patch("ai.agent.get_store", return_value=store):
+            result = await agent._execute_tool(
+                self._context(), "search_teacher_ratings", {"keyword": "吴永超"}
+            )
+        self.assertEqual(result["count"], 1)
+        teacher = result["teachers"][0]
+        self.assertEqual(teacher["name"], "吴永超")
+        self.assertEqual(teacher["avg_rate"], 4.5)
+        self.assertEqual(teacher["check_dist"], {"10": 1, "80": 1})
+        self.assertEqual(teacher["score_dist"], {"40": 1, "50": 1})
+        self.assertEqual(teacher["exam_dist"], {"20": 2})
+
+    async def test_get_teacher_rating_returns_recent_reviews(self):
+        store = _FakeRatingsStore(_make_rating_data())
+        with mock.patch("ai.agent.get_store", return_value=store):
+            result = await agent._execute_tool(
+                self._context(),
+                "get_teacher_rating",
+                {"name": "吴永超", "college": "马克思主义学院"},
+            )
+        self.assertEqual(result["name"], "吴永超")
+        self.assertEqual(result["evaluation_total"], 2)
+        self.assertEqual(len(result["recent_reviews"]), 2)
+        # 按 created_at 倒序，最近评价在前。
+        self.assertEqual(
+            result["recent_reviews"][0]["description"],
+            "老师人很好，上课回答问题可以加分。",
+        )
+        self.assertEqual(len(result["courses"]), 1)
+
+    async def test_get_course_ratings_hides_attendance_distribution(self):
+        store = _FakeRatingsStore(_make_rating_data())
+        with mock.patch("ai.agent.get_store", return_value=store):
+            result = await agent._execute_tool(
+                self._context(),
+                "get_course_ratings",
+                {"course_name": "习近平新时代中国特色社会主义思想概论"},
+            )
+        self.assertEqual(result["display_name"], "习近平新时代中国特色社会主义思想概论")
+        self.assertEqual(result["avg_rate"], 4.5)
+        self.assertEqual(result["teacher_count"], 1)
+        self.assertEqual(result["teachers"][0]["name"], "吴永超")
+        self.assertNotIn("check_dist", result)
+        self.assertEqual(len(result["recent_reviews"]), 2)
+
+    async def test_search_reviews_matches_description_and_filters(self):
+        store = _FakeRatingsStore(_make_rating_data())
+        context = self._context()
+        with mock.patch("ai.agent.get_store", return_value=store):
+            all_hits = await agent._execute_tool(
+                context, "search_reviews", {"keyword": "老师"}
+            )
+            teacher_hits = await agent._execute_tool(
+                context,
+                "search_reviews",
+                {"keyword": "老师", "teacher": "吴永超"},
+            )
+            course_hits = await agent._execute_tool(
+                context,
+                "search_reviews",
+                {
+                    "keyword": "老师",
+                    "course": "习近平新时代中国特色社会主义思想概论",
+                },
+            )
+            miss = await agent._execute_tool(
+                context, "search_reviews", {"keyword": "不存在的词"}
+            )
+        self.assertEqual(all_hits["count"], 1)
+        self.assertEqual(all_hits["reviews"][0]["rate"], 5.0)
+        self.assertEqual(teacher_hits["count"], 1)
+        self.assertEqual(course_hits["count"], 1)
+        self.assertEqual(miss["count"], 0)
+
+
 class TestToolRegistry(unittest.TestCase):
     def test_registry_has_no_real_enrollment_capability(self):
         for name in agent.TOOL_NAMES:
@@ -509,6 +724,10 @@ class TestToolRegistry(unittest.TestCase):
         for required in (
             "search_courses",
             "get_course_detail",
+            "search_teacher_ratings",
+            "get_teacher_rating",
+            "get_course_ratings",
+            "search_reviews",
             "plan_list",
             "plan_create",
             "plan_add_items",
@@ -520,6 +739,21 @@ class TestToolRegistry(unittest.TestCase):
             "ask_user",
         ):
             self.assertIn(required, agent.TOOL_NAMES)
+
+    def test_search_courses_description_points_to_rating_tools(self):
+        spec = next(
+            item
+            for item in agent.TOOL_SPECS
+            if item["function"]["name"] == "search_courses"
+        )
+        description = spec["function"]["description"]
+        for name in (
+            "search_teacher_ratings",
+            "get_teacher_rating",
+            "get_course_ratings",
+            "search_reviews",
+        ):
+            self.assertIn(name, description)
 
     def test_tool_schemas_have_no_internal_handler(self):
         for schema in agent.tool_schemas():

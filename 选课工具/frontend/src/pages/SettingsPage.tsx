@@ -1,14 +1,19 @@
 /**
- * AI 上游设置页（任务 006 s5）
+ * 设置页（任务 006 s5 / 任务 010 s6）
  *
- * - 管理多个 OpenAI 兼容上游（名称、base_url、模型、API Key）。
- * - 可新增/编辑/删除/启用其一，并做最小 chat/tools 连接测试。
- * - API Key 保存后只显示「已保存」，绝不回显；前端不持久化 Key。
+ * 三个页签：
+ * - AI 上游：保留多上游 CRUD、启用与最小 chat/tools 连接测试；Key 保存后只显示「已保存」。
+ * - 模拟课表分析：编辑 12 节作息、换校区用时、睡眠+洗漱与午觉阈值；
+ *   保存时以服务端最新设置为底，只覆盖本表单字段，避免覆盖基本要求。
+ * - 评价数据：读取真实状态，支持 zip 导入、启用/停用、删除与错误提示；
+ *   变更后失效评价相关查询，课程卡徽标与教师入口随之更新。
+ *
+ * URL query `?tab=ai|plan|ratings` 可定位页签；点击页签时同步 URL。
  */
 
-import { useMemo, useState } from 'react'
-import type { CSSProperties, FormEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { ChangeEvent, FormEvent } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import {
   useActivateAiProvider,
   useAiProviders,
@@ -17,98 +22,135 @@ import {
   useTestAiProvider,
   useUpdateAiProvider,
 } from '../hooks/useAi'
-import type { AiProvider, AiProviderTestResult } from '../api/client'
+import { usePlanSettings, useUpdatePlanSettings } from '../hooks/usePlans'
+import {
+  useDeleteRatings,
+  useImportRatings,
+  useRatingsStatus,
+  useToggleRatings,
+} from '../hooks/useRatings'
+import type {
+  AiProvider,
+  AiProviderTestResult,
+  PeriodTime,
+  PlanSettings,
+} from '../api/client'
 
-const CARD: CSSProperties = {
-  border: '1px solid #e0e0e0',
-  borderRadius: 8,
-  padding: 16,
-  background: '#fff',
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 10,
+// ── 页签 ───────────────────────────────────────────────────
+
+type SettingsTab = 'ai' | 'plan' | 'ratings'
+
+const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
+  { id: 'ai', label: 'AI 上游' },
+  { id: 'plan', label: '模拟课表分析' },
+  { id: 'ratings', label: '评价数据' },
+]
+
+function isSettingsTab(value: string | null): value is SettingsTab {
+  return value === 'ai' || value === 'plan' || value === 'ratings'
 }
 
-const INPUT: CSSProperties = {
-  padding: '6px 8px',
-  border: '1px solid #ccc',
-  borderRadius: 4,
-  fontSize: 13,
-  width: '100%',
-  boxSizing: 'border-box',
+// ── 分析设置默认值（与后端 config.py 的四川大学默认作息一致）────
+
+const DEFAULT_PERIODS: PeriodTime[] = [
+  { period: 1, start: '08:15', end: '09:00' },
+  { period: 2, start: '09:10', end: '09:55' },
+  { period: 3, start: '10:15', end: '11:00' },
+  { period: 4, start: '11:10', end: '11:55' },
+  { period: 5, start: '13:50', end: '14:35' },
+  { period: 6, start: '14:45', end: '15:30' },
+  { period: 7, start: '15:40', end: '16:25' },
+  { period: 8, start: '16:45', end: '17:30' },
+  { period: 9, start: '17:40', end: '18:25' },
+  { period: 10, start: '19:20', end: '20:05' },
+  { period: 11, start: '20:15', end: '21:00' },
+  { period: 12, start: '21:10', end: '21:55' },
+]
+
+function toNumber(value: string, fallback = 0): number {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback
 }
 
-const LABEL: CSSProperties = {
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 4,
-  fontSize: 12,
-  color: '#555',
-  flex: '1 1 200px',
+function providerInitial(provider: AiProvider): string {
+  const trimmed = provider.name.trim()
+  return trimmed ? trimmed.charAt(0).toUpperCase() : 'AI'
 }
 
-const BUTTON: CSSProperties = {
-  padding: '6px 14px',
-  border: '1px solid #1a73e8',
-  background: '#1a73e8',
-  color: '#fff',
-  borderRadius: 4,
-  cursor: 'pointer',
-  fontSize: 13,
+function formatRatingsCount(value: number | null | undefined): string {
+  return Number(value ?? 0).toLocaleString('zh-CN')
 }
 
-const BUTTON_GHOST: CSSProperties = {
-  ...BUTTON,
-  background: '#fff',
-  color: '#1a73e8',
+function formatRatingsDate(value: string | null | undefined): string {
+  if (!value) return '未知'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value.slice(0, 10)
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${date.getFullYear()}-${month}-${day}`
 }
 
-const BUTTON_DANGER: CSSProperties = {
-  ...BUTTON,
-  background: '#fff',
-  color: '#c62828',
-  borderColor: '#e57373',
+// ── 页面 ───────────────────────────────────────────────────
+
+export default function SettingsPage() {
+  const [searchParams, setSearchParams] = useSearchParams()
+  const tabParam = searchParams.get('tab')
+  const activeTab: SettingsTab = isSettingsTab(tabParam) ? tabParam : 'ai'
+
+  const selectTab = (tab: SettingsTab) => {
+    if (tab === activeTab) return
+    setSearchParams({ tab }, { replace: true })
+  }
+
+  return (
+    <div className="settings-page">
+      <div className="page-head">
+        <div>
+          <p className="overline">设置</p>
+          <h1>设置</h1>
+          <p className="lede">管理 AI 上游，以及模拟课表使用的作息与分析参数。</p>
+        </div>
+      </div>
+
+      <div className="segmented settings-tabs" role="tablist" aria-label="设置页签">
+        {SETTINGS_TABS.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === tab.id}
+            className={activeTab === tab.id ? 'active' : undefined}
+            onClick={() => selectTab(tab.id)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {activeTab === 'ai' && <AiUpstreamPanel />}
+      {activeTab === 'plan' && <PlanAnalysisPanel />}
+      {activeTab === 'ratings' && <RatingsDataPanel />}
+    </div>
+  )
 }
 
-const MUTED: CSSProperties = { color: '#888', fontSize: 12, lineHeight: 1.5 }
+// ── AI 上游页签 ────────────────────────────────────────────
 
-const BADGE: CSSProperties = {
-  display: 'inline-block',
-  fontSize: 11,
-  borderRadius: 3,
-  padding: '1px 6px',
-  marginRight: 6,
-}
-
-interface FormState {
+interface ProviderFormState {
   name: string
   base_url: string
   model: string
   api_key: string
 }
 
-const EMPTY_FORM: FormState = { name: '', base_url: '', model: '', api_key: '' }
-
-function TestResultLine({
-  result,
-  loading,
-}: {
-  result?: AiProviderTestResult
-  loading: boolean
-}) {
-  if (loading) return <span style={{ fontSize: 12, color: '#e8710a' }}>测试中…</span>
-  if (!result) return null
-  const ok = result.ok && result.supports_tools
-  const color = ok ? '#2e7d32' : result.ok ? '#b26a00' : '#c62828'
-  return (
-    <span style={{ fontSize: 12, color }}>
-      {result.message}
-      {result.latency_ms ? `（${result.latency_ms} ms）` : ''}
-    </span>
-  )
+const EMPTY_PROVIDER_FORM: ProviderFormState = {
+  name: '',
+  base_url: '',
+  model: '',
+  api_key: '',
 }
 
-export default function SettingsPage() {
+function AiUpstreamPanel() {
   const providersQuery = useAiProviders()
   const providers = useMemo(() => providersQuery.data ?? [], [providersQuery.data])
   const createMutation = useCreateAiProvider()
@@ -117,7 +159,7 @@ export default function SettingsPage() {
   const activateMutation = useActivateAiProvider()
   const testMutation = useTestAiProvider()
 
-  const [form, setForm] = useState<FormState>(EMPTY_FORM)
+  const [form, setForm] = useState<ProviderFormState>(EMPTY_PROVIDER_FORM)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [message, setMessage] = useState<{ kind: 'error' | 'info'; text: string } | null>(null)
   const [testResults, setTestResults] = useState<Record<string, AiProviderTestResult>>({})
@@ -136,7 +178,8 @@ export default function SettingsPage() {
 
   const startCreate = () => {
     setEditingId(null)
-    setForm(EMPTY_FORM)
+    setForm(EMPTY_PROVIDER_FORM)
+    setMessage(null)
   }
 
   const startEdit = (provider: AiProvider) => {
@@ -179,7 +222,7 @@ export default function SettingsPage() {
           ...(apiKey ? { api_key: apiKey } : {}),
         })
       }
-      setForm(EMPTY_FORM)
+      setForm(EMPTY_PROVIDER_FORM)
       setEditingId(null)
       setMessage({
         kind: 'info',
@@ -201,7 +244,7 @@ export default function SettingsPage() {
       })
       if (editingId === provider.id) {
         setEditingId(null)
-        setForm(EMPTY_FORM)
+        setForm(EMPTY_PROVIDER_FORM)
       }
       setMessage({ kind: 'info', text: `已删除「${provider.name}」` })
     } catch (error) {
@@ -231,161 +274,607 @@ export default function SettingsPage() {
     }
   }
 
-  const messageStyle: CSSProperties = message?.kind === 'error'
-    ? { padding: '8px 12px', borderRadius: 6, background: '#fdecea', color: '#c62828', fontSize: 13 }
-    : { padding: '8px 12px', borderRadius: 6, background: '#e8f5e9', color: '#2e7d32', fontSize: 13 }
-
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+    <section>
+      <div className="section-head">
         <div>
-          <h2 style={{ margin: 0, fontSize: 22 }}>AI 上游设置</h2>
-          <div style={MUTED}>管理 OpenAI 兼容上游；同一时间只启用一个，供 AI 选课助手使用。</div>
+          <h2>AI 上游</h2>
+          <p className="card-sub">OpenAI 兼容上游。API Key 由后端加密保存在本机，页面不会回显。</p>
         </div>
-        <Link to="/plans" style={{ fontSize: 13, color: '#1a73e8' }}>← 返回模拟课表</Link>
+        <button type="button" className="btn primary" onClick={startCreate} disabled={busy}>
+          新增上游
+        </button>
       </div>
 
-      {message && <div style={messageStyle}>{message.text}</div>}
+      {message && (
+        <div className={`banner ${message.kind === 'error' ? 'error' : 'success'}`}>
+          <span>{message.text}</span>
+        </div>
+      )}
 
-      <div style={{ ...CARD, background: '#fff8e1', borderColor: '#ffe082' }}>
-        <div style={{ fontSize: 13, fontWeight: 600, color: '#7b5e00' }}>密钥安全说明</div>
-        <div style={{ fontSize: 12, color: '#7b5e00', lineHeight: 1.6 }}>
-          API Key 由后端使用本机主密钥加密后保存在项目外的配置目录，页面与接口都不会回显明文。
-          测试用 Key 不应写入代码、文档或提交历史。AI 仅调用原生 tools；不支持 tools 的上游会在测试与对话时明确报错。
+      <div className="security-banner">
+        <svg viewBox="0 0 24 24" className="icon" aria-hidden="true">
+          <path d="M12 3l7 3v5c0 4.4-3 8.4-7 10-4-1.6-7-5.6-7-10V6z" />
+          <path d="M9.5 12l1.8 1.8 3.4-3.6" />
+        </svg>
+        <div>
+          <strong>Key 只以密文落盘</strong>
+          <span>
+            后端使用本机主密钥加密，接口只返回“已保存”。请勿把测试 Key 提交到代码或文档。
+          </span>
         </div>
       </div>
 
-      {/* 上游列表 */}
-      <div style={CARD}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-          <h3 style={{ margin: 0, fontSize: 17 }}>已配置上游</h3>
-          <button type="button" style={BUTTON_GHOST} onClick={startCreate} disabled={busy}>
-            新增上游
-          </button>
-        </div>
-
-        {providersQuery.isLoading && <div style={MUTED}>加载中…</div>}
+      <div className="provider-list">
+        {providersQuery.isLoading && <div className="empty-state">加载上游配置中…</div>}
         {providersQuery.error && (
-          <div style={{ color: '#c62828', fontSize: 13 }}>
-            {providersQuery.error instanceof Error ? providersQuery.error.message : '加载上游失败'}
+          <div className="callout danger">
+            {providersQuery.error instanceof Error
+              ? providersQuery.error.message
+              : '加载上游失败'}
           </div>
         )}
-        {!providersQuery.isLoading && providers.length === 0 && (
-          <div style={{ ...MUTED, padding: '16px 0' }}>还没有配置任何上游，请在下方新增。</div>
+        {!providersQuery.isLoading && !providersQuery.error && providers.length === 0 && (
+          <div className="empty-state">还没有配置任何上游，请在下方新增。</div>
         )}
 
-        {providers.map((provider) => (
-          <div
-            key={provider.id}
-            style={{
-              border: '1px solid #eee',
-              borderRadius: 6,
-              padding: 12,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 6,
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <span style={{ fontWeight: 600, fontSize: 14 }}>{provider.name}</span>
-              {provider.enabled && (
-                <span style={{ ...BADGE, background: '#e8f5e9', color: '#2e7d32' }}>已启用</span>
-              )}
-              <span style={{ ...BADGE, background: provider.has_api_key ? '#e3f2fd' : '#f5f5f5', color: provider.has_api_key ? '#0d47a1' : '#888' }}>
-                {provider.has_api_key ? 'Key 已保存' : '未保存 Key'}
-              </span>
-              <div style={{ marginLeft: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {!provider.enabled && (
-                  <button type="button" style={BUTTON_GHOST} onClick={() => handleActivate(provider)} disabled={busy}>
-                    启用
+        {providers.map((provider) => {
+          const result = testResults[provider.id]
+          const resultOk = result ? result.ok && result.supports_tools : false
+          return (
+            <section
+              key={provider.id}
+              className={`card provider-card${provider.enabled ? ' active' : ''}`}
+            >
+              <div className="provider-head">
+                <span className={`provider-logo${provider.enabled ? '' : ' gray'}`}>
+                  {providerInitial(provider)}
+                </span>
+                <div className="provider-title">
+                  <div className="provider-name">
+                    {provider.name}
+                    <span className={`tag ${provider.enabled ? 'success' : ''}`}>
+                      {provider.enabled ? '已启用' : '未启用'}
+                    </span>
+                  </div>
+                  <p className="card-sub">
+                    {provider.base_url} · {provider.model}
+                  </p>
+                </div>
+                <div className="provider-actions">
+                  {!provider.enabled && (
+                    <button
+                      type="button"
+                      className="btn ghost sm"
+                      onClick={() => handleActivate(provider)}
+                      disabled={busy}
+                    >
+                      启用
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn ghost sm"
+                    onClick={() => startEdit(provider)}
+                    disabled={busy}
+                  >
+                    编辑
                   </button>
-                )}
-                <button type="button" style={BUTTON_GHOST} onClick={() => startEdit(provider)} disabled={busy}>
-                  编辑
-                </button>
-                <button
-                  type="button"
-                  style={BUTTON_GHOST}
-                  onClick={() => handleTest(provider)}
-                  disabled={testingId !== null || !provider.has_api_key}
-                  title={provider.has_api_key ? '做一次最小 chat/tools 探测' : '请先保存 API Key'}
-                >
-                  测试连接
-                </button>
-                <button type="button" style={BUTTON_DANGER} onClick={() => handleDelete(provider)} disabled={busy}>
-                  删除
-                </button>
+                  <button
+                    type="button"
+                    className="btn tonal sm"
+                    onClick={() => handleTest(provider)}
+                    disabled={testingId !== null || !provider.has_api_key}
+                    title={
+                      provider.has_api_key ? '做一次最小 chat/tools 探测' : '请先保存 API Key'
+                    }
+                  >
+                    {testingId === provider.id ? '测试中…' : '测试连接'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn ghost sm danger"
+                    onClick={() => handleDelete(provider)}
+                    disabled={busy}
+                  >
+                    删除
+                  </button>
+                </div>
               </div>
-            </div>
-            <div style={MUTED}>
-              模型 {provider.model} · {provider.base_url}
-            </div>
-            <TestResultLine result={testResults[provider.id]} loading={testingId === provider.id} />
-          </div>
-        ))}
+              <div className="provider-meta">
+                <span>API Key：{provider.has_api_key ? '已保存' : '未保存'}</span>
+                {result ? (
+                  <span className={resultOk ? 'success-text' : undefined}>
+                    最近测试：{result.message}
+                    {result.latency_ms ? ` · ${result.latency_ms} ms` : ''}
+                    {result.supports_tools ? ' · 支持原生 tools' : ' · 不支持 tools'}
+                  </span>
+                ) : (
+                  <span>最近测试：未测试</span>
+                )}
+              </div>
+            </section>
+          )
+        })}
       </div>
 
-      {/* 新增 / 编辑表单 */}
-      <form style={CARD} onSubmit={handleSubmit}>
-        <h3 style={{ margin: 0, fontSize: 17 }}>{editing ? `编辑「${editing.name}」` : '新增上游'}</h3>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          <label style={LABEL}>
-            名称
+      <form className="card provider-form" onSubmit={handleSubmit}>
+        <div className="card-head">
+          <div>
+            <h2>{editing ? `编辑「${editing.name}」` : '添加新上游'}</h2>
+            <p className="card-sub">支持 OpenAI 兼容的 chat/completions 与原生 tools</p>
+          </div>
+        </div>
+        <div className="form-grid">
+          <label className="field">
+            <span>名称</span>
             <input
-              style={INPUT}
               value={form.name}
               onChange={(event) => setForm({ ...form, name: event.target.value })}
-              placeholder="如：DeepSeek"
+              placeholder="例如：DeepSeek"
             />
           </label>
-          <label style={LABEL}>
-            Base URL
+          <label className="field">
+            <span>Base URL</span>
             <input
-              style={INPUT}
               value={form.base_url}
               onChange={(event) => setForm({ ...form, base_url: event.target.value })}
               placeholder="https://api.deepseek.com（不带 /chat/completions）"
             />
           </label>
-          <label style={LABEL}>
-            模型
+          <label className="field">
+            <span>模型</span>
             <input
-              style={INPUT}
               value={form.model}
               onChange={(event) => setForm({ ...form, model: event.target.value })}
               placeholder="deepseek-chat"
             />
           </label>
+          <label className="field">
+            <span>API Key</span>
+            <input
+              type="password"
+              autoComplete="new-password"
+              value={form.api_key}
+              onChange={(event) => setForm({ ...form, api_key: event.target.value })}
+              placeholder={
+                editing?.has_api_key ? '已保存 Key，留空则不修改' : '粘贴 API Key（保存后不再回显）'
+              }
+            />
+          </label>
         </div>
-        <label style={LABEL}>
-          API Key
-          <input
-            style={INPUT}
-            type="password"
-            autoComplete="off"
-            value={form.api_key}
-            onChange={(event) => setForm({ ...form, api_key: event.target.value })}
-            placeholder={
-              editing?.has_api_key
-                ? '已保存 Key，留空则不修改'
-                : '粘贴 API Key（保存后不再回显）'
-            }
-          />
-        </label>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button type="submit" style={BUTTON} disabled={busy}>
-            {editing ? '保存修改' : '保存上游'}
-          </button>
+        <div className="form-actions">
           {editing && (
-            <button type="button" style={BUTTON_GHOST} onClick={startCreate} disabled={busy}>
+            <button type="button" className="btn ghost" onClick={startCreate} disabled={busy}>
               取消编辑
             </button>
           )}
+          <button type="submit" className="btn primary" disabled={busy}>
+            {editing ? '保存修改' : '保存上游'}
+          </button>
         </div>
-        <div style={MUTED}>
+        <p className="form-hint">
           Key 只会提交给本机后端加密保存；测试连接不会把 Key 写入日志或返回给页面。
-        </div>
+        </p>
       </form>
-    </div>
+    </section>
+  )
+}
+
+// ── 模拟课表分析页签 ───────────────────────────────────────
+
+type SettingsFeedback = { kind: 'success' | 'error'; text: string } | null
+
+/**
+ * 以服务端最新设置为底，仅覆盖本表单负责的字段。
+ * 基本要求、压力权重等由其他面板维护，保持服务端最新值，避免两份表单互相覆盖。
+ */
+function mergeAnalysisSettings(base: PlanSettings, draft: PlanSettings): PlanSettings {
+  return {
+    ...base,
+    periods: draft.periods,
+    campus_transfer_minutes: draft.campus_transfer_minutes,
+    sleep_wash_minutes: draft.sleep_wash_minutes,
+    nap_sufficient_minutes: draft.nap_sufficient_minutes,
+  }
+}
+
+function PlanAnalysisPanel() {
+  const settingsQuery = usePlanSettings()
+  const updateMutation = useUpdatePlanSettings()
+  const [draft, setDraft] = useState<PlanSettings | null>(null)
+  const [dirty, setDirty] = useState(false)
+  const [feedback, setFeedback] = useState<SettingsFeedback>(null)
+  const lastSyncedRef = useRef<PlanSettings | null>(null)
+
+  // 设置加载完成或服务端值变化时同步草稿；用户正在编辑时不覆盖。
+  useEffect(() => {
+    const data = settingsQuery.data
+    if (!data) return
+    if (lastSyncedRef.current === data) return
+    lastSyncedRef.current = data
+    if (!dirty) setDraft(data)
+  }, [settingsQuery.data, dirty])
+
+  const markDirty = () => {
+    setDirty(true)
+    setFeedback(null)
+  }
+
+  const updatePeriod = (period: number, key: 'start' | 'end', value: string) => {
+    setDraft((prev) =>
+      prev
+        ? {
+            ...prev,
+            periods: prev.periods.map((item) =>
+              item.period === period ? { ...item, [key]: value } : item,
+            ),
+          }
+        : prev,
+    )
+    markDirty()
+  }
+
+  const updateNumber = (
+    key: 'campus_transfer_minutes' | 'sleep_wash_minutes' | 'nap_sufficient_minutes',
+    value: string,
+  ) => {
+    setDraft((prev) => (prev ? { ...prev, [key]: toNumber(value) } : prev))
+    markDirty()
+  }
+
+  const resetPeriods = () => {
+    setDraft((prev) => (prev ? { ...prev, periods: DEFAULT_PERIODS.map((item) => ({ ...item })) } : prev))
+    markDirty()
+  }
+
+  const cancelChanges = () => {
+    if (settingsQuery.data) setDraft(settingsQuery.data)
+    setDirty(false)
+    setFeedback(null)
+  }
+
+  const handleSave = () => {
+    if (!draft) return
+    if (!settingsQuery.data) {
+      setFeedback({ kind: 'error', text: '设置尚未加载完成，暂时无法保存。' })
+      return
+    }
+    const payload = mergeAnalysisSettings(settingsQuery.data, draft)
+    updateMutation.mutate(payload, {
+      onSuccess: (saved) => {
+        setDraft(saved)
+        setDirty(false)
+        setFeedback({ kind: 'success', text: '分析设置已保存' })
+      },
+      onError: (error) => {
+        setFeedback({
+          kind: 'error',
+          text: `保存失败：${error instanceof Error ? error.message : '未知错误'}`,
+        })
+      },
+    })
+  }
+
+  return (
+    <section>
+      <div className="section-head">
+        <div>
+          <h2>模拟课表分析</h2>
+          <p className="card-sub">
+            作息、换校区用时与时间窗口参数，供冲突检测、压力与周次分析使用。
+          </p>
+        </div>
+      </div>
+
+      {settingsQuery.isLoading && <div className="empty-state">加载分析设置中…</div>}
+      {settingsQuery.error && (
+        <div className="callout danger">
+          {settingsQuery.error instanceof Error
+            ? settingsQuery.error.message
+            : '分析设置加载失败'}
+        </div>
+      )}
+
+      {draft && (
+        <section className="card">
+          <div className="card-head">
+            <div>
+              <h2>12 节作息</h2>
+              <p className="card-sub">四川大学默认作息，可按学期调整</p>
+            </div>
+            <button type="button" className="text-btn" onClick={resetPeriods}>
+              恢复默认
+            </button>
+          </div>
+
+          <div className="period-grid">
+            {draft.periods.map((period) => (
+              <div className="period-row" key={period.period}>
+                <span>第 {period.period} 节</span>
+                <input
+                  type="time"
+                  value={period.start}
+                  aria-label={`第 ${period.period} 节开始时间`}
+                  onChange={(event) => updatePeriod(period.period, 'start', event.target.value)}
+                />
+                <em>–</em>
+                <input
+                  type="time"
+                  value={period.end}
+                  aria-label={`第 ${period.period} 节结束时间`}
+                  onChange={(event) => updatePeriod(period.period, 'end', event.target.value)}
+                />
+              </div>
+            ))}
+          </div>
+
+          <div className="settings-row">
+            <label className="field">
+              <span>换校区用时（分钟）</span>
+              <input
+                type="number"
+                min={0}
+                max={120}
+                value={draft.campus_transfer_minutes}
+                onChange={(event) =>
+                  updateNumber('campus_transfer_minutes', event.target.value)
+                }
+              />
+            </label>
+            <label className="field">
+              <span>睡眠 + 洗漱（分钟）</span>
+              <input
+                type="number"
+                min={0}
+                max={720}
+                value={draft.sleep_wash_minutes}
+                onChange={(event) => updateNumber('sleep_wash_minutes', event.target.value)}
+              />
+            </label>
+            <label className="field">
+              <span>午觉充足阈值（分钟）</span>
+              <input
+                type="number"
+                min={0}
+                max={240}
+                value={draft.nap_sufficient_minutes}
+                onChange={(event) =>
+                  updateNumber('nap_sufficient_minutes', event.target.value)
+                }
+              />
+            </label>
+          </div>
+
+          <div className="form-actions">
+            {feedback && (
+              <span className={`form-feedback ${feedback.kind}`}>{feedback.text}</span>
+            )}
+            <button
+              type="button"
+              className="btn ghost"
+              onClick={cancelChanges}
+              disabled={!dirty || updateMutation.isPending}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="btn primary"
+              onClick={handleSave}
+              disabled={updateMutation.isPending || !settingsQuery.data}
+            >
+              {updateMutation.isPending ? '保存中…' : '保存分析设置'}
+            </button>
+          </div>
+          <p className="note">
+            保存只更新本页的作息与时间参数，不会覆盖 AI 侧栏中的基本要求。
+          </p>
+        </section>
+      )}
+    </section>
+  )
+}
+
+// ── 评价数据页签 ───────────────────────────────────────────
+
+type RatingsFeedback = { kind: 'success' | 'error'; text: string } | null
+
+function RatingsDataPanel() {
+  const statusQuery = useRatingsStatus()
+  const importMutation = useImportRatings()
+  const toggleMutation = useToggleRatings()
+  const deleteMutation = useDeleteRatings()
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [feedback, setFeedback] = useState<RatingsFeedback>(null)
+
+  const status = statusQuery.data
+  const dataPresent = Boolean(status?.data_present)
+  const dataEnabled = Boolean(status?.enabled)
+  const busy = importMutation.isPending || toggleMutation.isPending || deleteMutation.isPending
+
+  const tagText = statusQuery.isError
+    ? '读取失败'
+    : statusQuery.isLoading
+      ? '读取中'
+      : !dataPresent
+        ? '未导入'
+        : dataEnabled
+          ? '已启用'
+          : '已停用'
+  const tagClass = dataPresent ? (dataEnabled ? 'tag success' : 'tag warning') : 'tag'
+
+  const pickFile = () => {
+    if (busy) return
+    setFeedback(null)
+    fileRef.current?.click()
+  }
+
+  const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    // 允许再次选择同一个文件。
+    event.target.value = ''
+    if (!file) return
+    if (!file.name.toLowerCase().endsWith('.zip')) {
+      setFeedback({ kind: 'error', text: '仅支持 .zip 文件' })
+      return
+    }
+    try {
+      const next = await importMutation.mutateAsync(file)
+      setFeedback({
+        kind: 'success',
+        text: `已导入评价数据（${formatRatingsCount(next.counts.teachers)} 位教师 · ${formatRatingsCount(next.counts.courses)} 门课程 · ${formatRatingsCount(next.counts.evaluations)} 条评价）`,
+      })
+    } catch (error) {
+      setFeedback({
+        kind: 'error',
+        text: `导入失败：${error instanceof Error ? error.message : '未知错误'}`,
+      })
+    }
+  }
+
+  const handleToggle = async () => {
+    if (!dataPresent) return
+    setFeedback(null)
+    try {
+      const next = await toggleMutation.mutateAsync(!dataEnabled)
+      setFeedback({
+        kind: 'success',
+        text: next.enabled ? '评价数据已启用' : '评价数据已停用',
+      })
+    } catch (error) {
+      setFeedback({
+        kind: 'error',
+        text: `切换失败：${error instanceof Error ? error.message : '未知错误'}`,
+      })
+    }
+  }
+
+  const handleDelete = async () => {
+    if (!dataPresent) return
+    if (
+      !window.confirm(
+        '确定删除已导入的评价数据吗？删除后本机评价库、课程卡评分与教师入口会立即消失。',
+      )
+    ) {
+      return
+    }
+    setFeedback(null)
+    try {
+      await deleteMutation.mutateAsync()
+      setFeedback({ kind: 'success', text: '评价数据已删除' })
+    } catch (error) {
+      setFeedback({
+        kind: 'error',
+        text: `删除失败：${error instanceof Error ? error.message : '未知错误'}`,
+      })
+    }
+  }
+
+  return (
+    <section>
+      <div className="section-head">
+        <div>
+          <h2>评价数据</h2>
+          <p className="card-sub">教师评分与评价库由用户自行导入与启用，不默认内置。</p>
+        </div>
+      </div>
+
+      <section className="card ratings-settings">
+        <div className="card-head">
+          <div>
+            <h2>本地评价库</h2>
+            <p className="card-sub">
+              导入后可在评价库页面检索，也会出现在课程卡片与教师详情中。
+            </p>
+          </div>
+          <span className={tagClass}>{tagText}</span>
+        </div>
+
+        <div className="ratings-settings-stats">
+          <div>
+            <strong>{dataPresent ? formatRatingsCount(status?.counts.teachers) : '—'}</strong>
+            <span>位教师</span>
+          </div>
+          <div>
+            <strong>{dataPresent ? formatRatingsCount(status?.counts.courses) : '—'}</strong>
+            <span>门课程</span>
+          </div>
+          <div>
+            <strong>{dataPresent ? formatRatingsCount(status?.counts.evaluations) : '—'}</strong>
+            <span>条评价</span>
+          </div>
+        </div>
+
+        <p className="note">
+          {statusQuery.isError
+            ? '无法读取评价数据状态，请确认后端服务是否正常。'
+            : statusQuery.isLoading
+              ? '正在读取评价数据状态…'
+              : dataPresent
+                ? `数据生成于 ${formatRatingsDate(status?.generated_at)} · 导入于 ${formatRatingsDate(status?.imported_at)} · schema v${status?.schema_version ?? '—'}`
+                : '尚未导入评价数据。选择一个 zip 后会校验 schema、sha256 与行数。'}
+        </p>
+
+        <div className="upload-zone">
+          <svg viewBox="0 0 24 24" className="icon" aria-hidden="true">
+            <path d="M12 16V4M7.5 8.5L12 4l4.5 4.5" />
+            <path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4" />
+          </svg>
+          <div className="upload-text">
+            <strong>导入评价数据 zip</strong>
+            <span>仅接受 .zip；会校验 schema、sha256 与行数，数据只保存在本机。</span>
+          </div>
+          <button
+            type="button"
+            className="btn tonal sm"
+            disabled={busy}
+            onClick={pickFile}
+          >
+            {importMutation.isPending ? '导入中…' : '选择文件'}
+          </button>
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".zip,application/zip"
+            hidden
+            onChange={handleFileChange}
+          />
+        </div>
+
+        {status?.error && (
+          <p className="form-feedback error">评价数据状态异常：{status.error}</p>
+        )}
+
+        {feedback && (
+          <div className={`banner ${feedback.kind === 'error' ? 'error' : 'success'}`}>
+            <span>{feedback.text}</span>
+          </div>
+        )}
+
+        <div className="ratings-actions">
+          <button
+            type="button"
+            className="btn outline sm"
+            disabled={!dataPresent || busy}
+            onClick={() => void handleToggle()}
+          >
+            {toggleMutation.isPending
+              ? '处理中…'
+              : dataEnabled
+                ? '停用'
+                : '启用'}
+          </button>
+          <button
+            type="button"
+            className="btn ghost sm danger"
+            disabled={!dataPresent || busy}
+            onClick={() => void handleDelete()}
+          >
+            {deleteMutation.isPending ? '删除中…' : '删除数据'}
+          </button>
+        </div>
+      </section>
+    </section>
   )
 }

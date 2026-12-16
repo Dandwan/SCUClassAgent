@@ -14,9 +14,9 @@
 """
 
 import logging
-from typing import Optional
+from typing import List, Optional
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
@@ -37,6 +37,7 @@ from plans import store, tools
 from plans.analysis import analyze_plan
 from plans.course_resolver import resolve_plan_item, schedule_items
 from plans.eligibility import apply_eligibility, evaluate_item
+from plans.series import build_plan_series
 from proxy.session import client_manager, is_logged_in
 
 logger = logging.getLogger(__name__)
@@ -153,6 +154,48 @@ async def select_preflight(request: Request, plan_id: str):
         logger.warning("Select preflight failed: %s", exc)
         return _error(502, "课表数据获取失败，教务系统暂时无法访问")
     return _ok(result)
+
+
+@router.get("/plans/{plan_id}/series")
+async def get_plan_series(
+    request: Request,
+    plan_id: str,
+    day: Optional[List[str]] = Query(
+        None, description="day 维度（可重复或逗号分隔）：all 或 1-7"
+    ),
+    period: Optional[List[str]] = Query(
+        None, description="period 维度：all/morning/afternoon/evening"
+    ),
+    metric: Optional[List[str]] = Query(
+        None, description="metric 维度：stress/periods/full_probability"
+    ),
+):
+    """
+    返回统计图使用的确定性周序列（任务 010 s4）。
+
+    只读：不写计划、不访问教务；``day``/``period``/``metric`` 缺省时返回全部组合。
+    需登录；维度取值非法返回 400，计划不存在返回 404。
+    """
+    if not await is_logged_in(store.get_session_id(request)):
+        return _error(401, "未登录，无法获取计划周序列")
+
+    client_id = store.get_client_id(request)
+    plan = await store.get_plan(client_id, plan_id)
+    if plan is None:
+        return _error(404, "计划不存在")
+
+    plan_settings = await store.get_settings(client_id)
+    try:
+        series = build_plan_series(
+            plan,
+            plan_settings,
+            days=day,
+            periods=period,
+            metrics=metric,
+        )
+    except ValueError as exc:
+        return _error(400, str(exc))
+    return _ok(series)
 
 
 @router.get("/plans/{plan_id}")
