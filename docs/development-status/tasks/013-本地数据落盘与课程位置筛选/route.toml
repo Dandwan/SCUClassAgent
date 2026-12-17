@@ -1,0 +1,198 @@
+# 实现路线的阶段与门禁。由规划 agent 填写，编排器校验后注册。
+
+task = "013-本地数据落盘与课程位置筛选"
+
+[[stages]]
+id = "s1"
+title = "后端统一数据目录、迁移、凭据存储与本地数据管理 API"
+instruction = """
+先读提案 §1、§2、§3（服务端与测试部分）、§4、§5、§6、§8，以及 `server/src/config.ts`、`server/src/proxy/session.ts`、`server/src/index.ts`、`server/src/app.ts`、`server/src/lib/json.ts`、`server/src/lib/lock.ts`、`server/src/ai/crypto.ts`、`server/src/networkSettings.ts`、`server/tests/config.test.ts`、`server/tests/app.assembly.test.ts`。
+
+目标：把运行数据统一到平台标准目录并幂等迁移旧数据，新增 Fernet 加密的凭据存储与仅回环可访问的凭据 API、本地数据管理 API。
+
+1. `server/src/config.ts`：新增 `dataDir`（`SCU_DATA_DIR` 优先；Windows `%APPDATA%\\scu-course-tool`、macOS `~/Library/Application Support/scu-course-tool`、其余 `$XDG_DATA_HOME/scu-course-tool` 或 `~/.local/share/scu-course-tool`）；`planStoreDir`、`courseCacheDir`、`ratingsDir`、`appSettingsFile`、`aiConfigDir`、`aiMasterKeyPath`、`aiProvidersFile` 默认值改为基于 `dataDir`；新增 `sessionsDir`（`SESSIONS_DIR`）与 `credentialsFile`（`CREDENTIALS_FILE`）。既有环境变量名全部保留且优先。
+2. `server/src/proxy/session.ts`：删除硬编码 `DEFAULT_COOKIE_DIR`，默认使用 `settings.sessionsDir`；登录态行为不变。
+3. 创建 `server/src/dataDir.ts`：`migrateLegacyData()` 幂等迁移 `~/.config/scu-course-tool`（`ai_master.key`、`ai_providers.json`、`ratings/`、`ratings.json`、`app.json`）与 `~/.cache/scu-course-tool`（`sessions/`、`plans/`、`courses/`）到 `settings.dataDir`；目标已存在不覆盖；rename 遇 `EXDEV` 回退复制后删源；逐项容错记录日志；不删除旧目录中的未知文件；新旧目录相同时不执行。允许测试注入旧路径。在 `server/src/index.ts` 的服务启动早期调用，桌面壳复用该入口。
+4. 创建 `server/src/credentials/store.ts`：`{ version: 1, items: [{ username, password: <Fernet token>, lastUsedAt }] }` 落盘 `settings.credentialsFile`；复用 `ai/crypto.ts` 的 `encryptSecret` / `decryptSecret`；原子写 0600、目录 0700；`KeyedMutex` 按文件串行；列表只返回用户名与时间；`resolve` 返回解密密码；损坏 JSON 改名为 `.corrupt-<ts>` 后从空列表恢复；用户名 trim 后不得为空；排序按 `lastUsedAt` 降序且单调递增。
+5. 创建 `server/src/routers/credentials.ts`：`GET /credentials`、`POST /credentials`、`POST /credentials/resolve`、`POST /credentials/remove`、`POST /credentials/clear`，统一 `{success,data,error}`；所有端点先校验 `request.ip` 为回环（`127.0.0.1`、`::1`、`::ffff:127.0.0.1`），否则 403 可读错误；响应与日志不得出现明文密码或密文。
+6. 创建 `server/src/routers/storage.ts`：`GET /settings/storage` 返回 `dataDir`；`POST /settings/storage/open` 用 `spawn` 调用平台文件管理器（Linux `xdg-open`、macOS `open`、Windows `explorer`），命令缺失返回可读错误；`POST /settings/storage/clear` 删除 `dataDir` 下全部条目并保留目录本身，响应提示需重启应用；后两者仅回环。不得删除 `dataDir` 之外的路径、不得跟随符号链接到外部。
+7. `server/src/app.ts` 注册两个新路由，保持与既有 `/api` 路由、静态资源、透明代理的优先级不变。
+8. 测试：新增 `server/tests/dataDir.test.ts`（平台目录解析、迁移幂等、目标存在不覆盖、EXDEV 回退、未知文件保留）、`server/tests/credentials.store.test.ts`（磁盘无明文、加解密、排序/去重、损坏隔离）、`server/tests/routers.credentials.test.ts`（CRUD、resolve、非回环 403）、`server/tests/routers.storage.test.ts`（路径、open/clear 回环守卫与错误）。全部使用系统临时目录与 mock，不联网、不使用真实凭据。
+9. 更新 `knowledge/架构.md` 的「运行数据目录」与初始化顺序、`knowledge/模块设计.md` 的服务端模块表、`knowledge/规范.md` 的数据路径与凭据安全约定；为本阶段新增/修改源文件写摘要。
+
+边界：不改前端、桌面壳、课程/计划逻辑；不改恒定课表只读守卫；不新增依赖。完成后运行 `cd server && npm test` 与 `npm run typecheck`（或 `tsc --noEmit`）。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s2"
+title = "前端凭据落盘、设置页本地数据面板、桌面默认打开 WebUI 与打开教务处"
+instruction = """
+先读提案 §1、§2、§3（前端凭据/设置页、Layout、桌面）、§4、§5、§6、§8，以及 `frontend/src/utils/credentialStore.ts`、`frontend/src/pages/LoginPage.tsx`、`frontend/src/pages/SettingsPage.tsx`、`frontend/src/api/client.ts`、`frontend/src/components/Layout.tsx`、`frontend/src/styles/pages.css`、`desktop/src/main.ts`，以及 s1 已新增的凭据与存储 API。
+
+目标：登录页不再使用浏览器 localStorage 保存账号密码，全部走服务端加密存储；设置页新增「本地数据」页签；桌面端启动默认打开 WebUI；「打开教务处」改为同源路径。
+
+1. 重写 `frontend/src/utils/credentialStore.ts` 为异步 API 封装：列表、resolve、保存、删除、清空；不读写 localStorage。首次加载时把旧键 `scuclass.login.credentials.v1` 中的数据逐条迁移到后端（成功一条删一条，失败保留旧键），迁移只执行一次、不得阻塞页面渲染。
+2. `frontend/src/pages/LoginPage.tsx`：账号列表异步加载与加载态；自动填充、一键填充、删除、清空全部改为 await；清除后隐藏工具栏；提示文案改为「账号密码加密保存在本机应用数据目录」，移除浏览器 localStorage 表述；错误可读且不显示密码。
+3. `frontend/src/api/client.ts`：新增凭据与存储管理的类型和函数（`fetchCredentials`、`resolveCredential`、`saveCredential`、`removeCredential`、`clearCredentials`、`fetchStorageInfo`、`openDataDir`、`clearLocalData`），保持既有函数不变。
+4. `frontend/src/pages/SettingsPage.tsx`：新增第五个页签「本地数据」（`?tab=data`），显示数据目录路径、「打开本地数据」、「清空本地数据」；清空需二次确认弹窗并列出范围（计划、缓存、会话、凭据、AI 配置与密钥、评价库、应用设置），成功提示重启应用；失败显示可读错误。样式写入 `frontend/src/styles/pages.css`，复用现有 token 与设置页布局。
+5. `frontend/src/components/Layout.tsx`：把「打开教务处」的硬编码 `http://localhost:8000/` 改为同源 `/student/index`（`window.open('/student/index', '_blank', 'noopener')`），复用签名 `sid` 与教务 Cookie，不得更换 host。
+6. `desktop/src/main.ts`：服务启动成功并创建托盘后，默认调用 `openWebUi()` 用系统默认浏览器打开本机 WebUI；`second-instance` 事件在首实例内也调用 `openWebUi()`；打开失败只记录日志，不影响托盘与服务。
+7. 验证：`cd frontend && npm run build && npm run lint`；在桌面环境或 mock 下验证启动自动打开、打开教务处同源；记录无法自动验证的项。
+
+边界：不修改恒定课表、课程筛选、概率逻辑；不改变 AI 设置页行为；不新增前端依赖。完成后更新相关摘要与 `knowledge/模块设计.md`/`knowledge/规范.md` 中前端凭据与设置页约定。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s3"
+title = "恒定课表空 JSON 修复、顶栏胶囊与概览课表"
+instruction = """
+先读提案 §1、§2、§3（恒定课表、顶栏、概览）、§4、§6、§8，以及 `frontend/src/api/client.ts` 的 `request`、`frontend/src/hooks/usePlans.ts`、`frontend/src/pages/PlansPage.tsx` 的恒定课表逻辑、`frontend/src/styles/layout.css`、`frontend/src/pages/DashboardPage.tsx`、`frontend/src/components/ScheduleGrid.tsx`。
+
+目标：修复恒定课表建立/同步等空 body 请求被 Fastify 以 `Body cannot be empty when content-type is set to 'application/json'` 拒绝的问题；修正顶栏导航胶囊文字位置；概览课表展示完整 12 节不再折叠。
+
+1. `frontend/src/api/client.ts`：`request` 仅在 `options.body` 存在时附加 `Content-Type: application/json`；无 body 的 POST/PATCH/DELETE 不再发送该头。不得改变带 body 请求的 header 与解析行为。检查所有无 body POST（恒定课表建立/同步/忽略、ensure-default、duplicate、cleanup、dismiss、抢课操作等）均恢复正常。
+2. `frontend/src/styles/layout.css`：`.nav-item` 增加 `display: inline-flex; align-items: center; justify-content: center;`，保证 36px 胶囊高度与文字垂直居中；检查移动端断点 `.nav-item` 样式仍一致。
+3. `frontend/src/pages/DashboardPage.tsx`：概览的 `ScheduleGrid` 去掉 `compact`，展示 12 节完整网格；确认卡片内滚动与既有布局不被破坏。不修改 `ScheduleGrid` 的 `compact` 能力与其他调用方。
+4. 验证：`cd frontend && npm run build && npm run lint`；手工或 mock 验证恒定课表建立不再报空 body 错误、顶栏居中、概览不折叠。
+5. 更新相关摘要与 `knowledge/规范.md`/`knowledge/模块设计.md` 中请求封装、恒定课表与概览展示约定。
+
+边界：不改服务端恒定课表逻辑；不做其他 UI 重设计；不引入新依赖。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s4"
+title = "可选课程位置筛选与选中概率修正"
+instruction = """
+先读提案 §1、§2、§3（位置筛选、选中概率、刷新人数）、§4、§5、§6、§8，以及 `frontend/src/pages/CoursesPage.tsx`、`frontend/src/components/FilterBar.tsx`、`frontend/src/components/ScheduleGrid.tsx`、`frontend/src/styles/pages.css`、`frontend/src/api/client.ts`、`server/src/routers/courses.ts`（`selectionProbability`）、`server/src/scraper/courses.ts`（`fetchCourseEnrollment`）、旧脚本 `/home/dandwan/Localsend/选课/计算选课概率/t.py` 与 `自动课余量填写/t.py`、`server/tests/routers.courses.test.ts`。
+
+目标：在可选课程页新增「按课程位置筛选」弹窗；同时把选中概率修正为「课余量 ÷ 已选人数」，并让「刷新人数」立即重算并持久化。
+
+1. 位置筛选语义固定为「课程所有上课时间完全落在所选 7×12 格子内」。`FilterValues` 增加 `slots: { weekday: number; period: number }[]`（默认空）；`filterAllCourses` 展开每门课 `time_slots` 的全部节次，`slots` 非空时要求全部命中；与其他筛选、隐藏冲突、隐藏满员叠加；重置筛选同时清空 slots。
+2. `FilterBar.tsx` 增加「按课程位置」按钮与已选位置数徽标，点击由页面打开弹窗。
+3. 创建 `frontend/src/components/SlotPicker.tsx`：7 天 × 12 节网格，显示节次时间；格子点击切换选中，支持 pointer 拖动连续选择/取消；叠加显示当前真实课表已选课程块并标注「已选」，点击已选课程块可选中其占用格子；底部显示已选数量、「清除」「应用筛选」；Esc 关闭、焦点归还、键盘可操作。样式写入 `pages.css`，与现有 modal、课程卡、设计 token 一致，移动端可用。
+4. `CoursesPage.tsx`：接入弹窗状态与位置筛选摘要；`calcProbability` 改为 `remaining / enrolled`：`capacity <= 0` 返回 0；直选模式保持余量 > 0 → 1；`enrolled <= 0` 直接返回 1（用户明确：已选人数为 0 视为 100%）；其余 `clamp(remaining / enrolled, 0, 1)`。
+5. `server/src/routers/courses.ts`：`selectionProbability` 使用与前端完全相同的公式；确保概率排序、`prob_min`/`prob_max` 筛选语义不变。
+6. 「刷新人数」成功后：用 `viewXkCount` 返回的实时 `enrolled` 更新 `fullState`、当前列表、`queryClient.setQueryData(['fullCachedCourses', mode], ...)`，并调用既有 `PATCH /api/courses/cache/enrollments` 持久化；概率立即重算，刷新页面后保留；单门失败不影响其他课程。
+7. 测试：在 `server/tests/routers.courses.test.ts` 增加概率用例（正常 enrolled、enrolled=0 返回 100%、容量 0、直选、余量大于已选 clamp 到 1）。前端以 build/lint 与手工冒烟为准。
+8. 验证：`cd server && npm test && npm run typecheck`；`cd frontend && npm run build && npm run lint`；手工验证弹窗点击/拖动、已选课程标注、筛选结果全部落在格子内、概率随刷新变化。
+9. 更新相关摘要与 `knowledge/模块设计.md`/`knowledge/规范.md`/`knowledge/背景.md` 的位置筛选与概率口径。
+
+边界：不改 Agent 工具（由 s5 处理）；不改恒定课表与真实选课流程；位置筛选只在客户端过滤，不新增教务请求。完成后运行上述检查。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s5"
+title = "Agent search_courses 课程位置筛选"
+instruction = """
+先读提案 §1、§2、§3（Agent）、§4、§6、§8，以及 `server/src/models/schemas.ts` 的 `courseQuerySchema`、`server/src/plans/tools.ts` 的 `matchesQuery`/`searchCourses`、`server/src/ai/agent.ts` 的 `search_courses` 工具定义与白名单、`server/tests/plans.tools.test.ts`、`server/tests/ai.agent.test.ts`。
+
+目标：让 Agent 支持与前端一致的位置筛选语义。
+
+1. `courseQuerySchema` 增加 `slots: z.array(z.object({ weekday: z.number().int().min(1).max(7), period: z.number().int().min(1).max(12) })).default(() => [])`。
+2. `matchesQuery` 实现：slots 非空时，课程每个 `time_slot` 覆盖的每个节次（`start_period` 到 `start_period + duration - 1`）都必须在选中集合内；与既有 `weekdays`、`period_from`、`period_to`、学分、余量过滤叠加，既有语义不变。
+3. `search_courses` 工具参数增加 `slots`，描述明确「课程所有上课时间都必须落在这些格子内（完全落在，不能超出）」；工具名、白名单自检与既有参数保持不变。
+4. 测试：`plans.tools.test.ts` 增加完全落在格内、跨越格外、多段课程、空 slots 不过滤、与 weekdays/period 叠加的用例；`ai.agent.test.ts` 验证 `search_courses` 接受 slots 并正确过滤，白名单仍无 select/grab。
+5. 验证：`cd server && npm test && npm run typecheck`。
+6. 更新相关摘要与 `knowledge/模块设计.md`/`knowledge/规范.md` 的 AI 工具说明。
+
+边界：不新增工具；不改变前端；不访问真实教务（测试 mock）。完成后运行上述检查。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s6"
+title = "全量验证、文档收尾与提交"
+instruction = """
+只做验证、文档与收尾，不新增业务功能。
+
+1. 全量验证：`cd server && npm test && npm run typecheck`；`cd frontend && npm run build && npm run lint`；桌面壳构建（`npm run build` 或项目既有脚本）。任一失败回到对应阶段修复。
+2. 端到端冒烟（可用临时数据目录 `SCU_DATA_DIR`，避免污染真实数据）：
+   - 旧数据迁移：准备 `~/.config`/`~/.cache` 结构 fixture，启动后数据出现在新目录且幂等。
+   - 凭据：保存后磁盘文件无明文；刷新/换浏览器可读取与填充；非回环请求被拒。
+   - 设置页：打开数据目录、清空后目录重建并提示重启。
+   - 恒定课表：建立/同步不再出现 `Body cannot be empty`。
+   - 顶栏居中和概览 12 节不折叠。
+   - 位置筛选：弹窗点击/拖动、已选课程标注、筛选结果全部在格子内；Agent slots 结果一致。
+   - 概率：17/72 之类数据显示为 17 ÷ (72−17) ≈ 31%；点「刷新人数」后概率更新且刷新页面保留。
+   - 打开教务处：同源 `/student/index` 不要求重新登录。
+   - 桌面启动默认打开 WebUI。
+3. 检查 `git status` 只含本任务文件；确认没有真实用户数据、测试残留、临时目录或密钥进入仓库。
+4. 更新 `knowledge/架构.md`、`knowledge/模块设计.md`、`knowledge/规范.md`、`knowledge/背景.md` 与全部受影响源码摘要；确保 docs_up_to_date 门禁通过。
+5. 写 `tasks/013/report.md`：逐项验证结果、无法自动验证的限制、已知风险与遗留。
+6. 由 sub_repo 门禁统一提交（路径填 `.`），不手工 commit。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+  [[stages.gates]]
+  id = "g4"
+  preset = "sub_repo"
