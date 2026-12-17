@@ -4,8 +4,8 @@
 
 课程 API 路由（任务 012 s5），对齐原 Python `routers/courses.py`：
 
-- `GET /courses`：模式/关键词/教师/校区/院系/类别/专业/冲突/概率/分页筛选；选中概率统一为「余量 ÷ 已选人数」（任务 013 s4），未刷新人数时用 `capacity - remaining` 回退估算（任务 014 s3）；分页后用 `viewXkCount` 补实时已选人数并重算概率/排序。
-- `POST /courses/refresh-enrollments`：顺序查询指定课程实时已选人数；客户端断开即停止。
+- `GET /courses`：模式/关键词/教师/校区/院系/类别/专业/冲突/概率/分页筛选；选中概率统一为 `clamp(remaining / (enrolled + 1), 0, 1)`（任务 016），未刷新人数时用 `capacity - remaining` 回退估算；分页后用 `viewXkCount` 补实时已选人数并重算概率/排序。
+- `POST /courses/refresh-enrollments`：先 `ensureCachedPlanCode` 自动推断学期，再顺序查询指定课程实时已选人数；中断检测只能看 `reply.raw.destroyed`（任务 017：真实 HTTP POST 中 `request.raw.destroyed` 为 true，会让循环在第一门课前退出）。
 - `GET /courses/filters`：复用 `FilterOptionsProvider`，失败 502「筛选选项获取失败」。
 - `GET /courses/majors`：从四个模式缓存提取专业（无缓存先拉 free）。
 - `GET/DELETE /courses/cache`、`PATCH /courses/cache/enrollments`：缓存状态/清理/余量补丁；任务 013 s4 起补丁请求体允许携带 `enrolled` 并写回缓存，缺失时仍跳过（兼容旧契约）。

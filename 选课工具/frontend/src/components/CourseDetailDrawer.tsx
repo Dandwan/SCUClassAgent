@@ -35,6 +35,7 @@ export interface DrawerCourse {
   restriction?: string
   capacity?: number
   remaining?: number
+  enrolled?: number
   selection_probability?: number
 }
 
@@ -213,7 +214,12 @@ export default function CourseDetailDrawer({
               <h3>名额与概率</h3>
               <div className="detail-progress">
                 <span>剩余名额</span>
-                <strong>{course.remaining as number} / {course.capacity as number}</strong>
+                <strong>
+                  {(course.remaining as number)} /{" "}
+                  {(course.enrolled ?? 0) > 0
+                    ? (course.enrolled as number)
+                    : (course.capacity as number)}
+                </strong>
               </div>
               <div className="progress"><i style={{ width: `${ratio}%` }} /></div>
               <p className="note">选中概率 {probability}%，按当前余量估算，仅供参考。</p>

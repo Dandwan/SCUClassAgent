@@ -1,0 +1,32 @@
+# 实现路线的阶段与门禁。由规划 agent 填写，编排器校验后注册。
+# 引用 preset 即可，编排器会展开成完整定义（可再覆盖任意字段）：
+#   stage_quality        打分 — 该阶段的实现情况
+#   no_over_engineering  打分 — 不过度设计，按提案范围开发
+#   docs_up_to_date      判断 — 已更新代码摘要与稳定知识文档
+#   runtime_synced       判断 — 改动编排器包本体时，仓库包与运行时 VERSION 一致
+#   sub_repo             文本 — 子仓库相对路径，由编排器在最后阶段提交
+
+task = "017-小修改"
+
+[[stages]]
+id = "s1"
+title = "<阶段标题>"
+# 可选并行组：同组 stage 视为可并发，每个 stage 各由一个独立 subagent 执行。
+# 组内 stage 必须连续声明、至少 2 个，scope 不得重叠；含 sub_repo 的 stage 不得入组。
+# parallel_group = "group-a"
+# scope = ["src/module_a/**"]
+instruction = """
+给实现 agent 的指令。写清楚这一步要做什么、产出什么、边界在哪。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"

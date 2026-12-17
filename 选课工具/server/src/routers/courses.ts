@@ -672,7 +672,9 @@ export const courseRoutes: FastifyPluginAsync<CourseRoutesOptions> = async (
     const updates: EnrollmentUpdate[] = [];
 
     for (const course of body.courses) {
-      if (request.raw.destroyed) {
+      // 只能用响应流判断客户端是否断开：POST 请求体读完后 `request.raw`
+      // 的状态不再代表连接，误判会让循环在第一门课前直接退出。
+      if (reply.raw.destroyed) {
         break;
       }
       const enrolled = await fetchCourseEnrollment(
@@ -691,6 +693,10 @@ export const courseRoutes: FastifyPluginAsync<CourseRoutesOptions> = async (
       }
     }
 
+    request.log.info(
+      { requested: body.courses.length, updated: updates.length, planCode },
+      "refresh enrollments done",
+    );
     return { success: true, data: { updates } };
   });
 

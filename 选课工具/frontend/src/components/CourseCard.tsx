@@ -326,7 +326,11 @@ export default function CourseCard({
         <div className="cc-seats">
           <div className="seats-line">
             <span className={`seats-num${course.remaining <= 10 ? ' low' : ''}`}>
-              {course.remaining}<span> / {course.capacity}</span>
+              {course.remaining}
+              <span>
+                {" / "}
+                {course.enrolled > 0 ? course.enrolled : course.capacity}
+              </span>
             </span>
             <span className="prob">选中概率 {probability}%</span>
           </div>
