@@ -1,6 +1,12 @@
 {
+  "completed": 1797531260.6947532,
   "created": 1797530701.1001284,
+  "forced": {
+    "failed": 0,
+    "reason": "仅 README 展示文案变更；稳定知识文档未受影响，docs 门禁已留档越过。",
+    "waived": 1
+  },
   "id": "021",
   "name": "小修改",
-  "state": "pending"
+  "state": "complete"
 }
