@@ -4,6 +4,7 @@
   "private": true,
   "description": "四川大学选课辅助工具 Electron 桌面壳（托盘常驻 + 内嵌 Fastify 服务）",
   "author": "Dandwan",
+  "homepage": "https://github.com/Dandwan/SCUClass",
   "type": "module",
   "main": "dist/main.js",
   "engines": {

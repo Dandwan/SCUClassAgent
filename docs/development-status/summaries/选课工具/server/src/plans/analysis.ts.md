@@ -4,7 +4,7 @@
 
 模拟课表分析引擎（任务 012 s4），移植原 Python `plans/analysis.py`：
 
-- 单课「余量估算」概率：`schedule`/`forced`/`locked`/`required` 视为 1.0；不可选为 0.0；其余 clamp(remaining/capacity)，容量为 0 时按余量正负取 1/0。
+- 单课「余量估算」概率（任务 014 s3 与课程概率同口径）：`schedule`/`forced`/`locked`/`required` 视为 1.0；不可选为 0.0；容量 <=0 为 0.0；直选式按余量正负取 1/0；其余取 `clamp(remaining / enrolled, 0, 1)`，`enrolled <=0` 时用 `capacity - remaining` 回退估算，回退后仍 <=0 才返回 1.0。
 - 固定种子 42 的自实现 PRNG（Mulberry32）做蒙特卡洛；同一输入重复调用结果一致（`generated_at` 除外），数值不要求与 Python 逐位相同。
 - 逐日输出期望课时、课时 P80、期望压力、压力 P80、1-8 节满课概率、午休/晚餐/过夜自由分钟与午觉充足概率。
 - 压力为可解释加权模型（每节、早课、晚课、连续段、跨校区），权重来自 `PlanSettings.stress_weights`。

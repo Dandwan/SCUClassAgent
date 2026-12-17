@@ -43,6 +43,7 @@ function makeItem(
     source?: "catalog" | "schedule" | "manual";
     capacity?: number;
     remaining?: number;
+    enrolled?: number;
     campus?: string;
   } = {},
 ): PlanItem {
@@ -56,6 +57,7 @@ function makeItem(
     source: options.source ?? "catalog",
     capacity: options.capacity ?? 0,
     remaining: options.remaining ?? 0,
+    enrolled: options.enrolled ?? 0,
     campus: options.campus ?? "",
   });
 }
@@ -399,11 +401,12 @@ describe("压力一致性", () => {
   });
 
   it("不确定课程的期望值", () => {
-    // capacity=2, remaining=1 → p=0.5，2 节连上。
+    // enrolled=2, remaining=1 → p=0.5，2 节连上（任务 014 s3 起概率取余量 ÷ 已选人数）。
     const course = makeItem("A", [oneDayPeriods(1, 2)], {
       weeks: [1],
       capacity: 2,
       remaining: 1,
+      enrolled: 2,
     });
     const result = buildPlanSeries(
       makePlan([course]),

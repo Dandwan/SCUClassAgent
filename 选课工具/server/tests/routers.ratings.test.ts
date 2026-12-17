@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   mkdtemp,
   readFile,
@@ -27,6 +27,9 @@ const APPROVED_FILES = new Set([
   "courses.jsonl",
   "evaluations.jsonl",
 ]);
+
+const ONE_MB = 1024 * 1024;
+const BIG_EVALUATION_COUNT = 500;
 
 type AnyObject = Record<string, any>;
 
@@ -61,10 +64,11 @@ beforeEach(async () => {
   store = new RatingsStore({ baseDir: base });
   store.reset();
 
-  app = Fastify({ logger: false, bodyLimit: 64 * 1024 * 1024 });
-  await app.register(multipart, {
-    limits: { fileSize: 64 * 1024 * 1024 },
-  });
+  // 与生产一致：multipart 不配置全局 limits，默认 fileSize 等于 Fastify
+  // bodyLimit（1 MB）。大于 1 MB 的合法 zip 必须靠路由内的单请求 fileSize
+  // 才能完整读取，否则会被截断——这是本文件大文件回归用例的前提。
+  app = Fastify({ logger: false });
+  await app.register(multipart);
   await app.register(ratingsRoutes, { prefix: "/api", store });
   await app.ready();
 });
@@ -510,6 +514,92 @@ function validZip(
 
 function richZip(): Uint8Array {
   const { manifest, files } = richParts();
+  return buildZip(manifest, files);
+}
+
+/**
+ * 构造一个压缩后仍大于 1 MB 的合法数据集：数量、字段、sha256 与行数都满足
+ * loader 校验；评价正文使用高熵随机内容，避免 deflate 把体积压到 1 MB 以下。
+ */
+function bigParts(): DatasetParts {
+  const teacherKey = "王五|计算机学院";
+  const courseKey = "数据结构";
+  const evaluationIds = Array.from(
+    { length: BIG_EVALUATION_COUNT },
+    (_unused, index) => `e-big-${index + 1}`,
+  );
+  const teachers = [
+    {
+      key: teacherKey,
+      name: "王五",
+      college: "计算机学院",
+      course_ids: ["c-big"],
+      stats: {
+        evaluation_count: BIG_EVALUATION_COUNT,
+        avg_rate: 4.5,
+      },
+      evaluation_ids: evaluationIds,
+    },
+  ];
+  const courses = [
+    {
+      key: courseKey,
+      display_name: courseKey,
+      base_name: courseKey,
+      course_ids: ["c-big"],
+      course_count: 1,
+      teachers: [
+        { key: teacherKey, name: "王五", college: "计算机学院" },
+      ],
+      stats: {
+        evaluation_count: BIG_EVALUATION_COUNT,
+        avg_rate: 4.5,
+      },
+      evaluation_ids: evaluationIds,
+    },
+  ];
+  const evaluations = evaluationIds.map((id) => ({
+    id,
+    course_id: "c-big",
+    course_name: courseKey,
+    course_name_norm: courseKey,
+    teacher_keys: [teacherKey],
+    rate: 4.5,
+    description: randomBytes(4096).toString("base64"),
+    joint_course: false,
+  }));
+
+  const files: Record<string, string> = {
+    "teachers.jsonl": jsonl(teachers),
+    "courses.jsonl": jsonl(courses),
+    "evaluations.jsonl": jsonl(evaluations),
+  };
+  const manifest: AnyObject = {
+    schema_version: 1,
+    generated_at: "2026-12-16T07:08:34",
+    source: "大文件合成测试数据",
+    counts: {
+      teachers: teachers.length,
+      courses: courses.length,
+      evaluations: evaluations.length,
+    },
+    files: Object.fromEntries(
+      Object.entries(files).map(([name, content]) => [
+        name,
+        {
+          rows: countRows(content),
+          sha256: createHash("sha256")
+            .update(content, "utf8")
+            .digest("hex"),
+        },
+      ]),
+    ),
+  };
+  return { manifest, files };
+}
+
+function bigZip(): Uint8Array {
+  const { manifest, files } = bigParts();
   return buildZip(manifest, files);
 }
 
@@ -1029,6 +1119,25 @@ describe("导入", () => {
     );
     expect(leftovers).toEqual([]);
   });
+
+  it("导入压缩后大于 1 MB 的合法 zip", async () => {
+    const content = bigZip();
+    expect(content.byteLength).toBeGreaterThan(ONE_MB);
+
+    const { statusCode, body } = await importBytes(content);
+    expect(statusCode).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body.data.counts).toEqual({
+      teachers: 1,
+      courses: 1,
+      evaluations: BIG_EVALUATION_COUNT,
+    });
+
+    const data = await status();
+    expect(data.enabled).toBe(true);
+    expect(data.data_present).toBe(true);
+    expect(data.counts.evaluations).toBe(BIG_EVALUATION_COUNT);
+  });
 });
 
 // ── 导入拒绝 ─────────────────────────────────────────────────
@@ -1041,6 +1150,26 @@ describe("导入拒绝", () => {
     );
     expect(statusCode).toBe(413);
     expect((await status()).data_present).toBe(false);
+  });
+
+  it("超过单请求限制的 zip 被截断并返回 413，不替换旧数据", async () => {
+    await importBytes(validZip());
+    settings.ratingsMaxZipMb = 1;
+
+    const content = bigZip();
+    expect(content.byteLength).toBeGreaterThan(ONE_MB);
+    const { statusCode, body } = await importBytes(content);
+    expect(statusCode).toBe(413);
+    expect(body.success).toBe(false);
+    expect(body.error).toContain("超过大小限制");
+
+    const data = await status();
+    expect(data.data_present).toBe(true);
+    expect(data.counts).toEqual({
+      teachers: 2,
+      courses: 1,
+      evaluations: 2,
+    });
   });
 
   it("损坏 zip 返回 400", async () => {

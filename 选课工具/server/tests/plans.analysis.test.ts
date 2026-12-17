@@ -13,7 +13,10 @@ import {
   type StressWeights,
   type TimeSlot,
 } from "../src/models/schemas.js";
-import { analyzePlan } from "../src/plans/analysis.js";
+import {
+  analyzePlan,
+  selectionProbability,
+} from "../src/plans/analysis.js";
 
 const FIXED_TS = "2026-01-01T00:00:00+00:00";
 
@@ -54,6 +57,8 @@ function makeItem(
     source?: "catalog" | "schedule" | "manual";
     capacity?: number;
     remaining?: number;
+    enrolled?: number;
+    selection_mode?: string;
     campus?: string;
     locked?: boolean;
     required?: boolean;
@@ -70,6 +75,8 @@ function makeItem(
     source: options.source ?? "catalog",
     capacity: options.capacity ?? 0,
     remaining: options.remaining ?? 0,
+    enrolled: options.enrolled ?? 0,
+    selection_mode: options.selection_mode ?? "",
     campus: options.campus ?? "",
     locked: options.locked ?? false,
     required: options.required ?? false,
@@ -112,13 +119,48 @@ describe("单课选中概率", () => {
       weeks: [1],
       capacity: 2,
       remaining: 1,
+      enrolled: 2,
     });
     const result = await analyzePlan(makePlan([course]), makeSettings(), 1000);
     // p=0.5，时长 2 节；固定种子下应接近 1.0 节。
     expect(result.days[0].expected_periods).toBeCloseTo(1.0, 1);
   });
 
-  it("容量为 0 时按余量正负取值", async () => {
+  it("未刷新已选人数时用容量减余量回退（1/50 约 2%）", () => {
+    const course = makeItem("A", [slot(1, 1, 2)], {
+      capacity: 50,
+      remaining: 1,
+      enrolled: 0,
+    });
+    expect(selectionProbability(course)).toBeCloseTo(1 / 49);
+  });
+
+  it("真实已选人数优先于容量回退", () => {
+    const course = makeItem("A", [slot(1, 1, 2)], {
+      capacity: 50,
+      remaining: 5,
+      enrolled: 10,
+    });
+    // 回退会得到 45，真实 enrolled=10 时应为 5/10。
+    expect(selectionProbability(course)).toBeCloseTo(0.5);
+  });
+
+  it("直选模式按余量正负取值", () => {
+    const available = makeItem("A", [slot(1, 1, 2)], {
+      capacity: 10,
+      remaining: 1,
+      selection_mode: "直选式",
+    });
+    const full = makeItem("B", [slot(1, 1, 2)], {
+      capacity: 10,
+      remaining: 0,
+      selection_mode: "直选式",
+    });
+    expect(selectionProbability(available)).toBe(1);
+    expect(selectionProbability(full)).toBe(0);
+  });
+
+  it("容量为 0 始终返回 0", async () => {
     const never = makeItem("A", [slot(1, 1, 2)], {
       weeks: [1],
       capacity: 0,
@@ -140,7 +182,7 @@ describe("单课选中概率", () => {
       100,
     );
     expect(neverResult.days[0].expected_periods).toBe(0.0);
-    expect(alwaysResult.days[0].expected_periods).toBe(2.0);
+    expect(alwaysResult.days[0].expected_periods).toBe(0.0);
   });
 
   it("锁定与必选始终选中", async () => {

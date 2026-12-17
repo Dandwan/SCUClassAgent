@@ -6,6 +6,8 @@
 
 - `GET /ratings/status`：启用状态、版本、统计、导入时间。
 - `POST /ratings/import`：multipart 上传 zip；缺文件/空文件 400，超 `RATINGS_MAX_ZIP_MB` 413，导入或校验失败 400。
+  - 单请求调用 `request.file({ limits: { fileSize: maxBytes } })`，`maxBytes = max(1, ratingsMaxZipMb) × 1 MB`；只放大本接口，multipart 全局 `fileSize`（默认等于 Fastify `bodyLimit` 1 MB）与其它接口不变。
+  - 读取循环后检查 `file.file.truncated`，为真立即返回 413 且不把截断缓冲交给 `importZip`；保留 `total > maxBytes` 兜底与空文件检查。
 - `POST /ratings/toggle`：`{"enabled": bool}`；无数据启用 400。
 - `DELETE /ratings/data`：删除本机数据与状态。
 - `GET /ratings/teachers`、`/ratings/courses`：`q`、`limit`（默认 20、上限 100）、`offset`；未启用返回空列表；姓名/学院/别名与课程名/归一化课名匹配，按评价数、名称/键排序。

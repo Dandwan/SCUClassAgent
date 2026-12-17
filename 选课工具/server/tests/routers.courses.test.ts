@@ -272,7 +272,7 @@ describe("GET /courses", () => {
   });
 });
 
-describe("选中概率公式（任务 013 s4）", () => {
+describe("选中概率公式（任务 013 s4 / 014 s3）", () => {
   function course(overrides: Partial<{
     capacity: number;
     remaining: number;
@@ -294,13 +294,30 @@ describe("选中概率公式（任务 013 s4）", () => {
     ).toBeCloseTo(0.5);
   });
 
-  it("已选人数为 0 直接返回 100%", () => {
-    expect(selectionProbability(course({ remaining: 0, enrolled: 0 }))).toBe(1);
+  it("未刷新已选人数时用容量减余量回退（1/50 约 2%）", () => {
+    expect(
+      selectionProbability(course({ capacity: 50, remaining: 1, enrolled: 0 })),
+    ).toBeCloseTo(1 / 49);
+  });
+
+  it("余量为 0 且已选人数缺失时返回 0", () => {
+    expect(
+      selectionProbability(course({ capacity: 100, remaining: 0, enrolled: 0 })),
+    ).toBe(0);
+  });
+
+  it("回退后已选人数仍为 0 时返回 100%", () => {
+    expect(
+      selectionProbability(course({ capacity: 10, remaining: 10, enrolled: 0 })),
+    ).toBe(1);
   });
 
   it("容量为 0 返回 0", () => {
     expect(
       selectionProbability(course({ capacity: 0, remaining: 0, enrolled: 10 })),
+    ).toBe(0);
+    expect(
+      selectionProbability(course({ capacity: 0, remaining: 3, enrolled: 0 })),
     ).toBe(0);
   });
 
@@ -313,8 +330,30 @@ describe("选中概率公式（任务 013 s4）", () => {
     ).toBe(0);
   });
 
+  it("真实已选人数优先于容量回退", () => {
+    // 回退会得到 45，真实 enrolled=10 时应为 5/10。
+    expect(
+      selectionProbability(course({ capacity: 50, remaining: 5, enrolled: 10 })),
+    ).toBeCloseTo(0.5);
+  });
+
   it("余量大于已选人数时 clamp 到 1", () => {
     expect(selectionProbability(course({ remaining: 50, enrolled: 10 }))).toBe(1);
+  });
+
+  it("结果始终有限且在 0–1", () => {
+    const cases = [
+      course({ capacity: 50, remaining: 1, enrolled: 0 }),
+      course({ capacity: 50, remaining: 0, enrolled: 0 }),
+      course({ capacity: 0, remaining: 5, enrolled: 0 }),
+      course({ capacity: 10, remaining: 10, enrolled: 0 }),
+    ];
+    for (const c of cases) {
+      const p = selectionProbability(c);
+      expect(Number.isFinite(p)).toBe(true);
+      expect(p).toBeGreaterThanOrEqual(0);
+      expect(p).toBeLessThanOrEqual(1);
+    }
   });
 });
 

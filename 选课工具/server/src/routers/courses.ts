@@ -174,8 +174,8 @@ function responseText(response: {
 
 /**
  * 计算选中概率：容量 ≤0 → 0；直选式有余量为 1；志愿式取「余量 ÷ 已选人数」。
- * 已选人数缺失或 ≤0 时直接视为 100%（任务 013 s4，与旧脚本口径一致）。
- * 结果 clamp 到 0–1，保证无 NaN/Infinity。
+ * 缓存未刷新已选人数（enrolled ≤0）时，用 `capacity - remaining` 回退估算已选人数
+ * （任务 014 s3）；回退后仍 ≤0 才返回 100%。结果 clamp 到 0–1，保证无 NaN/Infinity。
  */
 export function selectionProbability(course: {
   capacity: number;
@@ -189,10 +189,14 @@ export function selectionProbability(course: {
   if (course.selection_mode.includes("直选")) {
     return course.remaining > 0 ? 1.0 : 0.0;
   }
-  if (course.enrolled <= 0) {
+  const enrolled =
+    course.enrolled > 0
+      ? course.enrolled
+      : Math.max(0, course.capacity - course.remaining);
+  if (enrolled <= 0) {
     return 1.0;
   }
-  const ratio = course.remaining / course.enrolled;
+  const ratio = course.remaining / enrolled;
   return Math.max(0.0, Math.min(1.0, ratio));
 }
 

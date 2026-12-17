@@ -46,5 +46,5 @@
 
 - 接入 `SlotPicker` 弹窗：页面持有 `slotPickerOpen` 与 `filter.slots`；应用后经 `handleFilterChange` 重置分页与勾选，筛选栏与工具栏显示位置筛选摘要。
 - `filterAllCourses` 新增位置过滤：`courseSlotKeys` 展开每门课全部节次（裁剪到 1–12 节），`courseMatchesSlots` 要求全部命中；页面缓存/旧 API/逐页部分结果路径同样兜底过滤。
-- `calcProbability` 改为「课余量 ÷ 已选人数」：容量 ≤0 → 0；直选余量 >0 → 1；已选人数 ≤0 → 1；其余 clamp 0–1，与服务端一致。
+- `calcProbability` 改为「课余量 ÷ 已选人数」：容量 ≤0 → 0；直选余量 >0 → 1；已选人数 ≤0 时用 `capacity - remaining` 回退估算，回退后仍 ≤0 才返回 1；其余 clamp 0–1。任务 014 s3 起与服务端 `selectionProbability` 逐字一致，`remaining=1, capacity=50` 显示约 2% 而非 100%。
 - 「刷新人数」成功后同步 `fullState`、React Query `['fullCachedCourses', mode]` 与兼容缓存接口（当前为后端缓存，`setFullCache` 为空实现），并 `PATCH /api/courses/cache/enrollments`（携带 `enrolled`）持久化；概率立即重算。

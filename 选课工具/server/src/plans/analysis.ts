@@ -73,8 +73,10 @@ function nowIso(): string {
  *
  * - 真实课表来源视为已选中（1.0）。
  * - 锁定/必选/强制按契约语义保持选中（1.0）。
- * - 其余按 clamp(remaining / capacity, 0, 1)；capacity<=0 时按 remaining
- *   是否为正取 1.0/0.0。
+ * - 不可选为 0.0；容量 <=0 为 0.0。
+ * - 直选式按余量正负取 1.0/0.0。
+ * - 其余按 clamp(remaining / enrolled, 0, 1)；enrolled <=0 时用
+ *   `capacity - remaining` 回退估算已选人数（任务 014 s3），回退后仍 <=0 返回 1.0。
  */
 export function selectionProbability(item: PlanItem): number {
   if (
@@ -89,9 +91,19 @@ export function selectionProbability(item: PlanItem): number {
     return 0.0;
   }
   if (item.capacity <= 0) {
+    return 0.0;
+  }
+  if (item.selection_mode.includes("直选")) {
     return item.remaining > 0 ? 1.0 : 0.0;
   }
-  return Math.min(1.0, Math.max(0.0, item.remaining / item.capacity));
+  const enrolled =
+    item.enrolled > 0
+      ? item.enrolled
+      : Math.max(0, item.capacity - item.remaining);
+  if (enrolled <= 0) {
+    return 1.0;
+  }
+  return Math.min(1.0, Math.max(0.0, item.remaining / enrolled));
 }
 
 function parseHm(value: string): number {

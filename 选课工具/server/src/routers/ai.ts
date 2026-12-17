@@ -184,15 +184,21 @@ async function* encodeEvents(
 /** 以 `text/event-stream` 发送 SSE；客户端断开时销毁可读流释放资源。 */
 function sendSse(
   reply: FastifyReply,
-  request: FastifyRequest,
   events: AsyncIterable<{ event: string; data: Record<string, unknown> }>,
   logger: AiLogger,
 ): FastifyReply {
   const readable = Readable.from(encodeEvents(events, logger), {
     objectMode: false,
   });
-  request.raw.on("close", () => {
-    if (!readable.destroyed) {
+  // 流内异常只记录日志并结束流，避免冒泡到 Fastify 错误处理后在已声明的
+  // `text/event-stream` 头上序列化 JSON 响应。
+  readable.on("error", (error: unknown) => {
+    logger.error?.(`AI SSE stream error: ${errorMessage(error)}`);
+  });
+  // 注意：Node 的 IncomingMessage 在 POST 请求体读完后就会触发 `close`，
+  // 不能用它判断客户端断开。监听响应对象，且仅在响应尚未写完时销毁流。
+  reply.raw.on("close", () => {
+    if (!reply.raw.writableFinished && !readable.destroyed) {
       readable.destroy();
     }
   });
@@ -389,7 +395,7 @@ export const aiRoutes: FastifyPluginAsync<AiRoutesOptions> = async (
           options.agentDeps?.providerOptions ?? providerOptions,
       },
     });
-    return sendSse(reply, request, events, logger);
+    return sendSse(reply, events, logger);
   });
 
   app.post(
@@ -431,7 +437,7 @@ export const aiRoutes: FastifyPluginAsync<AiRoutesOptions> = async (
           },
         },
       );
-      return sendSse(reply, request, events, logger);
+      return sendSse(reply, events, logger);
     },
   );
 

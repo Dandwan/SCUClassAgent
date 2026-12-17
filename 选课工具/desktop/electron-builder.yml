@@ -3,6 +3,9 @@ productName: SCU Course Tool
 executableName: scu-course-tool
 copyright: Copyright © 2026 Dandwan
 
+# electron-builder 要求精确版本，而 package.json 中为范围版本 ^45.7.0
+electronVersion: 45.7.0
+
 asar: false
 npmRebuild: false
 

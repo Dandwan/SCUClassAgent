@@ -263,6 +263,40 @@ describe("AI 聊天 SSE", () => {
   });
 });
 
+// ── 真实 HTTP（回归：SSE 不得因 request.raw close 被提前销毁）──
+
+describe("AI 聊天 SSE（真实 HTTP）", () => {
+  it("真实 HTTP POST 返回 200、event-stream 且完整输出 start/done", async () => {
+    streamImpl = scriptedStream([textRound("真实 HTTP 你好")]);
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    const address = app.server.address();
+    if (address === null || typeof address === "string") {
+      throw new Error("无法获取测试监听的随机端口");
+    }
+
+    const response = await fetch(
+      `http://127.0.0.1:${address.port}/api/ai/chat`,
+      {
+        method: "POST",
+        headers: { ...HEADERS, "content-type": "application/json" },
+        body: JSON.stringify({
+          conversation_id: "conv-real-http",
+          message: "hi",
+        }),
+      },
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain(
+      "text/event-stream",
+    );
+    const body = await response.text();
+    expect(body).toContain("event: start");
+    expect(body).toContain("event: done");
+    expect(body).not.toContain(FAKE_KEY);
+  });
+});
+
 // ── 上游 CRUD 与连接测试 ─────────────────────────────────────
 
 describe("AI 上游路由", () => {

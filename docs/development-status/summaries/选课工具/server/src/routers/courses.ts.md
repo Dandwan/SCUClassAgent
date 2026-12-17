@@ -4,7 +4,7 @@
 
 课程 API 路由（任务 012 s5），对齐原 Python `routers/courses.py`：
 
-- `GET /courses`：模式/关键词/教师/校区/院系/类别/专业/冲突/概率/分页筛选；选中概率统一为「余量 ÷ 已选人数」（任务 013 s4）；分页后用 `viewXkCount` 补实时已选人数并重算概率/排序。
+- `GET /courses`：模式/关键词/教师/校区/院系/类别/专业/冲突/概率/分页筛选；选中概率统一为「余量 ÷ 已选人数」（任务 013 s4），未刷新人数时用 `capacity - remaining` 回退估算（任务 014 s3）；分页后用 `viewXkCount` 补实时已选人数并重算概率/排序。
 - `POST /courses/refresh-enrollments`：顺序查询指定课程实时已选人数；客户端断开即停止。
 - `GET /courses/filters`：复用 `FilterOptionsProvider`，失败 502「筛选选项获取失败」。
 - `GET /courses/majors`：从四个模式缓存提取专业（无缓存先拉 free）。
@@ -42,9 +42,10 @@
 - `selectionProbability` — 导出供概率公式单元测试（任务 013 s4）
 - 类型 `CourseSessionManager` / `CourseRoutesOptions`
 
-## 任务 013 s4（选中概率）
+## 任务 013 s4 / 014 s3（选中概率）
 
-- `selectionProbability` 公式：`capacity <= 0 → 0`；`selection_mode` 含「直选」时 `remaining > 0 ? 1 : 0`；`enrolled <= 0 → 1`；其余 `clamp(remaining / enrolled, 0, 1)`，与前端 `calcProbability` 完全一致。
+- `selectionProbability` 公式：`capacity <= 0 → 0`；`selection_mode` 含「直选」时 `remaining > 0 ? 1 : 0`；否则 `enrolled = enrolled > 0 ? enrolled : max(0, capacity - remaining)`；`enrolled <= 0 → 1`；最后 `clamp(remaining / enrolled, 0, 1)`。
+- 任务 014 s3 起，缓存未刷新已选人数（`enrolled = 0`）不再恒为 100%：`remaining=1, capacity=50` 回退为 `1/49 ≈ 2%`。结果始终有限且在 0–1，与前端 `calcProbability`、`plans/analysis.ts` 逐字一致。
 - `PATCH /courses/cache/enrollments` 使用本地 `enrollmentCachePatchSchema` 解析，保留 `enrolled` 字段后交由 `cache.updateEnrollments` 持久化。
 
 ## 被依赖

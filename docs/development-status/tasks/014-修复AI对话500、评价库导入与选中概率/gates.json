@@ -65,6 +65,142 @@
         }
       ],
       "title": "用户确认"
+    },
+    "P6": {
+      "at": 1797485337.3153608,
+      "results": [
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "commit",
+          "passed": true,
+          "question": "规划提交是否已创建？",
+          "type": "judge"
+        },
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "isolation",
+          "passed": true,
+          "question": "提交是否仅含本次规划产出？",
+          "type": "judge"
+        }
+      ],
+      "title": "提交规划产出"
+    },
+    "P7": {
+      "at": 1797485407.4545023,
+      "results": [],
+      "title": "收尾"
+    },
+    "s1": {
+      "at": 1797486445.803991,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "否",
+          "auto": true,
+          "explain": "文档或摘要未同步。请注意：本阶段任务的产出不包含文档更新，属于未完成。",
+          "id": "g3",
+          "passed": false,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge",
+          "waive_reason": "本 stage 指令明确要求不改 knowledge/（由 s4 统一更新），且 scope 仅含 ai.ts、routers.ai.test.ts 与其摘要；两份摘要已按 omd edit 提交并 mirror。knowledge/背景.md、架构.md、模块设计.md、规范.md 的 AI SSE 口径更新留给 s4 统一处理，故豁免 g3。",
+          "waived": true
+        }
+      ],
+      "title": "修复 AI 对话 SSE 500 并补真实 HTTP 回归测试"
+    },
+    "s2": {
+      "at": 1797486965.5275948,
+      "results": [
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "否",
+          "auto": true,
+          "explain": "文档或摘要未同步。请注意：本阶段任务的产出不包含文档更新，属于未完成。",
+          "id": "g3",
+          "passed": false,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge",
+          "waive_reason": "按 route.toml s2 阶段指令与任务 scope，本阶段明确不修改 knowledge/，稳定知识由 s4 统一收口；ratings.ts 与测试摘要已更新并通过 omd summary check。豁免仅针对 g3 的知识库文件。",
+          "waived": true
+        }
+      ],
+      "title": "修复评价库 zip 导入 multipart 截断并补大文件测试"
+    },
+    "s3": {
+      "at": 1797487204.443536,
+      "results": [
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": 6,
+          "auto": false,
+          "explain": "存在超出提案范围的改动。请说明理由，或回退无关变更。",
+          "id": "g2",
+          "passed": false,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score",
+          "waive_reason": "g2: 命令要求运行的 tests/plans.series.test.ts 依赖分析概率；统一公式使 capacity=2,remaining=1,enrolled=0 变为 p=1。为保持该用例原意（p=0.5）仅给其 fixture 补 enrolled=2，属 scope 未列出的必要测试口径调整。g3: 按本 stage 指令 knowledge/ 由 s4 统一更新，故本阶段未改知识库。",
+          "waived": true
+        },
+        {
+          "answer": "否",
+          "auto": true,
+          "explain": "文档或摘要未同步。请注意：本阶段任务的产出不包含文档更新，属于未完成。",
+          "id": "g3",
+          "passed": false,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge",
+          "waive_reason": "g2: 命令要求运行的 tests/plans.series.test.ts 依赖分析概率；统一公式使 capacity=2,remaining=1,enrolled=0 变为 p=1。为保持该用例原意（p=0.5）仅给其 fixture 补 enrolled=2，属 scope 未列出的必要测试口径调整。g3: 按本 stage 指令 knowledge/ 由 s4 统一更新，故本阶段未改知识库。",
+          "waived": true
+        }
+      ],
+      "title": "统一选中概率口径并补前后端用例"
     }
   }
 }

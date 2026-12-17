@@ -368,12 +368,14 @@ export const ratingsRoutes: FastifyPluginAsync<RatingsRoutesOptions> = async (
   });
 
   app.post("/ratings/import", async (request, reply) => {
-    const maxMb = Math.max(0, Math.trunc(settings.ratingsMaxZipMb));
+    const maxMb = Math.max(1, Math.trunc(settings.ratingsMaxZipMb));
     const maxBytes = maxMb * 1024 * 1024;
 
     let file: Awaited<ReturnType<typeof request.file>>;
     try {
-      file = await request.file();
+      // 只放大本接口的单文件上限；multipart 插件全局默认 fileSize 等于
+      // Fastify bodyLimit（1 MB），不改全局配置，避免影响其他接口。
+      file = await request.file({ limits: { fileSize: maxBytes } });
     } catch (error) {
       request.log.warn({ err: error }, "ratings import multipart error");
       return sendError(reply, 400, "缺少上传文件");
@@ -402,6 +404,14 @@ export const ratingsRoutes: FastifyPluginAsync<RatingsRoutesOptions> = async (
       return sendError(reply, 400, "上传文件读取失败");
     }
 
+    if (file.file.truncated) {
+      // 上传被 multipart 的 fileSize 限制截断，缓冲区不完整，不能交给 importZip。
+      return sendError(
+        reply,
+        413,
+        `zip 超过大小限制（${maxMb} MB）`,
+      );
+    }
     if (tooLarge) {
       return sendError(
         reply,
