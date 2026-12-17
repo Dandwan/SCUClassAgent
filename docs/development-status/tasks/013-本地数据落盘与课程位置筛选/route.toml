@@ -236,3 +236,36 @@ instruction = """
   [[stages.gates]]
   id = "g4"
   preset = "sub_repo"
+
+[[stages]]
+id = "s7"
+title = "补充复核：并行 scope 留档与文档一致性"
+instruction = """
+本阶段只做只读复核与文档补充，不修改业务源码。
+
+背景：s3 的 docs_up_to_date 门禁曾因并行 stage 的 scope 未包含摘要路径被自动判定为否，已记录 waiver；规划方随后已把 s3/s4/s5 的摘要路径补入各自 scope。本阶段复核该问题已消除，并确认实现、摘要与稳定知识一致。
+
+1. 核对当前 route.toml 中 s3/s4/s5 的 scope 均包含对应源码摘要路径，且同组 scope 互不重叠。
+2. 核对 `docs/development-status/summaries/` 中 s3 的 `client.ts`、`layout.css`、`DashboardPage.tsx` 摘要与 `knowledge/规范.md` 已包含 s3 变更；若缺失，经 omd edit 草稿通道补齐（只允许文档，不改源码）。
+3. 复验：`cd 选课工具/server && npm test && npm run typecheck`；`cd 选课工具/frontend && npm run build && npm run lint`。任一失败如实报告，不改源码。
+4. 检查 `git status` 无本阶段新增源码变更、无测试残留或真实用户数据。
+5. 在 `tasks/013/report.md` 追加「补充复核」小节：记录 scope 修复、复验结果与结论；无需重复实现或提交源码。
+
+边界：不修改任何业务源码；不改变已完成的 s1-s6 行为；不重复实现。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+  [[stages.gates]]
+  id = "g4"
+  preset = "sub_repo"

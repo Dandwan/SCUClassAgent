@@ -59,3 +59,11 @@
 ## 提交
 
 由 s6 的 `sub_repo` 门禁统一提交，路径为项目根 `.`。提交前排除与本任务无关的既有工作区改动（`desktop/electron-builder.yml`、`desktop/package.json`）与截图 `主页面.png`。
+
+## 补充复核（s7）
+
+- 并行 scope：s3/s4/s5 的 `scope` 均包含各自源码摘要路径（s3 3 项、s4 6 项、s5 5 项），组内交集为空，摘要路径缺省问题已消除。
+- 文档一致性：s3 的 `client.ts`、`layout.css`、`DashboardPage.tsx` 摘要均含 s3 变更；`knowledge/规范.md` 已补充 s3 留档小节。
+- 复验：服务端 47 个测试文件、645 个用例通过；`typecheck` 通过；前端 build 通过；lint 无 error（仅既有 warning）。
+- 结论：无需修改业务源码；s3 的 g3 waiver 根因（scope 缺摘要路径）已修复，后续并行 stage 可正常自动判定。
+
