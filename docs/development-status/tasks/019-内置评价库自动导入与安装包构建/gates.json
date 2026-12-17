@@ -65,6 +65,105 @@
         }
       ],
       "title": "用户确认"
+    },
+    "P6": {
+      "at": 1797500740.7699344,
+      "results": [
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "commit",
+          "passed": true,
+          "question": "规划提交是否已创建？",
+          "type": "judge"
+        },
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "isolation",
+          "passed": true,
+          "question": "提交是否仅含本次规划产出？",
+          "type": "judge"
+        }
+      ],
+      "title": "提交规划产出"
+    },
+    "P7": {
+      "at": 1797500741.11545,
+      "results": [],
+      "title": "收尾"
+    },
+    "s1": {
+      "at": 1797501313.0965233,
+      "results": [
+        {
+          "answer": "10",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "10",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "否",
+          "auto": true,
+          "explain": "文档或摘要未同步。请注意：本阶段任务的产出不包含文档更新，属于未完成。",
+          "id": "g3",
+          "passed": false,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge",
+          "waive_reason": "s1 的 scope 不含 knowledge/，稳定知识由 s4 统一收口；4 份源码/测试摘要已更新，omd summary check 无问题",
+          "waived": true
+        }
+      ],
+      "title": "后端按安装标记自动导入内置评价库"
+    },
+    "s3": {
+      "at": 1797501615.8088915,
+      "results": [
+        {
+          "answer": "10",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "10",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "否",
+          "auto": true,
+          "explain": "文档或摘要未同步。请注意：本阶段任务的产出不包含文档更新，属于未完成。",
+          "id": "g3",
+          "passed": false,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge",
+          "waive_reason": "s3 的 scope 不含 knowledge/，稳定知识由 s4 统一收口；4 份摘要已更新",
+          "waived": true
+        }
+      ],
+      "title": "NSIS 安装选项、内置数据打包与路径传递"
     }
   }
 }

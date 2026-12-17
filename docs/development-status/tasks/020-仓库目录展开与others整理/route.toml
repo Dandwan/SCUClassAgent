@@ -56,7 +56,7 @@ scope = [
   "docs/development-status/knowledge/模块设计.md",
   "docs/development-status/knowledge/背景.md",
   "docs/development-status/knowledge/规范.md",
-  "docs/development-status/summaries/选课工具/**",
+  "docs/development-status/summaries/**",
 ]
 instruction = """
 先读提案 §3（P0 s2）、§4、§6、§8，以及 s1 后的实际目录结构。

@@ -3,6 +3,18 @@ docs/development-status/.omd/
 
 # OS / 编辑器
 .DS_Store
+*.log
+
+# 依赖与构建产物
+node_modules/
+dist/
+desktop/build/
+desktop/release/
+
+# 打包与临时产物
+选课工具.zip
+.captcha_preview.png
+.claude/scheduled_tasks.lock
 
 # 独立小工具（在子目录自建仓库，不纳入主仓库）
-teacher-rating/
+others/teacher-rating/

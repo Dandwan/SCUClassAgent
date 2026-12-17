@@ -65,6 +65,103 @@
         }
       ],
       "title": "用户确认"
+    },
+    "P6": {
+      "at": 1797524718.3660243,
+      "results": [
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "commit",
+          "passed": true,
+          "question": "规划提交是否已创建？",
+          "type": "judge"
+        },
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "isolation",
+          "passed": true,
+          "question": "提交是否仅含本次规划产出？",
+          "type": "judge"
+        }
+      ],
+      "title": "提交规划产出"
+    },
+    "P7": {
+      "at": 1797524745.2101166,
+      "results": [],
+      "title": "收尾"
+    },
+    "s1": {
+      "at": 1797525678.7453024,
+      "results": [
+        {
+          "answer": "10",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "10",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "否",
+          "auto": true,
+          "explain": "文档或摘要未同步。请注意：本阶段任务的产出不包含文档更新，属于未完成。",
+          "id": "g3",
+          "passed": false,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge",
+          "waive_reason": "s1 为纯文件系统重排阶段，边界明确禁止修改知识库内容（知识库路径改写属 s2）。摘要镜像已随源码扁平化并补齐 13 份缺失摘要，omd summary check 通过；docs_up_to_date 仍要求 knowledge/*.md 出现在变更集，与 s1 边界冲突，故豁免 g3 的知识库部分。",
+          "waived": true
+        }
+      ],
+      "title": "文件系统重排与忽略规则"
+    },
+    "s2": {
+      "at": 1797529548.3260229,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "构建脚本、README 与文档路径修正"
     }
   }
 }
