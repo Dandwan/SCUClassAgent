@@ -1,0 +1,207 @@
+# 实现路线的阶段与门禁。由规划 agent 填写，编排器校验后注册。
+
+task = "018-全量人数刷新与Agent刷新工具"
+
+[[stages]]
+id = "s1"
+title = "后端并发人数刷新、缓存新鲜度与全量获取触发"
+scope = [
+  "选课工具/server/src/config.ts",
+  "选课工具/server/src/scraper/courses.ts",
+  "选课工具/server/src/cache/cacheManager.ts",
+  "选课工具/server/src/routers/courses.ts",
+  "选课工具/server/tests/config.test.ts",
+  "选课工具/server/tests/cache.courseCache.test.ts",
+  "选课工具/server/tests/scraper.courses.test.ts",
+  "选课工具/server/tests/routers.courses.test.ts",
+  "docs/development-status/summaries/选课工具/server/src/config.ts.md",
+  "docs/development-status/summaries/选课工具/server/src/scraper/courses.ts.md",
+  "docs/development-status/summaries/选课工具/server/src/cache/cacheManager.ts.md",
+  "docs/development-status/summaries/选课工具/server/src/routers/courses.ts.md",
+  "docs/development-status/summaries/选课工具/server/tests/config.test.ts.md",
+  "docs/development-status/summaries/选课工具/server/tests/cache.courseCache.test.ts.md",
+  "docs/development-status/summaries/选课工具/server/tests/scraper.courses.test.ts.md",
+  "docs/development-status/summaries/选课工具/server/tests/routers.courses.test.ts.md",
+]
+instruction = """
+先读提案 §1、§2、§3（P0 后端）、§4、§5、§6、§8，以及 `server/src/config.ts`、`server/src/scraper/courses.ts`（`batchFetchEnrollments`、`fetchAvailableCourses`、`ensureCachedPlanCode`）、`server/src/cache/cacheManager.ts`、`server/src/routers/courses.ts`、相关测试。
+
+目标：
+1. `config.ts`：新增 `ENROLLMENT_REFRESH_CONCURRENCY`（默认 8，1–16）与 `ENROLLMENT_STALE_SECONDS`（默认 43200），集中在 settings。
+2. `scraper/courses.ts`：新增可配置并发 `refreshEnrollments(client, courses, opts)`（就地更新 enrolled、失败跳过、返回 `{updated, failed}`，支持 `onProgress`）；保留 `batchFetchEnrollments` 兼容（内部调用新函数）。`fetchAvailableCourses` 在网络抓取并写缓存后，若人数新鲜度未知/过期（> `ENROLLMENT_STALE_SECONDS`）则调用并发刷新并写缓存；人数新鲜时缓存命中不刷新。刷新失败不得让课程列表请求失败。
+3. `cacheManager.ts`：缓存条目新增可选 `enrollmentsUpdatedAt`；`set(mode, courses, planCode?, enrollmentsUpdatedAt?)` 或等价方式写入；`updateEnrollments` 成功后写入当前时间；新增 `getEnrollmentsUpdatedAt(mode)` 与 `isEnrollmentStale(mode, maxAgeSeconds)`（缺失视为过期），保持旧缓存可读。
+4. `routers/courses.ts`：`GET /courses` 中触发 `fetchAvailableCourses` 的全量/强制刷新路径默认刷新人数；`POST /courses/refresh-enrollments` 改用并发实现，响应增加 `updated/failed/updated_at`；`PATCH /courses/cache/enrollments` 更新新鲜度时间。
+5. 测试：并发上限与失败跳过、过期判定（含旧缓存缺字段）、全量获取触发刷新、刷新接口 stats。不联网，使用临时目录与 mock。
+6. 更新 scope 内摘要；不改 `knowledge/`（由 s5 统一）。
+
+边界：只改 scope 内文件；不打包；不真实选课；不干扰运行中的服务。完成后运行 `cd 选课工具/server && npm test && npm run typecheck`。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s2"
+title = "前端全量刷新全部课程与长超时"
+scope = [
+  "选课工具/frontend/src/api/client.ts",
+  "选课工具/frontend/src/pages/CoursesPage.tsx",
+  "docs/development-status/summaries/选课工具/frontend/src/api/client.ts.md",
+  "docs/development-status/summaries/选课工具/frontend/src/pages/CoursesPage.tsx.md",
+]
+instruction = """
+先读提案 §1、§2、§3（P0 前端）、§4、§6、§8，以及 `frontend/src/api/client.ts` 的 `request` 超时、`refreshEnrollments`，`frontend/src/pages/CoursesPage.tsx` 的 `handleRefreshEnrollments`、全量获取与缓存状态。
+
+目标：
+1. 「刷新人数」刷新**全部缓存课程**（当前 mode 的 `fullState.courses` / React Query `fullCachedCourses`），按每批 500 顺序调用刷新接口；每批完成后合并 `fullState`、React Query 缓存并 PATCH 持久化；按钮显示 `刷新中 x/y`，进行中禁用重复点击。
+2. 刷新请求显式设置长超时（300000ms）；全量获取/强制刷新同样使用长超时，并在抓取期间显示“同步人数中”。
+3. 失败批不阻断后续批次；最终提示成功/失败数量。不改变课程卡与详情显示逻辑。
+4. 更新两个摘要；不改 `knowledge/`（由 s5 统一）。
+
+边界：只改 scope 内文件；不新增依赖；不改后端契约（接口已支持列表与 stats）。完成后运行 `cd 选课工具/frontend && npm run build && npm run lint`。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s3"
+title = "Agent 全量同步与人数刷新工具"
+scope = [
+  "选课工具/server/src/ai/tools.ts",
+  "选课工具/server/src/ai/agent.ts",
+  "选课工具/server/src/ai/prompt.ts",
+  "选课工具/server/tests/plans.tools.test.ts",
+  "选课工具/server/tests/ai.agent.test.ts",
+  "docs/development-status/summaries/选课工具/server/src/ai/tools.ts.md",
+  "docs/development-status/summaries/选课工具/server/src/ai/agent.ts.md",
+  "docs/development-status/summaries/选课工具/server/src/ai/prompt.ts.md",
+  "docs/development-status/summaries/选课工具/server/tests/plans.tools.test.ts.md",
+  "docs/development-status/summaries/选课工具/server/tests/ai.agent.test.ts.md",
+]
+instruction = """
+先读提案 §1、§2、§3（P0 Agent）、§4、§6、§8，以及 `server/src/ai/tools.ts` 的 `PlanTools`、`server/src/ai/agent.ts` 的 `TOOL_SPECS`/handlers/`TOOL_NAMES`/`toolSearchCourses`、`server/src/ai/prompt.ts`、s1 新增的并发刷新与新鲜度接口、相关测试。
+
+目标：
+1. `PlanTools` 新增 `refreshEnrollments(courseCodes?)` 与 `syncCourses(mode, refreshEnrollments?)`：调用 s1 的并发刷新/课程抓取，只读教务（viewXkCount/courseList），写缓存；返回 `{updated, failed, total, updated_at, stale}` 等裁剪摘要。
+2. 注册两个 Agent 工具：
+   - `refresh_enrollments`：可选 `course_codes`（最多 500）；不传则刷新当前 mode 全部缓存课程。
+   - `sync_courses`：`mode`（free/plan/depart/school，默认 free）、`refresh_enrollments`（默认 true）。
+   - 两个 description 必须中文说明：课程人数记录超过 12 小时（`stale=true`）或未知时，先调用刷新工具；不要用过期数据下结论。
+3. `search_courses` 结果附带 `enrollments_updated_at` 与 `stale`（>12h 或未知为 true），引导 Agent 先刷新。
+4. 保持工具名不含 `select`/`grab`；新增测试断言工具注册、12 小时提示文案、结果裁剪、只读边界（不调用真实选课）。
+5. 更新 scope 内摘要；不改 `knowledge/`（由 s5 统一）。
+
+边界：只改 scope 内文件；不做 JSON 降级；不突破只读；工具结果不得返回全部 6400 门。完成后运行 `cd 选课工具/server && npx vitest run tests/plans.tools.test.ts tests/ai.agent.test.ts && npm run typecheck`。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s4"
+title = "修复 DeepSeek 工具支持误判与请求规范化"
+scope = [
+  "选课工具/server/src/ai/agent.ts",
+  "选课工具/server/src/ai/providers.ts",
+  "选课工具/server/tests/ai.agent.test.ts",
+  "选课工具/server/tests/ai.providers.test.ts",
+  "docs/development-status/summaries/选课工具/server/src/ai/agent.ts.md",
+  "docs/development-status/summaries/选课工具/server/src/ai/providers.ts.md",
+  "docs/development-status/summaries/选课工具/server/tests/ai.agent.test.ts.md",
+  "docs/development-status/summaries/选课工具/server/tests/ai.providers.test.ts.md",
+]
+instruction = """
+先读提案 §1、§2、§3（P0 DeepSeek 误报）、§4、§6、§8，以及 `server/src/ai/agent.ts` 的 `classifyHttpError`、`defaultStreamChat`、`buildPayload`、`runLoop` 的消息构造，`server/src/ai/providers.ts` 的 `probeTools`，相关测试。
+
+已实测事实（用用户 Key）：
+- DeepSeek 官方 `deepseek-flash`：probe（tool_choice 指定 noop）返回 200 且含 tool_calls；24 个工具的实际流式请求返回 200；assistant(tool_calls)+tool 消息第二轮返回 200。
+- 因此“上游不支持原生 tools”是误判：当前逻辑把「400/422 且响应体含 tool/function」一律判成不支持。
+
+目标：
+1. `classifyHttpError`：仅当上游明确表达不支持（响应体同时包含 `not supported`/`does not support` 与 `tool`/`function`）才返回「不支持原生 tools」；其余 400/422 返回「上游请求被拒绝：<脱敏、截断的中文摘要>」。401/403/404/429 语义保持。
+2. 请求前规范化工具轮次消息：`tool_calls[].function.arguments` 为空补 `"{}"`；`tool_call_id` 缺失的 tool 消息不发送或补全；assistant `content` 与 tool `content` 确保为字符串（或按协议省略）。避免因格式问题触发 400。
+3. 上游 4xx 时记录 `{status, body 摘要}` 到服务端日志（截断 ≤500 字符，去除 Authorization/Key/密文），不进入 SSE 或响应。
+4. `probeTools` 保持成功语义；连接测试文案区分「未返回工具调用」与「明确不支持」。
+5. 测试：mock 400 body `{"error":{"message":"Invalid tools parameter"}}` 断言不再输出「不支持原生 tools」；明确 `"tools is not supported"` 仍输出不支持；规范化函数对空 arguments/缺 tool_call_id 的断言。不联网。
+6. 更新 scope 内摘要；不改 `knowledge/`（由 s5 统一）。
+
+边界：只改 scope 内文件；不新增依赖；不做 JSON 降级。完成后运行 `cd 选课工具/server && npx vitest run tests/ai.agent.test.ts tests/ai.providers.test.ts && npm run typecheck`。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s5"
+title = "全量验证、知识库收口与提交"
+scope = [
+  "docs/development-status/knowledge/规范.md",
+  "docs/development-status/knowledge/模块设计.md",
+  "docs/development-status/knowledge/背景.md",
+  "docs/development-status/tasks/018-全量人数刷新与Agent刷新工具/report.md",
+]
+instruction = """
+先读提案 §1、§2、§3（P1 文档）、§4、§5、§6、§8、§9，以及 s1–s4 的 `git diff`。
+
+目标：
+1. 全量验证：`cd 选课工具/server && npm test && npm run typecheck`；`cd 选课工具/frontend && npm run build && npm run lint`。
+2. 真实冒烟（本机登录会话，只读）：全量获取后抽查 3 门课程 `enrolled` 与教务 `viewXkCount` 一致；点击刷新人数覆盖全部缓存课程；Agent 工具刷新后新鲜度更新时间。不得真实选课。
+3. 更新 `knowledge/规范.md`（并发上限、12 小时新鲜度、全量获取刷新、刷新所有课程、Agent 工具与只读边界、DeepSeek 错误分类）、`模块设计.md`、`背景.md`。
+4. 撰写 `tasks/018-.../report.md`：实现、验证、性能数据（6400 门耗时/失败数）、遗留（不打包）。
+5. 不构建安装包。提交前 `git status` 核对；实际提交由 `sub_repo` 门禁执行。
+
+边界：本阶段不改业务逻辑；发现问题回到对应 stage。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+  [[stages.gates]]
+  id = "sub_repo"
+  preset = "sub_repo"
