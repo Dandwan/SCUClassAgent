@@ -2,7 +2,8 @@
  * 课程数据磁盘缓存管理器（对齐原 Python `cache/cache_manager.py`）。
  *
  * 每个选课模式（free/plan/depart/school）一个 JSON 文件，落盘格式与旧版一致：
- * `{ version, cachedAt, expiresAt, count, courses }`，默认 TTL 3 天。
+ * `{ version, cachedAt, expiresAt, count, courses }`，默认 TTL 3 天。任务 016 起
+ * 额外持久化抓取响应的学期 `planCode`（`zxjxjhh`）；旧文件缺失该字段仍可读。
  * 缓存目录改为用户 cache（`COURSE_CACHE_DIR`，默认
  * `~/.cache/scu-course-tool/courses`），不写项目目录或安装目录。
  *
@@ -38,6 +39,8 @@ export interface CourseCacheEntry {
   expiresAt: number;
   count: number;
   courses: CourseInfo[];
+  /** 抓取该模式时教务返回的学期（`zxjxjhh`）；旧缓存文件可能缺失。 */
+  planCode?: string;
 }
 
 export interface CourseCacheInfo {
@@ -131,7 +134,11 @@ export class CourseCache {
   }
 
   /** 覆盖写入指定模式的缓存。写入失败仅忽略。 */
-  async set(mode: string, courses: readonly CourseInfo[]): Promise<void> {
+  async set(
+    mode: string,
+    courses: readonly CourseInfo[],
+    planCode?: string,
+  ): Promise<void> {
     await this.ensureCacheDir();
     const now = this.nowSeconds();
     const entry: CourseCacheEntry = {
@@ -141,11 +148,48 @@ export class CourseCache {
       count: courses.length,
       courses: [...courses],
     };
+    if (planCode) {
+      entry.planCode = planCode;
+    }
     try {
       await writeJsonFileAtomic(this.pathFor(mode), entry);
     } catch {
       // 缓存写入失败不应影响主流程（与 Python 版一致）。
     }
+  }
+
+  /**
+   * 读取缓存中持久化的学期（`zxjxjhh`）。
+   *
+   * 校验版本与 TTL 后返回非空 `planCode`；旧文件缺字段、过期、版本不符或
+   * 文件损坏时返回 `null`。与 `get` 不同，这里不删除旧缓存，
+   * 以免仅因缺少学期字段就丢掉仍可用的课程数据。
+   */
+  async getPlanCode(mode: string): Promise<string | null> {
+    await this.ensureCacheDir();
+    const path = this.pathFor(mode);
+
+    let data: unknown;
+    try {
+      data = await readJsonFile<unknown>(path);
+    } catch {
+      return null;
+    }
+    if (data === null || typeof data !== "object" || Array.isArray(data)) {
+      return null;
+    }
+
+    const record = data as Partial<CourseCacheEntry>;
+    const cachedAt = Number(record.cachedAt ?? 0);
+    if (this.nowSeconds() - cachedAt > this.ttlSeconds) {
+      return null;
+    }
+    if (record.version !== COURSE_CACHE_VERSION) {
+      return null;
+    }
+    const planCode =
+      typeof record.planCode === "string" ? record.planCode.trim() : "";
+    return planCode || null;
   }
 
   /** 删除缓存；`mode` 为空时删除所有 JSON 文件。返回删除文件数。 */

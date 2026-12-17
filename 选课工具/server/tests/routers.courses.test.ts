@@ -220,8 +220,8 @@ describe("GET /courses", () => {
     const item = body.data.items[0]!;
     expect(item.course_code).toBe("304065010");
     expect(item.enrolled).toBe(40);
-    // 选中概率 = 余量 / 已选人数 = 30 / 40（任务 013 s4）。
-    expect(item.selection_probability).toBeCloseTo(30 / 40);
+    // 选中概率 = 余量 / (已选人数 + 1) = 30 / 41（任务 016）。
+    expect(item.selection_probability).toBeCloseTo(30 / 41);
   });
 
   it("skip_enrollments 与概率排序", async () => {
@@ -272,7 +272,7 @@ describe("GET /courses", () => {
   });
 });
 
-describe("选中概率公式（任务 013 s4 / 014 s3）", () => {
+describe("选中概率公式（任务 013 s4 / 014 s3 / 016）", () => {
   function course(overrides: Partial<{
     capacity: number;
     remaining: number;
@@ -288,16 +288,19 @@ describe("选中概率公式（任务 013 s4 / 014 s3）", () => {
     };
   }
 
-  it("正常已选人数使用 余量 ÷ 已选人数", () => {
+  it("正常已选人数使用 余量 ÷ (已选人数 + 1)", () => {
     expect(
       selectionProbability(course({ capacity: 200, remaining: 30, enrolled: 60 })),
-    ).toBeCloseTo(0.5);
+    ).toBeCloseTo(30 / 61);
+    expect(
+      selectionProbability(course({ capacity: 100, remaining: 50, enrolled: 50 })),
+    ).toBeCloseTo(50 / 51);
   });
 
   it("未刷新已选人数时用容量减余量回退（1/50 约 2%）", () => {
     expect(
       selectionProbability(course({ capacity: 50, remaining: 1, enrolled: 0 })),
-    ).toBeCloseTo(1 / 49);
+    ).toBeCloseTo(1 / 50);
   });
 
   it("余量为 0 且已选人数缺失时返回 0", () => {
@@ -331,10 +334,10 @@ describe("选中概率公式（任务 013 s4 / 014 s3）", () => {
   });
 
   it("真实已选人数优先于容量回退", () => {
-    // 回退会得到 45，真实 enrolled=10 时应为 5/10。
+    // 回退会得到 45，真实 enrolled=10 时应为 5/(10+1)。
     expect(
       selectionProbability(course({ capacity: 50, remaining: 5, enrolled: 10 })),
-    ).toBeCloseTo(0.5);
+    ).toBeCloseTo(5 / 11);
   });
 
   it("余量大于已选人数时 clamp 到 1", () => {
@@ -378,6 +381,41 @@ describe("刷新余量", () => {
       { course_code: "C1", seq_code: "01", enrolled: 40 },
       { course_code: "C2", seq_code: "02", enrolled: 40 },
     ]);
+  });
+
+  it("刷新人数前自动推断学期并使用推断值查询", async () => {
+    const fixture = (await loadFixture("courses-free.json")) as {
+      rwRxkZlList: Array<Record<string, unknown>>;
+    };
+    for (const item of fixture.rwRxkZlList) {
+      item.zxjxjhh = "2026-2027-2-1";
+    }
+    const enrollmentUrls: string[] = [];
+    client = makeClient(
+      defaultHandler({
+        "/freeCourse/courseList": async () => jsonResponse(fixture),
+        "/viewXkCount/": async (url) => {
+          enrollmentUrls.push(url);
+          return textResponse("63");
+        },
+      }),
+    );
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/courses/refresh-enrollments",
+      headers: { cookie: sessionCookie },
+      payload: { courses: [{ course_code: "C1", seq_code: "01" }] },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(
+      (response.json() as { data: { updates: Array<{ enrolled: number }> } })
+        .data.updates,
+    ).toEqual([{ course_code: "C1", seq_code: "01", enrolled: 63 }]);
+    expect(enrollmentUrls).toHaveLength(1);
+    expect(enrollmentUrls[0]).toContain("/2026-2027-2-1/C1/01");
+    expect(enrollmentUrls[0]).not.toContain("/2026-2027-1-1/");
+    expect(await cache.getPlanCode("free")).toBe("2026-2027-2-1");
   });
 });
 

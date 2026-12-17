@@ -76,6 +76,11 @@ export interface EnrollmentFetchOptions {
   baseUrl?: string;
 }
 
+export interface EnsurePlanCodeOptions {
+  baseUrl?: string;
+  now?: () => number;
+}
+
 // ── 专业限制解析 ─────────────────────────────────────────────
 
 const MAJOR_SEPARATOR = /(?![^（(]*[）)])[，,、；;/]/;
@@ -858,6 +863,15 @@ interface MemoryCacheEntry {
 
 let memoryCache = new WeakMap<ScraperClient, Map<CourseMode, MemoryCacheEntry>>();
 let cachedPlanCode = "";
+/** 学期推断单飞：并发调用共享同一次获取，避免重复抓取课程列表。 */
+let planCodeInFlight: Promise<string> | null = null;
+/** 读取磁盘缓存中持久化学期的模式顺序。 */
+const PLAN_CODE_MODES: readonly CourseMode[] = [
+  "free",
+  "plan",
+  "depart",
+  "school",
+];
 
 function normalizeMode(mode: string): CourseMode {
   return mode === "plan" || mode === "depart" || mode === "school"
@@ -878,11 +892,17 @@ function memoryCacheFor(client: ScraperClient): Map<CourseMode, MemoryCacheEntry
 export function resetCourseScraperState(): void {
   memoryCache = new WeakMap();
   cachedPlanCode = "";
+  planCodeInFlight = null;
 }
 
 /** 获取缓存的 planCode（最近一次 courseList 响应的 `zxjxjhh`）。 */
 export function getCachedPlanCode(): string {
   return cachedPlanCode || settings.planCode;
+}
+
+/** 设置内存中的 planCode（与 `getCachedPlanCode` 配套）。 */
+export function setCachedPlanCode(value: string): void {
+  cachedPlanCode = value;
 }
 
 function responseText(response: HttpResponse): string {
@@ -921,6 +941,13 @@ export async function fetchAvailableCourses(
 
   if (rawCourses !== null) {
     rawCourses = mergeMultiSlotCourses(rawCourses);
+    // 内存未记录学期时，从磁盘缓存恢复（任务 016：重启后仍需正确学期）。
+    if (!cachedPlanCode) {
+      const storedPlanCode = await cache.getPlanCode(mode);
+      if (storedPlanCode) {
+        cachedPlanCode = storedPlanCode;
+      }
+    }
   }
 
   if (rawCourses === null) {
@@ -985,10 +1012,65 @@ export async function fetchAvailableCourses(
       timestamp: now() / 1000,
       courses: rawCourses,
     });
-    await cache.set(mode, rawCourses);
+    await cache.set(mode, rawCourses, planCode);
   }
 
   return applyLocalFilters(rawCourses, filters);
+}
+
+/**
+ * 确保进程内持有当前学期。
+ *
+ * 顺序：内存 `cachedPlanCode` → 各模式磁盘缓存的 `planCode` → 强制抓取一次
+ * `free` 课程列表以读取响应中的 `zxjxjhh` 并写回缓存。并发调用共享同一个
+ * 模块级 Promise（单飞），抓取失败回退 `settings.planCode` 且不抛错。
+ */
+export async function ensureCachedPlanCode(
+  client: ScraperClient,
+  cache: CourseCache = courseCache,
+  options: EnsurePlanCodeOptions = {},
+): Promise<string> {
+  if (cachedPlanCode) {
+    return cachedPlanCode;
+  }
+  if (planCodeInFlight) {
+    return planCodeInFlight;
+  }
+
+  planCodeInFlight = (async (): Promise<string> => {
+    for (const mode of PLAN_CODE_MODES) {
+      let storedPlanCode: string | null = null;
+      try {
+        storedPlanCode = await cache.getPlanCode(mode);
+      } catch {
+        storedPlanCode = null;
+      }
+      if (storedPlanCode) {
+        cachedPlanCode = storedPlanCode;
+        return storedPlanCode;
+      }
+    }
+
+    try {
+      // 强制刷新：旧缓存可能缺少 planCode，命中缓存不会走网络，也就无法推断。
+      await fetchAvailableCourses(client, {
+        mode: "free",
+        forceRefresh: true,
+        cache,
+        baseUrl: options.baseUrl,
+        now: options.now,
+      });
+    } catch {
+      // 抓取失败不阻断课程浏览与刷新人数，回退 settings.planCode。
+    }
+    return getCachedPlanCode();
+  })();
+
+  try {
+    return await planCodeInFlight;
+  } finally {
+    planCodeInFlight = null;
+  }
 }
 
 // ── 实时课余量（viewXkCount）─────────────────────────────────

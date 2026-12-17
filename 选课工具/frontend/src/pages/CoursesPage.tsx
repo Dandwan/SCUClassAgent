@@ -176,17 +176,16 @@ function isMajorEligible(major: string, restriction: string): boolean {
 }
 
 /**
- * 计算选中概率（任务 013 s4 / 014 s3）：课余量 ÷ 已选人数。
+ * 计算选中概率（任务 016 s2）：课余量 ÷（已选人数 + 1）。
  * 容量 ≤0 → 0；直选模式余量 >0 → 1；已选人数 ≤0 时用 `capacity - remaining`
- * 回退估算，回退后仍 ≤0 才视为 100%；其余结果 clamp 到 0–1，
- * 与服务端 `selectionProbability` 完全一致。
+ * 回退估算；结果 clamp 到 0–1，与服务端 `selectionProbability` 完全一致。
+ * 分母 +1 后不会除零，无需单独的 `enrolled <= 0` 分支。
  */
 function calcProbability(c: CourseInfo): number {
   if (c.capacity <= 0) return 0
   if (c.selection_mode?.includes('直选')) return c.remaining > 0 ? 1 : 0
   const enrolled = c.enrolled > 0 ? c.enrolled : Math.max(0, c.capacity - c.remaining)
-  if (enrolled <= 0) return 1
-  const ratio = c.remaining / enrolled
+  const ratio = c.remaining / (enrolled + 1)
   return Math.max(0, Math.min(1, ratio))
 }
 

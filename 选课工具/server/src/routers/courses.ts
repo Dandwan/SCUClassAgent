@@ -39,10 +39,10 @@ import {
 } from "../models/schemas.js";
 import {
   batchFetchEnrollments,
+  ensureCachedPlanCode,
   extractMajorsFromCourses,
   fetchAvailableCourses,
   fetchCourseEnrollment,
-  getCachedPlanCode,
   type CourseScraperFilters,
   type ScraperClient,
 } from "../scraper/courses.js";
@@ -173,9 +173,11 @@ function responseText(response: {
 }
 
 /**
- * 计算选中概率：容量 ≤0 → 0；直选式有余量为 1；志愿式取「余量 ÷ 已选人数」。
- * 缓存未刷新已选人数（enrolled ≤0）时，用 `capacity - remaining` 回退估算已选人数
- * （任务 014 s3）；回退后仍 ≤0 才返回 100%。结果 clamp 到 0–1，保证无 NaN/Infinity。
+ * 计算选中概率（任务 016 口径）：`余量 ÷（已选人数 + 1）`。
+ *
+ * 容量 ≤0 → 0；直选式有余量为 1；志愿式缓存未刷新已选人数（enrolled ≤0）时
+ * 用 `capacity - remaining` 回退估算已选人数（任务 014 s3）。结果 clamp 到 0–1，
+ * 分母至少为 1，保证无 NaN/Infinity。与 `plans/analysis.ts`、前端逐字一致。
  */
 export function selectionProbability(course: {
   capacity: number;
@@ -193,10 +195,7 @@ export function selectionProbability(course: {
     course.enrolled > 0
       ? course.enrolled
       : Math.max(0, course.capacity - course.remaining);
-  if (enrolled <= 0) {
-    return 1.0;
-  }
-  const ratio = course.remaining / enrolled;
+  const ratio = course.remaining / (enrolled + 1);
   return Math.max(0.0, Math.min(1.0, ratio));
 }
 
@@ -668,7 +667,8 @@ export const courseRoutes: FastifyPluginAsync<CourseRoutesOptions> = async (
       return reply;
     }
 
-    const planCode = getCachedPlanCode();
+    // 刷新人数前确保使用当前学期；缺失时单飞抓一次课程列表推断。
+    const planCode = await ensureCachedPlanCode(client, cache, { baseUrl });
     const updates: EnrollmentUpdate[] = [];
 
     for (const course of body.courses) {

@@ -10,6 +10,7 @@ import type { CourseInfo } from "../src/models/schemas.js";
 import {
   applyLocalFilters,
   batchFetchEnrollments,
+  ensureCachedPlanCode,
   extractMajorsFromCourses,
   fetchAvailableCourses,
   fetchCourseEnrollment,
@@ -22,8 +23,10 @@ import {
   parseRestriction,
   parseTeachingTime,
   resetCourseScraperState,
+  setCachedPlanCode,
   type ScraperClient,
 } from "../src/scraper/courses.js";
+import { settings } from "../src/config.js";
 import { extractSelectionResult } from "../src/routers/courses.js";
 
 const FIXTURES = join(import.meta.dirname, "fixtures", "scraper");
@@ -44,6 +47,17 @@ afterEach(async () => {
 
 async function loadFixture(name: string): Promise<unknown> {
   return JSON.parse(await readFile(join(FIXTURES, name), "utf8"));
+}
+
+/** 深拷贝夹具并把自由选课条目的学期改为指定值。 */
+function withPlanCode(fixture: unknown, planCode: string): unknown {
+  const clone = structuredClone(fixture) as {
+    rwRxkZlList?: Array<Record<string, unknown>>;
+  };
+  for (const item of clone.rwRxkZlList ?? []) {
+    item.zxjxjhh = planCode;
+  }
+  return clone;
 }
 
 function jsonResponse(
@@ -337,6 +351,34 @@ describe("fetchAvailableCourses", () => {
     expect(counter.calls).toBe(2);
   });
 
+  it("命中磁盘缓存时恢复持久化 planCode", async () => {
+    const fixture = withPlanCode(
+      await loadFixture("courses-free.json"),
+      "2026-2027-2-1",
+    );
+    const counter = { calls: 0 };
+    const client = fixtureClient(fixture, counter);
+
+    await fetchAvailableCourses(client, {
+      mode: "free",
+      cache,
+      baseUrl: "http://zhjw.scu.edu.cn",
+    });
+    expect(getCachedPlanCode()).toBe("2026-2027-2-1");
+    expect(await cache.getPlanCode("free")).toBe("2026-2027-2-1");
+
+    // 模拟进程重启：清空内存后再次命中磁盘缓存，应恢复学期。
+    resetCourseScraperState();
+    const restored = await fetchAvailableCourses(client, {
+      mode: "free",
+      cache,
+      baseUrl: "http://zhjw.scu.edu.cn",
+    });
+    expect(restored).toHaveLength(2);
+    expect(counter.calls).toBe(1);
+    expect(getCachedPlanCode()).toBe("2026-2027-2-1");
+  });
+
   it("应用关键词、教师、校区、类别与专业本地过滤", async () => {
     const fixture = await loadFixture("courses-free.json");
     const client = fixtureClient(fixture);
@@ -413,6 +455,59 @@ describe("fetchAvailableCourses", () => {
     });
     expect(courses).toHaveLength(1);
     expect(courses[0]!.course_code).toBe("P001");
+  });
+});
+
+describe("ensureCachedPlanCode", () => {
+  it("已有内存值时不抓取", async () => {
+    setCachedPlanCode("2026-2027-2-1");
+    const counter = { calls: 0 };
+    const client = fixtureClient({}, counter);
+    await expect(ensureCachedPlanCode(client, cache)).resolves.toBe(
+      "2026-2027-2-1",
+    );
+    expect(counter.calls).toBe(0);
+  });
+
+  it("内存为空时从任一模式缓存恢复", async () => {
+    await cache.set("plan", [], "2026-2027-2-1");
+    const counter = { calls: 0 };
+    const client = fixtureClient({}, counter);
+    await expect(ensureCachedPlanCode(client, cache)).resolves.toBe(
+      "2026-2027-2-1",
+    );
+    expect(counter.calls).toBe(0);
+  });
+
+  it("缺失时单飞抓取一次 free 列表并写回缓存", async () => {
+    const fixture = withPlanCode(
+      await loadFixture("courses-free.json"),
+      "2026-2027-2-1",
+    );
+    const counter = { calls: 0 };
+    const client = makeClient(async () => {
+      counter.calls += 1;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return jsonResponse(fixture);
+    });
+
+    const [first, second] = await Promise.all([
+      ensureCachedPlanCode(client, cache, { baseUrl: "http://zhjw.scu.edu.cn" }),
+      ensureCachedPlanCode(client, cache, { baseUrl: "http://zhjw.scu.edu.cn" }),
+    ]);
+    expect(first).toBe("2026-2027-2-1");
+    expect(second).toBe("2026-2027-2-1");
+    expect(counter.calls).toBe(1);
+    expect(await cache.getPlanCode("free")).toBe("2026-2027-2-1");
+  });
+
+  it("抓取失败回退 settings.planCode 且不抛错", async () => {
+    const failing = makeClient(async () => {
+      throw new Error("network down");
+    });
+    await expect(ensureCachedPlanCode(failing, cache)).resolves.toBe(
+      settings.planCode,
+    );
   });
 });
 

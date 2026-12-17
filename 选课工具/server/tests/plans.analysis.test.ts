@@ -119,10 +119,10 @@ describe("单课选中概率", () => {
       weeks: [1],
       capacity: 2,
       remaining: 1,
-      enrolled: 2,
+      enrolled: 1,
     });
     const result = await analyzePlan(makePlan([course]), makeSettings(), 1000);
-    // p=0.5，时长 2 节；固定种子下应接近 1.0 节。
+    // 任务 016 口径 p=1/(1+1)=0.5，时长 2 节；固定种子下应接近 1.0 节。
     expect(result.days[0].expected_periods).toBeCloseTo(1.0, 1);
   });
 
@@ -132,7 +132,7 @@ describe("单课选中概率", () => {
       remaining: 1,
       enrolled: 0,
     });
-    expect(selectionProbability(course)).toBeCloseTo(1 / 49);
+    expect(selectionProbability(course)).toBeCloseTo(1 / 50);
   });
 
   it("真实已选人数优先于容量回退", () => {
@@ -141,8 +141,17 @@ describe("单课选中概率", () => {
       remaining: 5,
       enrolled: 10,
     });
-    // 回退会得到 45，真实 enrolled=10 时应为 5/10。
-    expect(selectionProbability(course)).toBeCloseTo(0.5);
+    // 回退会得到 45，真实 enrolled=10 时应为 5/(10+1)。
+    expect(selectionProbability(course)).toBeCloseTo(5 / 11);
+  });
+
+  it("已选人数加一的口径（50/51）", () => {
+    const course = makeItem("A", [slot(1, 1, 2)], {
+      capacity: 100,
+      remaining: 50,
+      enrolled: 50,
+    });
+    expect(selectionProbability(course)).toBeCloseTo(50 / 51);
   });
 
   it("直选模式按余量正负取值", () => {

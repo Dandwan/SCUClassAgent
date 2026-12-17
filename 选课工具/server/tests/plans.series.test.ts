@@ -401,12 +401,12 @@ describe("压力一致性", () => {
   });
 
   it("不确定课程的期望值", () => {
-    // enrolled=2, remaining=1 → p=0.5，2 节连上（任务 014 s3 起概率取余量 ÷ 已选人数）。
+    // enrolled=1, remaining=1 → p=1/(1+1)=0.5，2 节连上（任务 016 起概率取余量 ÷（已选人数 + 1））。
     const course = makeItem("A", [oneDayPeriods(1, 2)], {
       weeks: [1],
       capacity: 2,
       remaining: 1,
-      enrolled: 2,
+      enrolled: 1,
     });
     const result = buildPlanSeries(
       makePlan([course]),

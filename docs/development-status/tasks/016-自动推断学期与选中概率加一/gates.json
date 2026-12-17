@@ -65,6 +65,105 @@
         }
       ],
       "title": "用户确认"
+    },
+    "P6": {
+      "at": 1797491311.7527647,
+      "results": [
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "commit",
+          "passed": true,
+          "question": "规划提交是否已创建？",
+          "type": "judge"
+        },
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "isolation",
+          "passed": true,
+          "question": "提交是否仅含本次规划产出？",
+          "type": "judge"
+        }
+      ],
+      "title": "提交规划产出"
+    },
+    "P7": {
+      "at": 1797491326.1802952,
+      "results": [],
+      "title": "收尾"
+    },
+    "s1": {
+      "at": 1797492331.5639691,
+      "results": [
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "否",
+          "auto": true,
+          "explain": "文档或摘要未同步。请注意：本阶段任务的产出不包含文档更新，属于未完成。",
+          "id": "g3",
+          "passed": false,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge",
+          "waive_reason": "本 stage 指令明确要求不改 knowledge/（由 s3 统一更新），且 scope 仅含后端源码、测试与其摘要；9 份摘要均已更新。knowledge/规范.md 等学期推断与概率口径更新按路线留给 s3，故豁免 g3。",
+          "waived": true
+        }
+      ],
+      "title": "自动推断学期、缓存持久化与后端概率加一"
+    },
+    "s2": {
+      "at": 1797491622.3329766,
+      "results": [
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": 10,
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "否",
+          "auto": true,
+          "explain": "文档或摘要未同步。请注意：本阶段任务的产出不包含文档更新，属于未完成。",
+          "id": "g3",
+          "passed": false,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge",
+          "waive_reason": "s2 阶段指令明确要求不改 knowledge/（由 s3 统一更新），且 s2 scope 仅含 CoursesPage.tsx 与其摘要；docs_up_to_date 自动判定按 scope 过滤变更集，knowledge/ 不在 scope 内无法满足，故按阶段设计豁免 g3，知识库将在 s3 统一收口。",
+          "waived": true
+        }
+      ],
+      "title": "前端选中概率加一"
     }
   }
 }

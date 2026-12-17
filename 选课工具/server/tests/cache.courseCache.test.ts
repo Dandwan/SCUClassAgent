@@ -85,6 +85,61 @@ describe("CourseCache", () => {
     expect(loaded![0]!.course_code).toBe("C1");
   });
 
+  it("持久化并恢复 planCode，旧文件缺字段仍可读", async () => {
+    const cache = new CourseCache({ dir: tempDir });
+    const courses = [
+      course({ course_code: "C1", seq_code: "01", name: "数据结构" }),
+    ];
+
+    await cache.set("free", courses, "2026-2027-2-1");
+    const raw = JSON.parse(await readFile(join(tempDir, "free.json"), "utf8")) as {
+      planCode?: string;
+    };
+    expect(raw.planCode).toBe("2026-2027-2-1");
+    expect(await cache.getPlanCode("free")).toBe("2026-2027-2-1");
+    expect(await cache.get("free")).toHaveLength(1);
+
+    // 旧缓存没有 planCode：课程仍可读、学期返回 null，且文件不被删除。
+    await cache.set("plan", courses);
+    const oldPath = join(tempDir, "plan.json");
+    const oldRaw = JSON.parse(await readFile(oldPath, "utf8")) as Record<string, unknown>;
+    expect(oldRaw.planCode).toBeUndefined();
+    expect(await cache.get("plan")).toHaveLength(1);
+    expect(await cache.getPlanCode("plan")).toBeNull();
+    await expect(stat(oldPath)).resolves.toBeTruthy();
+  });
+
+  it("过期或版本不符时不返回 planCode 也不删除旧缓存", async () => {
+    let now = 1_000_000;
+    const cache = new CourseCache({
+      dir: tempDir,
+      ttlSeconds: 10,
+      now: () => now,
+    });
+    const path = join(tempDir, "free.json");
+    await cache.set("free", [], "2026-2027-2-1");
+    expect(await cache.getPlanCode("free")).toBe("2026-2027-2-1");
+
+    now += 11_000;
+    expect(await cache.getPlanCode("free")).toBeNull();
+    await expect(stat(path)).resolves.toBeTruthy();
+
+    await writeFile(
+      path,
+      JSON.stringify({
+        version: 99,
+        cachedAt: now / 1000,
+        expiresAt: now / 1000 + 100,
+        count: 0,
+        courses: [],
+        planCode: "2026-2027-2-1",
+      }),
+      "utf8",
+    );
+    expect(await cache.getPlanCode("free")).toBeNull();
+    await expect(stat(path)).resolves.toBeTruthy();
+  });
+
   it("过期缓存自动删除并返回 null", async () => {
     let now = 1_000_000;
     const cache = new CourseCache({

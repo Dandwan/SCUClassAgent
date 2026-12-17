@@ -75,8 +75,9 @@ function nowIso(): string {
  * - 锁定/必选/强制按契约语义保持选中（1.0）。
  * - 不可选为 0.0；容量 <=0 为 0.0。
  * - 直选式按余量正负取 1.0/0.0。
- * - 其余按 clamp(remaining / enrolled, 0, 1)；enrolled <=0 时用
- *   `capacity - remaining` 回退估算已选人数（任务 014 s3），回退后仍 <=0 返回 1.0。
+ * - 其余按 clamp(remaining / (enrolled + 1), 0, 1)（任务 016 口径）；
+ *   enrolled <=0 时用 `capacity - remaining` 回退估算已选人数（任务 014 s3）。
+ *   分母至少为 1，结果始终有限且在 0–1。
  */
 export function selectionProbability(item: PlanItem): number {
   if (
@@ -100,10 +101,7 @@ export function selectionProbability(item: PlanItem): number {
     item.enrolled > 0
       ? item.enrolled
       : Math.max(0, item.capacity - item.remaining);
-  if (enrolled <= 0) {
-    return 1.0;
-  }
-  return Math.min(1.0, Math.max(0.0, item.remaining / enrolled));
+  return Math.min(1.0, Math.max(0.0, item.remaining / (enrolled + 1)));
 }
 
 function parseHm(value: string): number {
