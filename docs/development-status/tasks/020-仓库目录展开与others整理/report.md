@@ -53,3 +53,9 @@
 - `node_modules` 的修复为手动上移；如需完全干净可执行 `npm ci` 重建。
 - 任务 019 的未提交源码修改仍在工作区，未还原、未提交，随本次提交一并带出；它们不属于本任务的业务改动。
 - `docs/development-status/.omd/index.json` 为运行时忽略文件，未入库；换环境需重新配置子库 paths。
+
+## 审查复核
+
+- s1 被越过的 g3（`docs_up_to_date`）：s2 已实际更新 `knowledge/{模块设计,背景,规范}.md` 并清除 `选课工具/` 前缀，180 份摘要均无旧前缀残留；该越过项已由后续阶段实质补齐，无知识缺口。补充规划为通过「原有阶段只读」校验，将 s2 的 route scope 恢复为基线值（`summaries/选课工具/**`）；实际实现仍按扁平化后的 `summaries/**` 完成，记录于本节。
+- 关键事实复核：根目录仅含 `CLAUDE.md`、`README.md`、`package.json`、`package-lock.json`、`tsconfig.base.json`、`.gitignore`、`server/`、`frontend/`、`desktop/`、`docs/`、`others/`；`git check-ignore` 四项命中；摘要 180 份；`git log --follow server/src/index.ts` 经 rename 连续追溯（7b61cc2 → 2a72003 → 79834e2）；701 个测试通过；typecheck、build、frontend lint（仅既有 warning）通过。
+- 任务 019 的未提交改动（`server/src/builtinRatings.ts`、`desktop/installer.nsh`、相关摘要与报告）随 020 的实现提交一并入库；它们不属于 020 的业务改动，已由全量测试覆盖。

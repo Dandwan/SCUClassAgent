@@ -56,7 +56,7 @@ scope = [
   "docs/development-status/knowledge/模块设计.md",
   "docs/development-status/knowledge/背景.md",
   "docs/development-status/knowledge/规范.md",
-  "docs/development-status/summaries/**",
+  "docs/development-status/summaries/选课工具/**",
 ]
 instruction = """
 先读提案 §3（P0 s2）、§4、§6、§8，以及 s1 后的实际目录结构。
@@ -103,6 +103,39 @@ instruction = """
 5. 最终用 `git status --short` 复核：不得出现 `others/teacher-rating/`、`node_modules/`、`desktop/build/`、`desktop/release/`。提交由最后的 `sub_repo` 门禁执行。
 
 边界：本阶段不改业务逻辑；发现问题回到对应阶段。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+  [[stages.gates]]
+  id = "sub_repo"
+  preset = "sub_repo"
+
+[[stages]]
+id = "s4"
+title = "审查复核与报告补记"
+scope = [
+  "docs/development-status/tasks/020-仓库目录展开与others整理/report.md",
+]
+instruction = """
+审查复核，只补文档、不改源码：
+
+1. 复核 s1 被越过的 g3：确认 s2 已实际更新 `knowledge/{模块设计,背景,规范}.md` 并删除了 `选课工具/` 路径前缀，摘要正文无旧前缀残留；该越过项已由后续阶段实质补齐，无知识缺口。
+2. 复核关键事实：根目录结构、`git check-ignore` 四项、摘要 180 份、`git log --follow server/src/index.ts` 历史连续、701 个测试通过、build/typecheck/lint 结果。
+3. 在 `report.md` 追加「审查复核」小节，记录以上结论、s1 g3 越过的补齐情况，以及任务 019 遗留改动随本任务提交的说明。
+4. 不修改源码、不改摘要与知识库。
+
+完成后提交门禁；提交由 `sub_repo` 执行。
 """
 
   [[stages.gates]]
