@@ -96,7 +96,7 @@
       "title": "收尾"
     },
     "S1": {
-      "at": 1797529916.200389,
+      "at": 1797530120.0470803,
       "results": [
         {
           "answer": "是",
@@ -111,7 +111,7 @@
       "title": "审查材料加载"
     },
     "S2": {
-      "at": 1797529974.2016406,
+      "at": 1797530126.4343226,
       "results": [
         {
           "answer": "是",
@@ -123,7 +123,7 @@
           "type": "choice"
         },
         {
-          "answer": "否",
+          "answer": "是",
           "auto": false,
           "explain": "",
           "id": "gates_ok",
@@ -318,6 +318,48 @@
         }
       ],
       "title": "omd 索引、全量验证与报告提交"
+    },
+    "s4": {
+      "at": 1797530108.364059,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        },
+        {
+          "answer": ".",
+          "auto": false,
+          "explain": ".: SHA 962111d41211db172305c0bc3d2d7b1df16bea44，文件数 4",
+          "id": "sub_repo",
+          "passed": true,
+          "question": "在哪个子仓库提交？",
+          "type": "text"
+        }
+      ],
+      "title": "审查复核与报告补记"
     }
   }
 }

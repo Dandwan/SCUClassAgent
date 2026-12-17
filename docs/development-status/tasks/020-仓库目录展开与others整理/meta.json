@@ -1,7 +1,13 @@
 {
+  "completed": 1797530158.697275,
   "created": 1797506517.3562396,
+  "forced": {
+    "failed": 0,
+    "reason": "s1 g3 越过的知识库部分已由 s2 实际更新 knowledge/{模块设计,背景,规范} 并在 report 审查复核中记录；两轮审查确认实现符合提案、无未处理缺口。",
+    "waived": 1
+  },
   "id": "020",
   "name": "仓库目录展开与others整理",
   "registered": 1797530058.7048318,
-  "state": "implementing"
+  "state": "complete"
 }
