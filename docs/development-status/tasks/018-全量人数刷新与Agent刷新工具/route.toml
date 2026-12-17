@@ -210,3 +210,34 @@ instruction = """
   [[stages.gates]]
   id = "sub_repo"
   preset = "sub_repo"
+
+[[stages]]
+id = "s6"
+title = "审查复核与报告补记（审查补充）"
+scope = [
+  "docs/development-status/tasks/018-全量人数刷新与Agent刷新工具/report.md",
+  "docs/development-status/knowledge/规范.md",
+]
+instruction = """
+审查补充：s1–s4 的 g3 均因「本阶段不改 knowledge/、由 s5 统一」被越过；s5 已更新规范/模块设计/背景并完成全量验证。本阶段只复核与补记，不改源码。
+
+1. 复核 `knowledge/规范.md` 包含任务 018 的并发上限、12 小时新鲜度、全量获取刷新、刷新全部课程、Agent 工具与 DeepSeek 错误分类约定；`omd summary check --sub 选课工具` 无问题。
+2. 在 `tasks/018-.../report.md` 追加「审查复核」小节：s1–s4 的 g3 越过已由 s5 补齐、无代码缺口；记录全量冒烟数据与未打包遗留。
+3. 不修改源码、不重新抓取教务、不构建。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+  [[stages.gates]]
+  id = "sub_repo"
+  preset = "sub_repo"

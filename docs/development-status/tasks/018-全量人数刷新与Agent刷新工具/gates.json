@@ -95,6 +95,120 @@
       "results": [],
       "title": "收尾"
     },
+    "S1": {
+      "at": 1797500022.4355745,
+      "results": [
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "materials_read",
+          "passed": true,
+          "question": "是否已消化审查材料？",
+          "type": "judge"
+        }
+      ],
+      "title": "审查材料加载"
+    },
+    "S2": {
+      "at": 1797500022.8254135,
+      "results": [
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "matches",
+          "passed": true,
+          "question": "实现是否符合原始提案的预期？",
+          "type": "choice"
+        },
+        {
+          "answer": "否",
+          "auto": false,
+          "explain": "",
+          "id": "gates_ok",
+          "passed": true,
+          "question": "是否不存在未通过或被越过的门禁？",
+          "type": "choice"
+        }
+      ],
+      "title": "判定是否需要补充"
+    },
+    "S3": {
+      "at": 1797500023.1729498,
+      "results": [
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "ambiguity",
+          "passed": true,
+          "question": "所有模糊点是否已通过与用户反复确认解决？",
+          "type": "judge"
+        },
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "source_traced",
+          "passed": true,
+          "question": "方案中的每一条内容是否都有来源？",
+          "type": "judge"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "checklist",
+          "passed": true,
+          "question": "9 类检查清单逐项审视的完整度（1-10）",
+          "type": "score"
+        }
+      ],
+      "title": "方案打磨"
+    },
+    "S4": {
+      "at": 1797500053.597722,
+      "results": [
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "route_schema",
+          "passed": true,
+          "question": "route.toml 是否符合 schema？",
+          "type": "judge"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "gate_complete",
+          "passed": true,
+          "question": "新增阶段的门禁是否都有 rule 与 explain？",
+          "type": "judge"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "original_intact",
+          "passed": true,
+          "question": "原有阶段是否保持未修改？",
+          "type": "judge"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "stages_added",
+          "passed": true,
+          "question": "是否确实新增了阶段？",
+          "type": "judge"
+        }
+      ],
+      "title": "追加阶段注册"
+    },
     "s1": {
       "at": 1797497211.989373,
       "results": [
@@ -234,6 +348,48 @@
         }
       ],
       "title": "修复 DeepSeek 工具支持误判与请求规范化"
+    },
+    "s5": {
+      "at": 1797499960.3679483,
+      "results": [
+        {
+          "answer": "10",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        },
+        {
+          "answer": ".",
+          "auto": false,
+          "explain": ".: SHA c5fe4640d4d01210c5456052c1263a4ed25a886b，文件数 55",
+          "id": "sub_repo",
+          "passed": true,
+          "question": "在哪个子仓库提交？",
+          "type": "text"
+        }
+      ],
+      "title": "全量验证、知识库收口与提交"
     }
   }
 }
