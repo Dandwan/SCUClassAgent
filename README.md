@@ -17,55 +17,37 @@
 
 ## 🖼 界面预览
 
-<div align="center">
-<img src="./docs/assets/screenshots/登陆.png" alt="登录预览" width="90%" />
-<img src="./docs/assets/screenshots/概览.png" alt="概览预览" width="90%" />
-</div>
+<p align="center"><img src="./docs/assets/readme/overview.png" alt="概览" width="90%" /></p>
 
 ## ✨ 功能亮点
 
-### 🎯 挑选心仪的课程
+### 🎯 挑选课程，更直观
 
-更直观的选课界面：上课时间、地点、选中概率，一目了然。
+上课时间、地点、选中概率一目了然。支持按专业、时间、余量等条件排序筛选，帮你排除不可选的课程。
 
-<p align="center"><img src="./docs/assets/screenshots/选课页面.png" alt="选课界面" width="90%" /></p>
+<p align="center"><img src="./docs/assets/readme/courses.png" alt="选课界面" width="90%" /></p>
 
-### 🔍 更多的排序和筛选项
+### ⭐ 评分评价，一键查看
 
-更多的排序和筛选项，帮您排除不可选的课程。
-
-<p align="center"><img src="./docs/assets/screenshots/筛选.png" alt="筛选" width="90%" /></p>
-
-### ⭐ 一键查看评分评价
-
-课程卡片直接展示教师评分，点开即可查看课程与教师评价。
+课程卡片直接展示教师评分，点开即可查看教师评价、点名频率与给分分布。
 
 > 数据来源选课通。不保证数据准确，不反映实际情况，不代表个人观点，仅供参考。
 
-<p align="center">
-<img src="./docs/assets/screenshots/评分.png" alt="评分" width="45%" />
-<img src="./docs/assets/screenshots/评论.png" alt="评论" width="45%" />
-</p>
+<p align="center"><img src="./docs/assets/readme/comments.png" alt="评分与评价" width="90%" /></p>
 
-### 🧩 先比对，再确认
+### 🧩 模拟课表，先比对再确认
 
-把选中的课程放入模拟课表，先比对当前课表与备选方案，再决定是否选课。
+把选中的课程放入模拟课表，与当前课表比对冲突、课时与压力；计划页还会按周给出压力与期望课时的对比曲线，确认之后再做决定。
 
-<p align="center"><img src="./docs/assets/screenshots/模拟课标.png" alt="模拟课表" width="90%" /></p>
-
-### 📊 看一看，每周的数据
-
-按天、按节次查看课时、压力与满课概率，直观对比每周安排的风险。
-
-<p align="center"><img src="./docs/assets/screenshots/数据.png" alt="每周数据" width="90%" /></p>
+<p align="center"><img src="./docs/assets/readme/plans.png" alt="模拟课表" width="90%" /></p>
 
 ### 🤖 不想自己选？AI 大人，启动！
 
-让 AI 按照你的要求选择课程。
+让 AI 按照你的要求挑选课程。
 
 **AI 不会动你的真实选课，只会填入模拟课表，供君审阅！**
 
-<p align="center"><img src="./docs/assets/screenshots/AI选课.png" alt="AI 选课" width="90%" /></p>
+<p align="center"><img src="./docs/assets/readme/ai.png" alt="AI 选课" width="90%" /></p>
 
 ---
 
@@ -142,8 +124,7 @@
 │   ├── src/                     # 代理、抓取、模拟课表、评价库、AI、路由
 │   └── tests/                   # Vitest 测试与 fixtures
 ├── desktop/                     # Electron 托盘壳与打包配置
-├── docs/                        # 文档、截图与开发状态
-│   └── assets/screenshots/
+├── docs/                        # 文档与截图
 ├── others/                      # 独立小工具（各自保留 git 仓库）
 └── README.md
 ```
