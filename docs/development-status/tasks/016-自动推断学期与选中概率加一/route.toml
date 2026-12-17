@@ -117,3 +117,36 @@ instruction = """
   [[stages.gates]]
   id = "sub_repo"
   preset = "sub_repo"
+
+[[stages]]
+id = "s4"
+title = "审查复核与报告补记（审查补充）"
+scope = [
+  "docs/development-status/tasks/016-自动推断学期与选中概率加一/report.md",
+  "docs/development-status/knowledge/规范.md",
+]
+instruction = """
+审查补充：s1/s2 的 g3 因「本 stage 不改 knowledge/、由 s3 统一收口」被越过，s3 已完成知识库与摘要更新。本阶段只做复核与补记，不改源码。
+
+1. 复核 `docs/development-status/knowledge/规范.md` 已包含任务 016 的学期自动推断约定与 `remaining/(enrolled+1)` 公式；执行 `omd summary check --sub 选课工具` 确认无问题。
+2. 在 `docs/development-status/tasks/016-自动推断学期与选中概率加一/report.md` 末尾追加「审查复核」小节：说明 s1/s2 的 g3 越过原因已由 s3 补齐（knowledge 已更新、9 份摘要已更新），无代码缺口；记录未构建安装包的遗留。
+3. 不修改源码、不重新构建、不重新抓取教务。
+
+边界：只改 scope 内文件；不改原有阶段。完成后汇报复核结论与自检结果。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+  [[stages.gates]]
+  id = "sub_repo"
+  preset = "sub_repo"
