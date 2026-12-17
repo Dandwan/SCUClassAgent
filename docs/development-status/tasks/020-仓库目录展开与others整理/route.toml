@@ -1,0 +1,122 @@
+# 实现路线的阶段与门禁。由规划 agent 填写，编排器校验后注册。
+
+task = "020-仓库目录展开与others整理"
+
+[[stages]]
+id = "s1"
+title = "文件系统重排与忽略规则"
+scope = [
+  ".gitignore",
+  "package.json",
+  "package-lock.json",
+  "tsconfig.base.json",
+  "README.md",
+  "CLAUDE.md",
+  "server/**",
+  "frontend/**",
+  "desktop/**",
+  "docs/**",
+  "others/**",
+]
+instruction = """
+先读提案 §1、§2、§3（P0 s1）、§4、§6、§8、§10 与当前 `git status --short`、`git ls-files`。
+
+目标（严格按顺序）：
+1. **先改根 `.gitignore`**：合并现有根规则与 `选课工具/.gitignore` 规则，至少加入 `node_modules/`、`dist/`、`desktop/build/`、`desktop/release/`、`docs/development-status/.omd/`、`*.log`、`.DS_Store`、`选课工具.zip`、`.captcha_preview.png`、`.claude/scheduled_tasks.lock`；把 `teacher-rating/` 改为 `others/teacher-rating/`。不要忽略整个 `others/`。
+2. 用 `git mv` 把 `选课工具/{package.json,package-lock.json,tsconfig.base.json,README.md,CLAUDE.md,server,frontend,desktop}` 移到仓库根；把 `选课工具/docs/development-status/archive` 合到 `docs/development-status/archive`（目标不存在，直接 mv）。
+3. 用普通 `mv` 移动未跟踪内容：`选课工具/node_modules`、`选课工具/desktop/build`、`选课工具/desktop/release` 到根对应位置（未跟踪文件不受 git mv 约束）。删除已并入根 `.gitignore` 的 `选课工具/.gitignore`。
+4. 整目录 `mv teacher-rating others/teacher-rating`：必须保留其 `.git`、`data/`、`out/`、`scripts/` 与全部未提交改动；移动前后用 `git -C` 无法直接检查（它是独立仓库），用 `ls -a` 与 `git -C others/teacher-rating status --short` 核对。
+5. 用 `git mv` 把根目录 9 张截图（数据、概览、模拟课标、登陆、筛选、评分、评论、选课页面、AI选课）移到 `docs/assets/screenshots/`。
+6. 删除空的 `选课工具/` 目录（确认无残留文件后再删）。
+
+边界：本阶段只移动文件与改 `.gitignore`，不改业务源码、不改 README/知识库内容。完成后用 `git status --short` 确认 rename 识别；用 `git check-ignore -v others/teacher-rating/x node_modules/x desktop/build/x desktop/release/x` 确认全部命中；用 `git ls-files | sed 's#/.*##' | sort -u` 确认只剩 server/frontend/desktop/docs 与根文件。发现问题按提案 §2 停下报告。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s2"
+title = "构建脚本、README 与文档路径修正"
+scope = [
+  "desktop/scripts/prepare.mjs",
+  "README.md",
+  "CLAUDE.md",
+  "package.json",
+  "docs/development-status/knowledge/架构.md",
+  "docs/development-status/knowledge/模块设计.md",
+  "docs/development-status/knowledge/背景.md",
+  "docs/development-status/knowledge/规范.md",
+  "docs/development-status/summaries/选课工具/**",
+]
+instruction = """
+先读提案 §3（P0 s2）、§4、§6、§8，以及 s1 后的实际目录结构。
+
+目标：
+1. `desktop/scripts/prepare.mjs`：内置评价库查找改为从项目根出发——`projectDir` 已是 `desktop/..`，改为 `resolve(projectDir, \"others\", \"teacher-rating\", \"data\", \"xiaoyuanhelp\")`；保留 `BUILTIN_RATINGS_ZIP` 优先、找不到时只警告继续。
+2. `README.md`：目录结构树去掉 `选课工具/` 顶层，改为根结构（package.json、server、frontend、desktop、docs、others）；快速开始删除 `cd 选课工具`，其余命令在根目录执行；核对环境变量与打包说明未受影响。
+3. `CLAUDE.md`：路径描述改为 `server/`、`frontend/`、`desktop/` 直接位于根目录。
+4. `docs/development-status/knowledge/{架构,模块设计,背景,规范}.md`：把「服务端在 `选课工具/server/`」「`cd 选课工具`」「`选课工具/desktop/...`」等路径前缀更新为展开后路径；这些是稳定知识，必须经 `omd edit begin --files docs/development-status/knowledge/<文件>` → 编辑 → `omd edit commit` 通道写入，不要直接写影子文件。
+5. `docs/development-status/summaries/选课工具/**` 下的摘要正文：把 `选课工具/` 路径前缀替换为展开后路径（摘要文件自身的键路径不变）。摘要同经 `omd edit` 通道更新；可批量脚本改写草稿区内容后再 commit。
+6. 不修改 `docs/development-status/tasks/001-019/` 历史文档里的旧路径。
+
+边界：只改路径与说明性文本，不改业务逻辑、不新增依赖。完成后检查 `grep -rn '选课工具/' server frontend desktop README.md CLAUDE.md docs/development-status/knowledge docs/development-status/summaries/选课工具 --exclude-dir=node_modules --exclude-dir=dist` 无残留源码路径前缀（历史任务与 archive 除外）。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s3"
+title = "omd 索引、全量验证与报告提交"
+scope = [
+  "docs/development-status/knowledge/**",
+  "docs/development-status/summaries/选课工具/**",
+  "docs/development-status/tasks/020-仓库目录展开与others整理/report.md",
+]
+instruction = """
+先读提案 §3（P1 s3）、§6、§8、§9，以及 s1/s2 的 `git diff --stat` 与 `git status --short`。
+
+目标：
+1. 更新摘要子库 `选课工具` 的 paths：先执行 `omd summary sub-list` 确认当前为 `选课工具/**`；尝试 `omd summary sub-create --token <T> 选课工具 --paths server/** frontend/** desktop/** package.json package-lock.json tsconfig.base.json README.md CLAUDE.md .gitignore --desc '<原说明>'`，若报已存在则备份 `docs/development-status/.omd/index.json` 后仅修改其 `paths` 字段（该文件是运行时配置，不是文档内容）；**不得删除** `~/.omd/projects/SCUClass-0bb26d9b1e43/summaries/选课工具/` 下的摘要。
+2. 运行 `omd summary check --sub 选课工具`；必要时 `omd summary rebuild --sub 选课工具`。
+3. 全量验证：根目录 `npm install`（仅当 workspace 链接失效）、`npm test`、`npm run typecheck`、`npm run build`、`cd frontend && npm run lint`。记录失败项与原因；与路径无关的失败按提案 §2 停下报告。
+4. 写 `docs/development-status/tasks/020-仓库目录展开与others整理/report.md`（经 `omd edit begin/commit`）：移动清单、忽略规则验证（`git check-ignore` 四项）、子库更新方式、测试结果、未执行 `npm run dist` 的遗留。
+5. 最终用 `git status --short` 复核：不得出现 `others/teacher-rating/`、`node_modules/`、`desktop/build/`、`desktop/release/`。提交由最后的 `sub_repo` 门禁执行。
+
+边界：本阶段不改业务逻辑；发现问题回到对应阶段。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+  [[stages.gates]]
+  id = "sub_repo"
+  preset = "sub_repo"
