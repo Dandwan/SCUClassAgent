@@ -1,0 +1,31 @@
+# 实现路线的阶段与门禁。由规划 agent 填写，编排器校验后注册。
+
+task = "022-小修改"
+
+[[stages]]
+id = "s1"
+title = "README 参考 scu-plus 风格重写"
+scope = [
+  "README.md",
+  "docs/development-status/summaries/README.md.md",
+  "docs/development-status/tasks/022-小修改/report.md",
+]
+instruction = """
+参考 `The-Brotherhood-of-SCU/scu-plus` 的 README 排版重写 `README.md`：居中标题与 badges、界面预览、emoji 功能分节、表格与 `<details>` FAQ；开源地址与下载地址分开，下载使用 GitHub Releases，当前仅列 Linux AppImage，Windows 标注后续补充；保留开发文档。同步摘要与 report。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+  [[stages.gates]]
+  id = "sub_repo"
+  preset = "sub_repo"
