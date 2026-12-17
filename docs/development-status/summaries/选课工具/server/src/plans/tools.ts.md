@@ -6,7 +6,7 @@
 
 - `PlanTools` 类，依赖注入 `PlanStore`、课程解析 `resolvePlanItem`、课表获取 `scheduleItems`、课程目录 `fetchAvailableCourses`、可选 `ConstantManager`，测试可全量 mock，不访问真实教务。
 - **恒定只读守卫** `assertAiCanWrite(plan, source, item?)`：非 `source="ai"` 放行；AI 拒绝写 `kind="constant"` 的课表；AI 拒绝触碰 `item.constant=true` 的课程项。违反时抛 `ConstantReadOnlyError`（可读中文），由 Agent 转为 `{error}`。
-- 查询：`searchCourses` 叠加星期/节次/学分/余量/分页过滤；`previewAdd` 只读评估；`selectPreflight` 纯只读预检。
+- 查询：`searchCourses` 叠加星期/节次/学分/余量/分页过滤；任务 013 `matchesQuery` 增加课程位置过滤（`slots` 非空时，课程每个 time_slot 覆盖的每个节次都必须命中选中 `(weekday, period)` 集合，完全落在格内才匹配，且与既有星期/节次/学分/余量过滤叠加）；`previewAdd` 只读评估；`selectPreflight` 纯只读预检。
 - 写操作：`addItems`、`removeItems`、`replaceItem`、`patchItem` 均接入守卫：
   - `addItems`：恒定方案整体拒绝；`replace=true` 且计划含恒定课程拒绝；解析出的课程命中恒定课表键集合或 `constant=true` 拒绝；
   - `removeItems`：任一命中项为恒定课程拒绝；

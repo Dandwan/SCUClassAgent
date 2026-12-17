@@ -552,6 +552,14 @@ export const courseQuerySchema = z.object({
   weekdays: z
     .array(z.number().int().min(1).max(7))
     .default(() => []),
+  slots: z
+    .array(
+      z.object({
+        weekday: z.number().int().min(1).max(7),
+        period: z.number().int().min(1).max(12),
+      }),
+    )
+    .default(() => []),
   period_from: z
     .number()
     .int()

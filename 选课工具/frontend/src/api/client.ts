@@ -61,13 +61,20 @@ async function request<T>(
     ? combineAbortSignals(timeoutController.signal, externalSignal)
     : timeoutController.signal
 
+  // 仅在请求带 body 时发送 `Content-Type: application/json`。
+  // 无 body 的 POST/PATCH/DELETE 若携带该头，Fastify 会以
+  // 「Body cannot be empty when content-type is set to 'application/json'」拒绝。
+  // multipart 上传（jsonContentType: false）由浏览器自行写入 boundary，不设置该头。
+  const hasBody = options?.body !== undefined && options?.body !== null
+  const sendJsonContentType = hasBody && behavior?.jsonContentType !== false
+
   try {
     const res = await fetch(`${BASE}${url}`, {
       ...options,
       signal: combinedSignal,
       credentials: 'include',
       headers: {
-        ...(behavior?.jsonContentType === false ? {} : { 'Content-Type': 'application/json' }),
+        ...(sendJsonContentType ? { 'Content-Type': 'application/json' } : {}),
         'X-Client-Id': getClientId(),
         ...options?.headers,
       },
@@ -1448,6 +1455,115 @@ export function updateNetworkSettings(lanAccess: boolean): Promise<NetworkSettin
     method: 'PUT',
     body: JSON.stringify({ lanAccess }),
   })
+}
+
+// ── 本地凭据与数据目录（任务 013 s2）──────────────────────────
+// 凭据接口由后端 Fernet 加密落盘、仅回环可访问；列表等响应不含密码。
+
+export interface CredentialMeta {
+  username: string
+  /** ISO 8601 最近使用时间。 */
+  lastUsedAt: string
+}
+
+export interface CredentialListData {
+  items: CredentialMeta[]
+}
+
+/** `resolve` 是唯一返回明文密码的端点，仅供登录页填充表单。 */
+export interface ResolvedCredential {
+  username: string
+  password: string
+}
+
+export interface StorageInfo {
+  dataDir: string
+}
+
+export interface StorageOpenResult {
+  opened: boolean
+}
+
+export interface StorageClearResult {
+  cleared: boolean
+  restartRequired: boolean
+}
+
+/** 读取已保存账号列表（仅用户名与最近使用时间）。 */
+export async function fetchCredentials(): Promise<CredentialMeta[]> {
+  const res = await request<ApiResponse<CredentialListData>>('/credentials')
+  return res.data?.items ?? []
+}
+
+/** 解析指定账号密码；不存在时后端返回 404。 */
+export async function resolveCredential(username: string): Promise<ResolvedCredential> {
+  const res = await request<ApiResponse<ResolvedCredential>>('/credentials/resolve', {
+    method: 'POST',
+    body: JSON.stringify({ username }),
+  })
+  if (!res.data) {
+    throw new ApiError(res.error || '未保存该账号', 404)
+  }
+  return res.data
+}
+
+/** 保存账号密码，返回最新列表。 */
+export async function saveCredential(
+  username: string,
+  password: string,
+): Promise<CredentialMeta[]> {
+  const res = await request<ApiResponse<CredentialListData>>('/credentials', {
+    method: 'POST',
+    body: JSON.stringify({ username, password }),
+  })
+  return res.data?.items ?? []
+}
+
+/** 删除指定账号，返回剩余列表。 */
+export async function removeCredential(username: string): Promise<CredentialMeta[]> {
+  const res = await request<ApiResponse<CredentialListData>>('/credentials/remove', {
+    method: 'POST',
+    body: JSON.stringify({ username }),
+  })
+  return res.data?.items ?? []
+}
+
+/**
+ * 清空全部凭据。
+ * 端点无请求体；显式发送 `{}`，避免空 body 触发 JSON 解析错误。
+ */
+export async function clearCredentials(): Promise<void> {
+  await request<ApiResponse<{ cleared: boolean }>>('/credentials/clear', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  })
+}
+
+/** 读取应用数据目录路径。 */
+export async function fetchStorageInfo(): Promise<StorageInfo> {
+  const res = await request<ApiResponse<StorageInfo>>('/settings/storage')
+  if (!res.data) {
+    throw new ApiError(res.error || '无法读取本地数据目录', 500)
+  }
+  return res.data
+}
+
+/** 用系统文件管理器打开数据目录（仅回环可调用）。 */
+export async function openDataDir(): Promise<StorageOpenResult> {
+  const res = await request<ApiResponse<StorageOpenResult>>('/settings/storage/open', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  })
+  return res.data ?? { opened: true }
+}
+
+/** 清空数据目录全部内容并提示重启应用（仅回环可调用）。 */
+export async function clearLocalData(): Promise<StorageClearResult> {
+  const res = await request<ApiResponse<StorageClearResult>>('/settings/storage/clear', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  })
+  return res.data ?? { cleared: true, restartRequired: true }
 }
 
 // ── 启动弹窗状态（任务 011 s5）──────────────────────────────

@@ -23,7 +23,8 @@ API 客户端模块。封装所有后端 API 调用：登录/代理、课表、�
 - `hooks/useAi.ts` — 调用 AI 上游 CRUD/test 与 SSE 对话/回答/重置
 - `components/AiSidebar.tsx` — 使用 AI 对话事件类型与 `AskUserAnswer`
 - `pages/SettingsPage.tsx` — 使用 `AiProvider`、`AiProviderTestResult` 类型
-- `pages/LoginPage.tsx` — 调用 `checkLoginStatus()`、`submitLogin()`
+- `pages/LoginPage.tsx` — 调用 `checkLoginStatus()`、`submitLogin()`（凭据经 `utils/credentialStore.ts` 间接调用本模块）
+- `utils/credentialStore.ts` — 调用 `fetchCredentials()`、`resolveCredential()`、`saveCredential()`、`removeCredential()`、`clearCredentials()`
 - `pages/PlansPage.tsx` — 通过 hooks 间接使用计划接口
 - `hooks/useRatings.ts` — 调用评价状态、搜索、详情与批量解析接口
 - `components/RatingDrawer.tsx` — 调用 `resolveRatings` 并使用教师/课程详情类型
@@ -53,6 +54,8 @@ API 客户端模块。封装所有后端 API 调用：登录/代理、课表、�
 - `EnsureDefaultResult` — `{created: boolean, plan: Plan | null}`
 - `PlanItemSource` — `'catalog' | 'schedule' | 'manual'`
 - `SelectPreflightItem` / `SelectPreflightResult` — 一键选课只读预检的逐门条目与候选/跳过/失败三组清单
+- `CredentialMeta` / `ResolvedCredential` — 凭据元信息（不含密码）与解析结果（仅填充用）
+- `StorageInfo` / `StorageOpenResult` / `StorageClearResult` — 数据目录路径、打开与清空结果
 - `ApiResponse[T]` — 通用响应
 
 ### 函数
@@ -69,6 +72,8 @@ API 客户端模块。封装所有后端 API 调用：登录/代理、课表、�
 - `fetchPlanAnalysis()` — GET /api/plans/{id}/analysis
 - `fetchPlanSeries()` — GET /api/plans/{id}/series（需登录，401 不跳转）
 - `fetchPlanSelectPreflight(planId)` — GET /api/plans/{id}/select-preflight，只读预检
+- `fetchCredentials()` / `resolveCredential()` / `saveCredential()` / `removeCredential()` / `clearCredentials()` — 本地凭据
+- `fetchStorageInfo()` / `openDataDir()` / `clearLocalData()` — 本地数据目录
 
 ## 任务 005 追加（资格/强选）
 
@@ -127,6 +132,19 @@ API 客户端模块。封装所有后端 API 调用：登录/代理、课表、�
 
 - 新增 `IntroStatus` 类型（`{show: boolean}`）与 `fetchIntroStatus()`，调用 `GET /api/intro/status`。
 - 端点按 `X-Client-Id` 在 Node 进程内存记录首次展示，同一进程后续返回 `show=false`；前端只应在 App 挂载时请求一次（见 `hooks/useIntro.ts` 的模块级 Promise 缓存）。
+
+## 任务 013 s2（本地凭据与数据目录）
+
+- 新增类型：`CredentialMeta`（`username` + ISO 8601 `lastUsedAt`）、`CredentialListData`、`ResolvedCredential`（唯一含密码的响应）、`StorageInfo`、`StorageOpenResult`、`StorageClearResult`。
+- 新增函数：`fetchCredentials()`、`resolveCredential(username)`、`saveCredential(username,password)`、`removeCredential(username)`、`clearCredentials()`、`fetchStorageInfo()`、`openDataDir()`、`clearLocalData()`；均解包后端 `{success,data}`。
+- 无请求体的保存类端点（清空凭据、打开/清空数据目录）显式发送 `{}`，避免空 body 触发 JSON 解析错误；`request()` 的 Content-Type 行为本阶段不变（空 body 修复属 s3）。
+- 既有函数与 401 语义保持不变。
+
+## 任务 013 s3（空 body 请求修复）
+
+- `request()` 仅在 `options?.body` 存在（非 `undefined`/`null`）时才附加 `Content-Type: application/json`；无 body 的 POST/PATCH/DELETE 不再发送该头，修复恒定课表建立/同步/忽略、`ensure-default`、`duplicate`、`cleanup`、抢课等全部空 body 请求被 Fastify 以 `Body cannot be empty...` 400 拒绝的问题。
+- multipart 上传仍由 `jsonContentType: false` 抑制该头（浏览器写入 boundary）；带 body 的 JSON 请求的 header 与解析行为不变。
+- 既有的凭据/数据目录封装（显式 `{}`）未改动。
 
 ## 被依赖
 

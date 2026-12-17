@@ -6,7 +6,7 @@
 
 - `JwSessionClient` 持有 `CookieJar`，使用 `lib/http` 的 undici 请求（教务域名放宽 TLS、超时、手动重定向）；`fetch` 逐跳处理重定向并在每一跳捕获 `Set-Cookie`，默认不跟随重定向（与旧 httpx 客户端一致）。
 - `JwSessionManager` 维护 `session_id → { client, loggedIn, lastAccess }`，以 `KeyedMutex` 串行化。
-- Cookie 落盘改为 JSON：`<sha256(session_id)[:32]>.json`（文件 0600、目录 0700）；**旧 `.pkl` 忽略且不删除**。
+- Cookie 落盘改为 JSON：默认目录 `settings.sessionsDir`（任务 013 s1，即 `<dataDir>/sessions`），文件名 `<sha256(session_id)[:32]>.json`（文件 0600、目录 0700）；**旧 `.pkl` 忽略且不删除**。
 - 保留启动时加载最新 JSON cookie 并请求课表接口远程校验、`logged_in` 判定（存在 `JSESSIONID` / `student.urpSoft.cn`）、共享启动 cookie 回退、登录前 `deleteAllCookies`、闲置 `SESSION_IDLE_MINUTES` 清理、`destroy` 删除会话文件。
 - 损坏的 session JSON 在按会话加载时删除并回退空会话。
 
@@ -14,7 +14,7 @@
 
 ### 调用 / 引用
 
-- `选课工具/server/src/config.ts` — 教务基地址、超时、重定向、闲置分钟与 planCode。
+- `选课工具/server/src/config.ts` — 教务基地址、超时、重定向、闲置分钟、planCode 与 `sessionsDir`。
 - `选课工具/server/src/lib/cookies.ts` — CookieJar 与 JSON 往返。
 - `选课工具/server/src/lib/http.ts` — `httpRequest` 与原始 `Set-Cookie` 头。
 - `选课工具/server/src/lib/hash.ts` — `clientHash` 生成文件名。

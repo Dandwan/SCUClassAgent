@@ -200,6 +200,13 @@ async function bootstrap(): Promise<void> {
   baseUrl = `http://127.0.0.1:${port}`;
   tray = buildTray(port);
   console.log(`SCU 选课工具桌面壳已启动：${baseUrl}`);
+
+  // 启动成功后默认用系统浏览器打开 WebUI；失败只记录日志，不影响托盘与服务。
+  try {
+    await openWebUi();
+  } catch (error) {
+    console.error("自动打开 WebUI 失败：", error);
+  }
 }
 
 function handleStartupError(error: unknown): void {
@@ -218,7 +225,10 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on("second-instance", () => {
-    // 不创建窗口；忽略第二个实例，仅保持单例。
+    // 不创建窗口；在首实例内用系统浏览器再次打开 WebUI。
+    void openWebUi().catch((error: unknown) => {
+      console.error("打开 WebUI 失败：", error);
+    });
   });
 
   app.on("window-all-closed", () => {

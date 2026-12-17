@@ -11,7 +11,6 @@
  *   登录前清理旧 cookie、销毁会话删除 cookie 文件的行为保持不变。
  */
 
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { readdir, stat } from "node:fs/promises";
 
@@ -33,13 +32,6 @@ import {
 import { KeyedMutex } from "../lib/lock.js";
 
 const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
-
-const DEFAULT_COOKIE_DIR = join(
-  homedir(),
-  ".cache",
-  "scu-course-tool",
-  "sessions",
-);
 
 /** 可注入的请求实现，测试中替换为 mock，避免访问真实教务。 */
 export type SessionRequestFn = (
@@ -205,8 +197,8 @@ export class JwSessionManager {
   private startupCookiePath: string | null = null;
 
   constructor(options: JwSessionManagerOptions = {}) {
-    this.cookieDir = options.cookieDir ?? DEFAULT_COOKIE_DIR;
     this.config = options.config ?? settings;
+    this.cookieDir = options.cookieDir ?? this.config.sessionsDir;
     this.requestFn = options.requestFn;
     this.now = options.now ?? Date.now;
     this.baseUrl = options.baseUrl ?? this.config.jwBaseUrl;

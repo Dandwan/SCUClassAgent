@@ -31,7 +31,10 @@ import {
   useToggleRatings,
 } from '../hooks/useRatings'
 import {
+  clearLocalData,
   fetchNetworkSettings,
+  fetchStorageInfo,
+  openDataDir,
   updateNetworkSettings,
 } from '../api/client'
 import type {
@@ -40,17 +43,19 @@ import type {
   NetworkSettings,
   PeriodTime,
   PlanSettings,
+  StorageInfo,
 } from '../api/client'
 
 // ── 页签 ───────────────────────────────────────────────────
 
-type SettingsTab = 'ai' | 'plan' | 'ratings' | 'network'
+type SettingsTab = 'ai' | 'plan' | 'ratings' | 'network' | 'data'
 
 const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
   { id: 'ai', label: 'AI 上游' },
   { id: 'plan', label: '模拟课表分析' },
   { id: 'ratings', label: '评价数据' },
   { id: 'network', label: '网络访问' },
+  { id: 'data', label: '本地数据' },
 ]
 
 function isSettingsTab(value: string | null): value is SettingsTab {
@@ -58,8 +63,14 @@ function isSettingsTab(value: string | null): value is SettingsTab {
     value === 'ai' ||
     value === 'plan' ||
     value === 'ratings' ||
-    value === 'network'
+    value === 'network' ||
+    value === 'data'
   )
+}
+
+/** 可读错误文案，不暴露内部堆栈。 */
+function errorText(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message ? error.message : fallback
 }
 
 // ── 分析设置默认值（与后端 config.py 的四川大学默认作息一致）────
@@ -143,6 +154,7 @@ export default function SettingsPage() {
       {activeTab === 'plan' && <PlanAnalysisPanel />}
       {activeTab === 'ratings' && <RatingsDataPanel />}
       {activeTab === 'network' && <NetworkPanel />}
+      {activeTab === 'data' && <LocalDataPanel />}
     </div>
   )
 }
@@ -257,6 +269,224 @@ function NetworkPanel() {
           修改后服务监听地址会立即变化；若通过局域网地址访问，请刷新页面重新连接。
         </p>
       </section>
+    </section>
+  )
+}
+
+// ── 本地数据页签（任务 013 s2）────────────────────────────────
+
+type DataFeedback = { kind: 'success' | 'error'; text: string } | null
+
+/** 清空本地数据的范围说明；与实际数据目录内容保持一致。 */
+const LOCAL_DATA_SCOPES = [
+  '模拟课表与版本历史',
+  '课程缓存',
+  '教务登录会话',
+  '已保存的账号凭据',
+  'AI 上游配置与主密钥',
+  '教师评价库',
+  '应用设置（含局域网访问开关）',
+]
+
+function LocalDataPanel() {
+  const [info, setInfo] = useState<StorageInfo | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [opening, setOpening] = useState(false)
+  const [clearing, setClearing] = useState(false)
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [feedback, setFeedback] = useState<DataFeedback>(null)
+  const [modalError, setModalError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    setLoading(true)
+    fetchStorageInfo()
+      .then((value) => {
+        if (!cancelled) setInfo(value)
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setFeedback({
+            kind: 'error',
+            text: `读取本地数据目录失败：${errorText(error, '未知错误')}`,
+          })
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const handleOpen = async () => {
+    setOpening(true)
+    setFeedback(null)
+    try {
+      await openDataDir()
+      setFeedback({
+        kind: 'success',
+        text: '已调用系统文件管理器打开数据目录。',
+      })
+    } catch (error) {
+      setFeedback({
+        kind: 'error',
+        text: `打开失败：${errorText(error, '未知错误')}`,
+      })
+    } finally {
+      setOpening(false)
+    }
+  }
+
+  const handleClear = async () => {
+    setClearing(true)
+    setModalError(null)
+    try {
+      await clearLocalData()
+      setConfirmOpen(false)
+      setFeedback({
+        kind: 'success',
+        text: '已清空本地数据，请重启应用以完成重置。',
+      })
+    } catch (error) {
+      setModalError(errorText(error, '清空本地数据失败'))
+    } finally {
+      setClearing(false)
+    }
+  }
+
+  const tagText = loading ? '读取中' : info ? '可用' : '读取失败'
+  const tagClass = info ? 'tag success' : 'tag'
+
+  return (
+    <section>
+      <div className="section-head">
+        <div>
+          <h2>本地数据</h2>
+          <p className="card-sub">
+            所有运行数据都保存在本机应用数据目录，不写入安装目录或项目目录。
+          </p>
+        </div>
+      </div>
+
+      <section className="card">
+        <div className="card-head">
+          <div>
+            <h2>数据目录</h2>
+            <p className="card-sub">
+              模拟课表、会话、缓存、凭据、AI 配置与评价库都位于此目录。
+            </p>
+          </div>
+          <span className={tagClass}>{tagText}</span>
+        </div>
+
+        {loading ? (
+          <div className="empty-state">读取数据目录中…</div>
+        ) : info ? (
+          <code className="data-dir-path">{info.dataDir}</code>
+        ) : null}
+
+        {feedback && (
+          <div className={`banner ${feedback.kind === 'error' ? 'error' : 'success'}`}>
+            <span>{feedback.text}</span>
+          </div>
+        )}
+
+        <div className="data-actions">
+          <button
+            type="button"
+            className="btn tonal sm"
+            disabled={loading || opening || !info}
+            onClick={() => void handleOpen()}
+          >
+            {opening ? '打开中…' : '打开本地数据'}
+          </button>
+          <button
+            type="button"
+            className="btn danger sm"
+            disabled={loading || clearing || !info}
+            onClick={() => {
+              setModalError(null)
+              setConfirmOpen(true)
+            }}
+          >
+            清空本地数据
+          </button>
+        </div>
+
+        <p className="note">
+          清空会删除数据目录下的全部条目并保留目录本身，操作不可撤销，完成后需要重启应用。
+        </p>
+      </section>
+
+      {confirmOpen && (
+        <>
+          <div
+            className="modal-scrim open"
+            onClick={() => {
+              if (!clearing) setConfirmOpen(false)
+            }}
+            aria-hidden="true"
+          />
+          <div
+            className="modal open compact"
+            role="dialog"
+            aria-modal="true"
+            aria-label="清空本地数据"
+          >
+            <div className="modal-head">
+              <div>
+                <p className="overline">不可撤销</p>
+                <h2>清空本地数据</h2>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setConfirmOpen(false)}
+                disabled={clearing}
+                aria-label="关闭"
+              >
+                <svg viewBox="0 0 24 24" className="icon" aria-hidden="true">
+                  <path d="M6 6l12 12M18 6L6 18" />
+                </svg>
+              </button>
+            </div>
+            <div className="modal-body">
+              <div className="callout danger">
+                将永久删除本机数据目录下的以下内容，无法恢复：
+              </div>
+              <ul className="data-clear-list">
+                {LOCAL_DATA_SCOPES.map((scope) => (
+                  <li key={scope}>{scope}</li>
+                ))}
+              </ul>
+              <p className="note">
+                清空后请重启应用；数据目录会保留并在下次使用时自动重建。
+              </p>
+              {modalError && <div className="callout danger">{modalError}</div>}
+            </div>
+            <div className="modal-foot">
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={() => setConfirmOpen(false)}
+                disabled={clearing}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="btn danger"
+                onClick={() => void handleClear()}
+                disabled={clearing}
+              >
+                {clearing ? '清空中…' : '确认清空'}
+              </button>
+            </div>
+          </div>
+        </>
+      )}
     </section>
   )
 }

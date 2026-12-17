@@ -5,7 +5,7 @@
 AI Agent 循环（任务 012 s9，任务 011 s2 扩充恒定只读边界），逐段移植原 Python `ai/agent.py`，事件协议与工具能力一致：
 
 - 上游调用：以 OpenAI 兼容 `/chat/completions` 流式请求当前启用上游，**仅原生 tools**、不降级 JSON 模式；解析增量文本与 `tool_calls`，累积跨片参数；401/403/404/429/超时/连接失败映射为可读中文 `AgentUpstreamError`，未配置/未启用/无 Key 均为明确 `AgentError`，错误与日志不含 API Key。
-- 工具白名单：硬编码 `TOOL_SPECS`/`TOOL_NAMES`，覆盖课程检索与详情、教师评价库四个只读查询、计划列表/创建/复制/重命名/删除/批量加删/替换/patch/读取/分析/指标/优化/版本列表/回滚/`plan_set_kind`/`plan_cleanup_temporary`、`ask_user`；模块加载时自检名称不含 `select`/`grab`，handler 注册表与工具名一一对应。
+- 工具白名单：硬编码 `TOOL_SPECS`/`TOOL_NAMES`，覆盖课程检索与详情（`search_courses` 任务 013 起支持 `slots` 参数，描述明确「课程所有上课时间都必须落在这些格子内（完全落在，不能超出）」）、教师评价库四个只读查询、计划列表/创建/复制/重命名/删除/批量加删/替换/patch/读取/分析/指标/优化/版本列表/回滚/`plan_set_kind`/`plan_cleanup_temporary`、`ask_user`；模块加载时自检名称不含 `select`/`grab`，handler 注册表与工具名一一对应。
 - 恒定只读：所有计划写工具接入 `PlanTools` 守卫；`plan_rename`/`plan_delete` 在 handler 先 `getPlan` 并拒绝 `kind="constant"`；`plan_set_kind` 只接受 temporary/candidate，`constant` 或非法值返回可读错误；`plan_cleanup_temporary` 只删临时方案并在活动方案被删时清空 `active_plan_id`。`ConstantReadOnlyError` 统一映射为 `{error}`。
 - 新建计划：`plan_create` 以 `{kind:"temporary"}` 调用服务层；计划工具结果包含 `kind`，课程项结果包含 `constant`。
 - 循环语义：不设工具轮次与历史条数上限；每轮将 assistant（含 `tool_calls`）写回历史，逐个执行工具写回 `tool` 消息；工具结果超过 `MAX_TOOL_RESULT_CHARS`（8000）时改为 `{truncated, content}`；事件回显裁剪到 `MAX_EVENT_RESULT_CHARS`（4000），会话仅保留最近 10 条工具结果。

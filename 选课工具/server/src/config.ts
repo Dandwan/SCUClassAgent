@@ -68,9 +68,13 @@ export interface Settings {
   // ── 教师评价数据 ──────────────────────────────────────────
   ratingsDir: string;
   ratingsMaxZipMb: number;
-  // ── 新增运行数据路径（任务 012 s1）───────────────────────
+  // ── 运行数据路径（任务 012 s1；013 s1 统一到平台标准目录）─
+  /** 统一数据根目录：旧缓存与配置目录会幂等迁移到这里。 */
+  dataDir: string;
   courseCacheDir: string;
   appSettingsFile: string;
+  sessionsDir: string;
+  credentialsFile: string;
 }
 
 // 12 节默认作息：四川大学作息表（仅在用户未自定义时使用；可环境变量覆盖）。
@@ -181,12 +185,35 @@ function cloneJson<T>(value: T): T {
   return structuredClone(value);
 }
 
-function aiConfigDir(env: EnvRecord): string {
-  return envString(
-    env,
-    "AI_CONFIG_DIR",
-    join(homedir(), ".config", "scu-course-tool"),
-  );
+/**
+ * 平台标准数据目录（任务 013 s1）。
+ *
+ * - Windows：`%APPDATA%\scu-course-tool`（缺失时回退 `~/AppData/Roaming`）；
+ * - macOS：`~/Library/Application Support/scu-course-tool`；
+ * - 其他平台：`$XDG_DATA_HOME/scu-course-tool` 或 `~/.local/share/scu-course-tool`。
+ *
+ * `env` 与 `platform` 可注入，便于测试不依赖真实 home 与当前系统。
+ */
+export function defaultDataDir(
+  env: EnvRecord = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  if (platform === "win32") {
+    const appData = env.APPDATA?.trim();
+    const base = appData ? appData : join(homedir(), "AppData", "Roaming");
+    return join(base, "scu-course-tool");
+  }
+  if (platform === "darwin") {
+    return join(
+      homedir(),
+      "Library",
+      "Application Support",
+      "scu-course-tool",
+    );
+  }
+  const xdgDataHome = env.XDG_DATA_HOME?.trim();
+  const base = xdgDataHome ? xdgDataHome : join(homedir(), ".local", "share");
+  return join(base, "scu-course-tool");
 }
 
 /**
@@ -194,7 +221,8 @@ function aiConfigDir(env: EnvRecord): string {
  * 每次调用返回独立对象，数组/对象默认值不会在多次调用间共享。
  */
 export function loadSettings(env: EnvRecord = process.env): Settings {
-  const aiDir = aiConfigDir(env);
+  const dataDir = envString(env, "SCU_DATA_DIR", defaultDataDir(env));
+  const aiDir = envString(env, "AI_CONFIG_DIR", dataDir);
   return {
     jwBaseUrl: envString(env, "JW_BASE_URL", "http://zhjw.scu.edu.cn"),
     jwAllowedDomains: ["zhjw.scu.edu.cn", "ua.scu.edu.cn", "sso.scu.edu.cn"],
@@ -216,11 +244,7 @@ export function loadSettings(env: EnvRecord = process.env): Settings {
     sessionSecret: envString(env, "SESSION_SECRET", randomBytes(32).toString("hex")),
     debug: (env.DEBUG ?? "").toLowerCase() === "true",
 
-    planStoreDir: envString(
-      env,
-      "PLAN_STORE_DIR",
-      join(homedir(), ".cache", "scu-course-tool", "plans"),
-    ),
+    planStoreDir: envString(env, "PLAN_STORE_DIR", join(dataDir, "plans")),
     planAnalysisIterations: envInt(env, "PLAN_ANALYSIS_ITERATIONS", 1000),
     defaultPeriodTimes: jsonEnv<PeriodTimeConfig[]>(
       env,
@@ -293,22 +317,25 @@ export function loadSettings(env: EnvRecord = process.env): Settings {
       DEFAULT_AI_SYSTEM_PROMPT,
     ),
 
-    ratingsDir: envString(
-      env,
-      "RATINGS_DIR",
-      join(homedir(), ".config", "scu-course-tool", "ratings"),
-    ),
+    ratingsDir: envString(env, "RATINGS_DIR", join(dataDir, "ratings")),
     ratingsMaxZipMb: envInt(env, "RATINGS_MAX_ZIP_MB", 50),
 
+    dataDir,
     courseCacheDir: envString(
       env,
       "COURSE_CACHE_DIR",
-      join(homedir(), ".cache", "scu-course-tool", "courses"),
+      join(dataDir, "courses"),
     ),
     appSettingsFile: envString(
       env,
       "APP_SETTINGS_FILE",
-      join(homedir(), ".config", "scu-course-tool", "app.json"),
+      join(dataDir, "app.json"),
+    ),
+    sessionsDir: envString(env, "SESSIONS_DIR", join(dataDir, "sessions")),
+    credentialsFile: envString(
+      env,
+      "CREDENTIALS_FILE",
+      join(dataDir, "credentials.json"),
     ),
   };
 }

@@ -19,3 +19,7 @@
 
 - `.page` 的 `fade-up` 动画改为只动 opacity，避免 transform 祖先把 fixed 抽屉变成相对页面定位（评价抽屉/课程详情错位）。
 - 桌面端 `body.ai-open .sheet { right: 420px }`，fixed 抽屉不盖住 AI 侧栏。
+
+## 任务 013 s3（顶栏胶囊居中）
+
+- `.nav-item` 增加 `display: inline-flex; align-items: center; justify-content: center;`，在固定 36px 高度内让文字垂直居中；移动端断点（≤760px）只调整 padding/font-size，高度与居中保持一致。

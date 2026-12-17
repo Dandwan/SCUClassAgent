@@ -11,6 +11,7 @@ import {
   DEFAULT_PREFERRED_TAGS,
   DEFAULT_REQUIRED_COURSES,
   DEFAULT_STRESS_WEIGHTS,
+  defaultDataDir,
   loadSettings,
 } from "../src/config.js";
 
@@ -69,31 +70,22 @@ describe("loadSettings 默认值", () => {
     expect(settings.aiSystemPrompt).toContain("ask_user");
   });
 
-  it("默认数据目录位于项目外", () => {
+  it("默认数据目录位于平台标准目录且各子路径基于 dataDir", () => {
     const settings = loadSettings({});
+    const dataDir = defaultDataDir({}, process.platform);
 
-    expect(settings.planStoreDir).toBe(
-      join(homedir(), ".cache", "scu-course-tool", "plans"),
-    );
-    expect(settings.courseCacheDir).toBe(
-      join(homedir(), ".cache", "scu-course-tool", "courses"),
-    );
-    expect(settings.appSettingsFile).toBe(
-      join(homedir(), ".config", "scu-course-tool", "app.json"),
-    );
-    expect(settings.aiConfigDir).toBe(
-      join(homedir(), ".config", "scu-course-tool"),
-    );
-    expect(settings.aiMasterKeyPath).toBe(
-      join(settings.aiConfigDir, "ai_master.key"),
-    );
-    expect(settings.aiProvidersFile).toBe(
-      join(settings.aiConfigDir, "ai_providers.json"),
-    );
-    expect(settings.ratingsDir).toBe(
-      join(homedir(), ".config", "scu-course-tool", "ratings"),
-    );
+    expect(settings.dataDir).toBe(dataDir);
+    expect(settings.planStoreDir).toBe(join(dataDir, "plans"));
+    expect(settings.courseCacheDir).toBe(join(dataDir, "courses"));
+    expect(settings.appSettingsFile).toBe(join(dataDir, "app.json"));
+    expect(settings.sessionsDir).toBe(join(dataDir, "sessions"));
+    expect(settings.credentialsFile).toBe(join(dataDir, "credentials.json"));
+    expect(settings.aiConfigDir).toBe(dataDir);
+    expect(settings.aiMasterKeyPath).toBe(join(dataDir, "ai_master.key"));
+    expect(settings.aiProvidersFile).toBe(join(dataDir, "ai_providers.json"));
+    expect(settings.ratingsDir).toBe(join(dataDir, "ratings"));
     expect(settings.ratingsMaxZipMb).toBe(50);
+    expect(dataDir.startsWith(homedir())).toBe(true);
   });
 
   it("每次调用返回独立的默认数组", () => {
@@ -134,6 +126,9 @@ describe("loadSettings 环境变量", () => {
       RATINGS_MAX_ZIP_MB: "100",
       COURSE_CACHE_DIR: "/tmp/courses",
       APP_SETTINGS_FILE: "/tmp/app.json",
+      SCU_DATA_DIR: "/tmp/scu-data",
+      SESSIONS_DIR: "/tmp/sessions",
+      CREDENTIALS_FILE: "/tmp/credentials.json",
     });
 
     expect(settings.jwBaseUrl).toBe("http://example.edu");
@@ -160,6 +155,23 @@ describe("loadSettings 环境变量", () => {
     expect(settings.ratingsMaxZipMb).toBe(100);
     expect(settings.courseCacheDir).toBe("/tmp/courses");
     expect(settings.appSettingsFile).toBe("/tmp/app.json");
+    expect(settings.dataDir).toBe("/tmp/scu-data");
+    expect(settings.sessionsDir).toBe("/tmp/sessions");
+    expect(settings.credentialsFile).toBe("/tmp/credentials.json");
+  });
+
+  it("SCU_DATA_DIR 生效时其余默认子路径跟随推导", () => {
+    const settings = loadSettings({ SCU_DATA_DIR: "/tmp/unified" });
+
+    expect(settings.dataDir).toBe("/tmp/unified");
+    expect(settings.planStoreDir).toBe("/tmp/unified/plans");
+    expect(settings.courseCacheDir).toBe("/tmp/unified/courses");
+    expect(settings.appSettingsFile).toBe("/tmp/unified/app.json");
+    expect(settings.sessionsDir).toBe("/tmp/unified/sessions");
+    expect(settings.credentialsFile).toBe("/tmp/unified/credentials.json");
+    expect(settings.aiConfigDir).toBe("/tmp/unified");
+    expect(settings.aiMasterKeyPath).toBe("/tmp/unified/ai_master.key");
+    expect(settings.ratingsDir).toBe("/tmp/unified/ratings");
   });
 
   it("解析 JSON 型环境变量", () => {

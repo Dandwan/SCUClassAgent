@@ -9,6 +9,12 @@
 import { useState, useCallback, useRef, useEffect } from 'react'
 import type { FilterOption } from '../api/client'
 
+/** 位置筛选选中的单个格子（周几 + 第几节）。 */
+export interface SlotSelection {
+  weekday: number
+  period: number
+}
+
 export interface FilterValues {
   mode: string
   keyword: string
@@ -18,6 +24,8 @@ export interface FilterValues {
   hideConflict: boolean
   hideFull: boolean
   myMajor: string
+  /** 位置筛选：课程全部上课节次都必须落在这些格子内（任务 013 s4）。 */
+  slots: SlotSelection[]
 }
 
 interface FilterBarProps {
@@ -27,6 +35,10 @@ interface FilterBarProps {
   categories2?: FilterOption[]
   /** 专业列表（预提取的全部专业，用于自动补全） */
   majors?: string[]
+  /** 当前已选位置格子（由页面持有，用于徽标与筛选变更时保留）。 */
+  slots?: SlotSelection[]
+  /** 点击「按课程位置」时打开弹窗。 */
+  onOpenSlotPicker?: () => void
 }
 
 const MODE_OPTIONS = [
@@ -47,6 +59,7 @@ const DEFAULT_FILTER: FilterValues = {
   hideConflict: true,
   hideFull: true,
   myMajor: '',
+  slots: [],
 }
 
 export default function FilterBar({
@@ -55,6 +68,8 @@ export default function FilterBar({
   categories = [],
   categories2 = [],
   majors = [],
+  slots = [],
+  onOpenSlotPicker,
 }: FilterBarProps) {
   const [mode, setMode] = useState(DEFAULT_FILTER.mode)
   const [keyword, setKeyword] = useState(DEFAULT_FILTER.keyword)
@@ -89,11 +104,11 @@ export default function FilterBar({
     (partial: Partial<FilterValues>) => {
       const next: FilterValues = {
         mode, keyword, campus, department, course_category: courseCategory,
-        hideConflict, hideFull, myMajor, ...partial,
+        hideConflict, hideFull, myMajor, slots, ...partial,
       }
       onFilterChange(next)
     },
-    [mode, keyword, campus, department, courseCategory, hideConflict, hideFull, myMajor, onFilterChange],
+    [mode, keyword, campus, department, courseCategory, hideConflict, hideFull, myMajor, slots, onFilterChange],
   )
 
   const handleModeChange = (value: string) => {
@@ -291,6 +306,19 @@ export default function FilterBar({
           <input type="checkbox" checked={hideConflict} onChange={(event) => handleConflictToggle(event.target.checked)} />
           <span>隐藏冲突</span>
         </label>
+
+        {onOpenSlotPicker && (
+          <button
+            type="button"
+            className={`chip slot-filter-btn${slots.length > 0 ? ' selected' : ''}`}
+            aria-pressed={slots.length > 0}
+            onClick={onOpenSlotPicker}
+            title="按上课时间格子筛选课程"
+          >
+            按课程位置
+            {slots.length > 0 && <span className="slot-badge">{slots.length}</span>}
+          </button>
+        )}
 
         <button type="button" className="text-btn filter-reset" onClick={handleReset}>重置筛选</button>
       </div>

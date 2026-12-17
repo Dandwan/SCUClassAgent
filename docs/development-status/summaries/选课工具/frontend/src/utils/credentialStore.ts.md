@@ -2,43 +2,40 @@
 
 ## 功能
 
-登录凭据本地存储工具。使用 `localStorage` 明文保存登录账号密码（用户明确选择的方案），仅供登录页读写。不依赖 React，不涉及网络请求。
-
-## 存储
-
-- 存储键：`scuclass.login.credentials.v1`
-- 数据结构：JSON 数组，每项 `{ username: string, password: string, lastUsedAt: number }`
-- 排序：读写时均按 `lastUsedAt` 降序，最近使用在前。
-- 排序确定性：`upsertCredential` 将 `lastUsedAt` 置为 `max(Date.now(), 现有最大值 + 1)`，同一毫秒内连续写入也能保证最近账号排第一。
+登录凭据的前端异步封装（任务 013 s2）。账号密码不再写入浏览器 localStorage，全部通过同源 `/api/credentials*` 交给服务端以 Fernet 密文落盘到应用数据目录。本模块只做 Promise 封装，不依赖 React。
 
 ## 导出
 
 ### 类型
 
-- `SavedCredentialMeta` — `{ username, lastUsedAt }`，供 UI 列表与下拉框使用，**不含密码**
-- `SavedCredential` — `{ username, password, lastUsedAt }`，仅供填充瞬间使用
+- `SavedCredentialMeta` — `{ username, lastUsedAt }`，`lastUsedAt` 为服务端 ISO 8601 字符串，**不含密码**
+- `SavedCredential` — `{ username, password }`，仅在填充表单瞬间使用
 
 ### 函数
 
-- `listCredentialMetas()` — 返回按最近使用降序的账号元信息列表
-- `getCredential(username)` — 按用户名取完整凭据，不存在返回 `null`
-- `upsertCredential(username, password)` — 新增或更新该账号（去重、刷新 `lastUsedAt`），返回新的元信息列表
-- `removeCredential(username)` — 删除单个账号，返回剩余元信息列表
-- `clearCredentials()` — 清空全部凭据
+- `migrateLegacyCredentials()` — 读取旧键 `scuclass.login.credentials.v1`，按 `lastUsedAt` 从旧到新逐条调用保存接口；成功一条删除一条，失败保留旧键并停止；模块级 Promise 保证每个页面生命周期只迁移一次，不阻塞页面渲染
+- `listCredentialMetas()` — `GET /api/credentials`，返回按最近使用降序的元信息列表
+- `resolveCredential(username)` — `POST /api/credentials/resolve`，返回 `SavedCredential`；账号不存在（404）时返回 `null`
+- `upsertCredential(username, password)` — `POST /api/credentials`，返回最新元信息列表
+- `removeCredential(username)` — `POST /api/credentials/remove`，返回剩余元信息列表
+- `clearCredentials()` — `POST /api/credentials/clear`
 
-## 健壮性
+## 迁移兼容
 
-- `JSON.parse` 失败、顶层不是数组、条目字段类型非法时，过滤非法条目并降级为空/合法列表。
-- `localStorage` 读异常（访问被禁）不抛出，返回空列表；写异常（隐私模式/配额）静默降级，最多输出一条不含凭据内容的 `console.warn`。
-- 不打印任何 username / password 值，不发起网络请求。
+- 旧数据为 JSON 数组，每项 `{ username, password, lastUsedAt: number }`；字段非法条目过滤。
+- localStorage 不可用或 JSON 损坏时视为无旧数据；迁移失败不向调用方抛错，旧键原样保留，下次页面加载再试。
+- 迁移由 LoginPage 在挂载 effect 中触发，不在模块加载时执行。
 
 ## 关系
 
+### 调用 / 引用
+
+- `api/client.ts` — `fetchCredentials`、`resolveCredential`、`saveCredential`、`removeCredential`、`clearCredentials`
+
 ### 被导入
 
-- `pages/LoginPage.tsx` — 初始化账号列表、自动填充、登录成功后保存、删除与清空
+- `pages/LoginPage.tsx` — 旧数据迁移、账号列表加载、自动/一键填充、删除与清空
 
 ## 被依赖
 
 <!-- 无已知消费者 -->
-

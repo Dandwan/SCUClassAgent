@@ -17,9 +17,10 @@ import { useNavigate } from 'react-router-dom'
 import { checkLoginStatus, submitLogin } from '../api/client'
 import {
   listCredentialMetas,
-  getCredential,
+  migrateLegacyCredentials,
   upsertCredential,
   removeCredential,
+  resolveCredential,
   clearCredentials,
 } from '../utils/credentialStore'
 import type { SavedCredentialMeta } from '../utils/credentialStore'
@@ -94,6 +95,12 @@ function extractCredentialFields(fields: Record<string, string>): {
   return { username, password }
 }
 
+/** 统一的可读错误文案；不拼接任何凭据内容。 */
+function errorText(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message) return error.message
+  return fallback
+}
+
 function statusTag(status: LoginStatus): { label: string; tone: string } {
   switch (status) {
     case 'loading':
@@ -119,18 +126,52 @@ export default function LoginPage() {
   const pollCountRef = useRef(0)
   const pollingRef = useRef(false)
   // 只保存账号元信息（用户名 + 最近使用时间），密码不进 state
-  const [accounts, setAccounts] = useState<SavedCredentialMeta[]>(() => listCredentialMetas())
-  const [selectedUsername, setSelectedUsername] = useState<string | null>(
-    () => listCredentialMetas()[0]?.username ?? null,
-  )
+  const [accounts, setAccounts] = useState<SavedCredentialMeta[]>([])
+  const [selectedUsername, setSelectedUsername] = useState<string | null>(null)
+  const [accountsLoading, setAccountsLoading] = useState(true)
+  const [accountError, setAccountError] = useState<string | null>(null)
 
-  // 登录成功后保存凭据（同步更新元信息列表与选中项）
-  const saveCredentialFromFields = useCallback((fields: Record<string, string>) => {
+  // 旧 localStorage 数据迁移到服务端后加载账号列表；迁移失败保留旧键且不影响页面渲染。
+  useEffect(() => {
+    let mounted = true
+    const load = async () => {
+      try {
+        await migrateLegacyCredentials()
+      } catch {
+        // 迁移失败时继续展示服务端已有账号，旧键保留等待下次迁移
+      }
+      try {
+        const metas = await listCredentialMetas()
+        if (!mounted) return
+        setAccounts(metas)
+        setSelectedUsername(metas[0]?.username ?? null)
+      } catch (error) {
+        if (mounted) {
+          setAccountError(errorText(error, '读取已保存账号失败'))
+        }
+      } finally {
+        if (mounted) setAccountsLoading(false)
+      }
+    }
+    void load()
+    return () => {
+      mounted = false
+    }
+  }, [])
+
+  // 登录成功后保存凭据（异步写入服务端，同步更新元信息列表与选中项）
+  const saveCredentialFromFields = useCallback(async (fields: Record<string, string>) => {
     const credential = extractCredentialFields(fields)
     if (!credential) return
-    const metas = upsertCredential(credential.username, credential.password)
-    setAccounts(metas)
-    setSelectedUsername(metas[0]?.username ?? credential.username)
+    try {
+      const metas = await upsertCredential(credential.username, credential.password)
+      setAccounts(metas)
+      setSelectedUsername(metas[0]?.username ?? credential.username)
+      setAccountError(null)
+    } catch (error) {
+      // 保存失败不回显密码；登录流程本身继续轮询
+      setAccountError(errorText(error, '登录成功，但保存账号失败'))
+    }
   }, [])
 
   // P0: 初始化时获取 HTML，渲染到 Shadow DOM
@@ -193,7 +234,7 @@ export default function LoginPage() {
         .then((result) => {
           if (result.success) {
             // 登录成功 → 保存凭据（不保存验证码/token），再启动轮询
-            saveCredentialFromFields(fields)
+            void saveCredentialFromFields(fields)
             setStatus('waiting')
             startPolling()
           } else {
@@ -216,45 +257,74 @@ export default function LoginPage() {
     }
   }, [status, saveCredentialFromFields])
 
-  // 自动填充：Shadow DOM 就绪后填充最近使用账号；切换下拉框时重新填充
+  // 自动填充：Shadow DOM 就绪后从服务端解析密码并填充最近使用账号；切换下拉框时重新填充
   useEffect(() => {
     if (status !== 'ready') return
     const root = containerRef.current?.shadowRoot
     if (!root || !selectedUsername) return
-    const credential = getCredential(selectedUsername)
-    if (!credential) return
-    fillCredentialIntoForm(root, credential.username, credential.password)
+    let cancelled = false
+    resolveCredential(selectedUsername)
+      .then((credential) => {
+        if (cancelled || !credential) return
+        fillCredentialIntoForm(root, credential.username, credential.password)
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setAccountError(errorText(error, '读取账号密码失败'))
+        }
+      })
+    return () => {
+      cancelled = true
+    }
   }, [status, selectedUsername])
 
   // 一键填充当前选中账号
-  const fillSelected = useCallback(() => {
+  const fillSelected = useCallback(async () => {
     const root = containerRef.current?.shadowRoot
     if (!root || !selectedUsername) return
-    const credential = getCredential(selectedUsername)
-    if (credential) fillCredentialIntoForm(root, credential.username, credential.password)
-  }, [selectedUsername])
-
-  // 删除当前选中账号；仍有账号则选中最近使用项（由 effect 填充），否则清空表单
-  const handleRemoveAccount = useCallback(() => {
-    if (!selectedUsername) return
-    const remaining = removeCredential(selectedUsername)
-    setAccounts(remaining)
-    const next = remaining[0]?.username ?? null
-    setSelectedUsername(next)
-    if (!next) {
-      const root = containerRef.current?.shadowRoot
-      if (root) clearFormFields(root)
+    try {
+      const credential = await resolveCredential(selectedUsername)
+      if (credential) {
+        fillCredentialIntoForm(root, credential.username, credential.password)
+      } else {
+        setAccountError('该账号已不存在，请重新登录后保存。')
+      }
+    } catch (error) {
+      setAccountError(errorText(error, '读取账号密码失败'))
     }
   }, [selectedUsername])
 
-  // 清除全部：确认后清空 localStorage、表单字段并隐藏工具栏
-  const handleClearAll = useCallback(() => {
-    if (!window.confirm('确定清除全部已保存账号？')) return
-    clearCredentials()
-    setAccounts([])
-    setSelectedUsername(null)
-    const root = containerRef.current?.shadowRoot
-    if (root) clearFormFields(root)
+  // 删除当前选中账号；仍有账号则选中最近使用项（由 effect 填充），否则清空表单
+  const handleRemoveAccount = useCallback(async () => {
+    if (!selectedUsername) return
+    try {
+      const remaining = await removeCredential(selectedUsername)
+      setAccounts(remaining)
+      const next = remaining[0]?.username ?? null
+      setSelectedUsername(next)
+      setAccountError(null)
+      if (!next) {
+        const root = containerRef.current?.shadowRoot
+        if (root) clearFormFields(root)
+      }
+    } catch (error) {
+      setAccountError(errorText(error, '删除账号失败'))
+    }
+  }, [selectedUsername])
+
+  // 清除全部：确认后清空服务端凭据与表单字段；账号为空时工具栏自动隐藏
+  const handleClearAll = useCallback(async () => {
+    if (!window.confirm('确定清除全部已保存账号？此操作不可撤销。')) return
+    try {
+      await clearCredentials()
+      setAccounts([])
+      setSelectedUsername(null)
+      setAccountError(null)
+      const root = containerRef.current?.shadowRoot
+      if (root) clearFormFields(root)
+    } catch (error) {
+      setAccountError(errorText(error, '清除账号失败'))
+    }
   }, [])
 
   // P1: 轮询检测登录状态
@@ -383,10 +453,15 @@ export default function LoginPage() {
             </div>
           )}
           {error && <div className="banner error">{error}</div>}
+          {accountError && <div className="banner error">{accountError}</div>}
 
           {/* 已保存账号工具栏 */}
-          {accounts.length === 0 ? (
-            <p className="login-saved-hint">登录成功后会自动保存账号密码到本机浏览器。</p>
+          {accountsLoading ? (
+            <p className="login-saved-hint">正在读取已保存账号…</p>
+          ) : accounts.length === 0 ? (
+            <p className="login-saved-hint">
+              登录成功后会自动保存账号密码，加密保存在本机应用数据目录。
+            </p>
           ) : (
             <div className="saved-account">
               <label className="field grow">
@@ -436,7 +511,7 @@ export default function LoginPage() {
           </details>
 
           <div className="login-risk">
-            登录会话约 30 分钟无操作后过期。账号密码仅保存在本机浏览器，请勿在公用设备上使用。
+            登录会话约 30 分钟无操作后过期。账号密码加密保存在本机应用数据目录，请勿在公用设备上使用。
           </div>
         </div>
       </div>

@@ -6,7 +6,7 @@
 
 - 页头：当前日期与星期、动态摘要（今日课程段数与最早开始时间、已选门数与学分）；loading 与空课表有降级文案。
 - 统计卡：已选课程数、总学分、尚有余量（附带全量目录门数）、课程缓存（相对时间/未缓存与 TTL 余量）。
-- 本周课表预览：`ScheduleGrid` 的 `compact` 两节一行模式，点击课程块打开只读 `CourseDetailDrawer`。
+- 本周课表预览：`ScheduleGrid` 展示完整 12 节（任务 013 s3 去掉 `compact`，不再两节一行折叠），点击课程块打开只读 `CourseDetailDrawer`；卡片随网格纵向增高，横向溢出仍由 `grid-scroll` 滚动。
 - 今日安排：按当前星期过滤真实课表，按起始节排序，展示时间段、课程、教师与教室。
 - 快捷操作：跳转可选课程、模拟课表、我的课表（`useNavigate`）。
 - 数据状态：缓存门数、加载时间、TTL 与「正常/未缓存」标签。
@@ -18,7 +18,7 @@
 
 - `hooks/useCourses.ts` — `useSchedule`、`useCourses`、`useFullCachedCourses`
 - `utils/courseCache.ts` — `CACHE_TTL`
-- `components/ScheduleGrid.tsx` — 紧凑课表预览与课程块点击
+- `components/ScheduleGrid.tsx` — 完整 12 节课表网格与课程块点击
 - `components/CourseDetailDrawer.tsx` — 只读课程详情抽屉
 
 ## 关键词

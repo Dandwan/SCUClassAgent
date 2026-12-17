@@ -31,6 +31,7 @@ import type { JwSessionClient } from "./proxy/session.js";
 import { clientManager } from "./proxy/session.js";
 import { aiRoutes } from "./routers/ai.js";
 import { courseRoutes } from "./routers/courses.js";
+import { credentialsRoutes } from "./routers/credentials.js";
 import { debugSelectRoutes } from "./routers/debugSelect.js";
 import { grabRoutes } from "./routers/grab.js";
 import { introRoutes } from "./routers/intro.js";
@@ -42,6 +43,7 @@ import {
   settingsRoutes,
   type SettingsRoutesOptions,
 } from "./routers/settings.js";
+import { storageRoutes } from "./routers/storage.js";
 
 export interface BaseAppOptions {
   logger?: boolean;
@@ -401,6 +403,8 @@ export async function createApp(
     prefix: "/api",
     ...options.network,
   });
+  await app.register(credentialsRoutes, { prefix: "/api" });
+  await app.register(storageRoutes, { prefix: "/api" });
 
   const staticDir =
     options.staticDir === undefined ? defaultStaticDir() : options.staticDir;

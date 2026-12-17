@@ -16,6 +16,7 @@ import type { FastifyInstance } from "fastify";
 
 import { createApp } from "./app.js";
 import { settings } from "./config.js";
+import { migrateLegacyData } from "./dataDir.js";
 import { closeHttpAgents } from "./lib/http.js";
 import { hostForLanAccess, NetworkSettingsStore } from "./networkSettings.js";
 import { clientManager } from "./proxy/session.js";
@@ -46,6 +47,24 @@ export async function resolveListenHost(): Promise<string> {
 export async function startServer(
   options: StartServerOptions = {},
 ): Promise<FastifyInstance> {
+  // 服务开始读写运行数据前，先把旧 cache/config 目录幂等迁移到统一数据目录。
+  // 单项失败已在迁移内部记录；这里只兜底记录不可预期的整体失败，不阻塞启动。
+  try {
+    const migration = await migrateLegacyData();
+    if (migration.migrated.length > 0) {
+      console.log(
+        `已迁移 ${migration.migrated.length} 项旧数据到 ${migration.dataDir}`,
+      );
+    }
+    if (migration.failed.length > 0) {
+      console.warn(
+        `有 ${migration.failed.length} 项旧数据迁移失败，服务将继续启动`,
+      );
+    }
+  } catch (error) {
+    console.error("旧数据迁移失败，服务将继续启动：", error);
+  }
+
   const app = await createApp({
     logger: options.logger ?? settings.debug,
     staticDir: options.staticDir,

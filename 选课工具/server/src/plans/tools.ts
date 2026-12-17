@@ -196,6 +196,27 @@ function matchesQuery(course: CourseInfo, query: CourseQuery): boolean {
     }
   }
 
+  if (query.slots.length > 0) {
+    const selected = new Set(
+      query.slots.map((cell) => `${cell.weekday}:${cell.period}`),
+    );
+    const fullyCovered = course.time_slots.every((slot) => {
+      for (
+        let period = slot.start_period;
+        period <= slotEnd(slot);
+        period += 1
+      ) {
+        if (!selected.has(`${slot.weekday}:${period}`)) {
+          return false;
+        }
+      }
+      return true;
+    });
+    if (!fullyCovered) {
+      return false;
+    }
+  }
+
   if (query.period_from !== null || query.period_to !== null) {
     const low = query.period_from ?? 1;
     const high = query.period_to ?? 12;

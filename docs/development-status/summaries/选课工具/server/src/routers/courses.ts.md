@@ -4,11 +4,11 @@
 
 课程 API 路由（任务 012 s5），对齐原 Python `routers/courses.py`：
 
-- `GET /courses`：模式/关键词/教师/校区/院系/类别/专业/冲突/概率/分页筛选；直选式与志愿式概率计算；分页后用 `viewXkCount` 补实时已选人数并重算概率/排序。
+- `GET /courses`：模式/关键词/教师/校区/院系/类别/专业/冲突/概率/分页筛选；选中概率统一为「余量 ÷ 已选人数」（任务 013 s4）；分页后用 `viewXkCount` 补实时已选人数并重算概率/排序。
 - `POST /courses/refresh-enrollments`：顺序查询指定课程实时已选人数；客户端断开即停止。
 - `GET /courses/filters`：复用 `FilterOptionsProvider`，失败 502「筛选选项获取失败」。
 - `GET /courses/majors`：从四个模式缓存提取专业（无缓存先拉 free）。
-- `GET/DELETE /courses/cache`、`PATCH /courses/cache/enrollments`：缓存状态/清理/余量补丁（请求体按旧契约只含课程标识）。
+- `GET/DELETE /courses/cache`、`PATCH /courses/cache/enrollments`：缓存状态/清理/余量补丁；任务 013 s4 起补丁请求体允许携带 `enrolled` 并写回缓存，缺失时仍跳过（兼容旧契约）。
 - `GET /courses/select/captcha`：验证码图片 Base64 DataURL。
 - `GET /courses/{course_code}`：单门详情，未找到 404。
 - `POST /courses/select` 与 `/courses/select-batch`：获取 tokenValue/fajhh → `checkInputCodeAndSubmit` → `waitingfor` → JSON/HTML（轮询 `selectResult/query`）；单门失败不影响批量，汇总成功/需验证码/失败数。
@@ -39,7 +39,13 @@
 
 - `courseRoutes` — FastifyPluginAsync，接收 `{ manager?, cache?, filterOptions?, baseUrl? }`
 - `fetchTokenValue` / `fetchFajhh` / `extractSelectionResult` / `doSingleSelect`
+- `selectionProbability` — 导出供概率公式单元测试（任务 013 s4）
 - 类型 `CourseSessionManager` / `CourseRoutesOptions`
+
+## 任务 013 s4（选中概率）
+
+- `selectionProbability` 公式：`capacity <= 0 → 0`；`selection_mode` 含「直选」时 `remaining > 0 ? 1 : 0`；`enrolled <= 0 → 1`；其余 `clamp(remaining / enrolled, 0, 1)`，与前端 `calcProbability` 完全一致。
+- `PATCH /courses/cache/enrollments` 使用本地 `enrollmentCachePatchSchema` 解析，保留 `enrolled` 字段后交由 `cache.updateEnrollments` 持久化。
 
 ## 被依赖
 

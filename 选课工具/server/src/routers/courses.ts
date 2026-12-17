@@ -68,6 +68,20 @@ export interface CourseRoutesOptions {
 
 // ── 查询参数解析 ─────────────────────────────────────────────
 
+/**
+ * 缓存余量补丁请求体：与刷新请求不同，允许携带 `enrolled`，
+ * 使前端「刷新人数」后能把实时人数写回后端磁盘缓存（任务 013 s4）。
+ */
+const enrollmentCachePatchSchema = z.object({
+  courses: z.array(
+    z.object({
+      course_code: z.string(),
+      seq_code: z.string(),
+      enrolled: z.number().int().nullable().optional(),
+    }),
+  ),
+});
+
 function toBoolean(value: unknown): unknown {
   if (typeof value === "boolean") {
     return value;
@@ -159,12 +173,14 @@ function responseText(response: {
 }
 
 /**
- * 计算选中概率：容量 ≤0 → 0；直选式有余量为 1；志愿式取剩余比例。
- * 与原 Python 两个 `calc_prob` 定义一致。
+ * 计算选中概率：容量 ≤0 → 0；直选式有余量为 1；志愿式取「余量 ÷ 已选人数」。
+ * 已选人数缺失或 ≤0 时直接视为 100%（任务 013 s4，与旧脚本口径一致）。
+ * 结果 clamp 到 0–1，保证无 NaN/Infinity。
  */
-function selectionProbability(course: {
+export function selectionProbability(course: {
   capacity: number;
   remaining: number;
+  enrolled: number;
   selection_mode: string;
 }): number {
   if (course.capacity <= 0) {
@@ -173,7 +189,10 @@ function selectionProbability(course: {
   if (course.selection_mode.includes("直选")) {
     return course.remaining > 0 ? 1.0 : 0.0;
   }
-  const ratio = course.remaining / course.capacity;
+  if (course.enrolled <= 0) {
+    return 1.0;
+  }
+  const ratio = course.remaining / course.enrolled;
   return Math.max(0.0, Math.min(1.0, ratio));
 }
 
@@ -755,9 +774,7 @@ export const courseRoutes: FastifyPluginAsync<CourseRoutesOptions> = async (
   );
 
   app.patch("/courses/cache/enrollments", async (request, reply) => {
-    const body = refreshEnrollmentRequestSchema.parse(
-      request.body,
-    ) as RefreshEnrollmentRequest;
+    const body = enrollmentCachePatchSchema.parse(request.body);
 
     const client = await requireClient(request, reply, manager);
     if (!client) {

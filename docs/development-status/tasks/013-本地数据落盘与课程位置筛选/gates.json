@@ -65,6 +65,202 @@
         }
       ],
       "title": "用户确认"
+    },
+    "P6": {
+      "at": 1797472339.8522558,
+      "results": [
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "commit",
+          "passed": true,
+          "question": "规划提交是否已创建？",
+          "type": "judge"
+        },
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "isolation",
+          "passed": true,
+          "question": "提交是否仅含本次规划产出？",
+          "type": "judge"
+        }
+      ],
+      "title": "提交规划产出"
+    },
+    "P7": {
+      "at": 1797472376.1158574,
+      "results": [],
+      "title": "收尾"
+    },
+    "s1": {
+      "at": 1797473816.7549562,
+      "results": [
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "后端统一数据目录、迁移、凭据存储与本地数据管理 API"
+    },
+    "s2": {
+      "at": 1797474590.4130647,
+      "results": [
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "前端凭据落盘、设置页本地数据面板、桌面默认打开 WebUI 与打开教务处"
+    },
+    "s3": {
+      "at": 1797475460.6984074,
+      "results": [
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "否",
+          "auto": true,
+          "explain": "文档或摘要未同步。请注意：本阶段任务的产出不包含文档更新，属于未完成。",
+          "id": "g3",
+          "passed": false,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge",
+          "waive_reason": "route.toml 中 s3 的 scope 仅列 3 个源文件与 knowledge/规范.md，未包含对应摘要路径 docs/development-status/summaries/.../*.md。自动判定 _summary_missing 先按 scope 过滤变更集，摘要总被剔除，docs_up_to_date 对并行 stage 结构性无法通过（s4/s5 同样）。摘要已按规范经 omd edit 写入权威并镜像影子：client.ts.md、DashboardPage.tsx.md、layout.css.md 均含 s3 章节，规范.md 已更新。建议规划方补充并行 stage scope 的摘要路径或修正检查器。",
+          "waived": true
+        }
+      ],
+      "title": "恒定课表空 JSON 修复、顶栏胶囊与概览课表"
+    },
+    "s4": {
+      "at": 1797475820.1786532,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "可选课程位置筛选与选中概率修正"
+    },
+    "s5": {
+      "at": 1797475547.7897604,
+      "results": [
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        }
+      ],
+      "title": "Agent search_courses 课程位置筛选"
     }
   }
 }

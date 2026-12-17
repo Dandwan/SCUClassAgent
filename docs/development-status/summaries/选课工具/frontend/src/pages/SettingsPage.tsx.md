@@ -14,7 +14,7 @@ AI 上游设置页（任务 006 s5 新增），位于受保护路由 `/settings`
 ### 调用 / 引用
 
 - `hooks/useAi.ts` — `useAiProviders` 与新增/更新/删除/启用/测试 mutation
-- `api/client.ts` — `AiProvider`、`AiProviderTestResult` 类型
+- `api/client.ts` — `AiProvider`、`AiProviderTestResult`、`NetworkSettings`、`StorageInfo` 类型；`fetchNetworkSettings`、`updateNetworkSettings`、`fetchStorageInfo`、`openDataDir`、`clearLocalData` 函数
 - `react-router-dom` — `Link` 返回 `/plans`
 
 ### 被导入
@@ -53,3 +53,10 @@ AI 上游设置页（任务 006 s5 新增），位于受保护路由 `/settings`
 - 新增第四个页签「网络访问」（`?tab=network`），`SettingsTab` 与 `isSettingsTab` 同步扩展。
 - `NetworkPanel` 读取 `fetchNetworkSettings()` 并展示「允许局域网访问」开关（默认关）；切换调用 `updateNetworkSettings()`，成功/失败显示 banner，切换中禁用开关。
 - 说明默认仅监听 `127.0.0.1`、开启后同网段可访问、安全风险与失败自动回滚；复用既有 `.card`/`.switch`/`.banner`/`.security-banner`/`.note` 样式，不改其它页签与页面布局。
+
+## 任务 013 s2（本地数据页签）
+
+- 新增第五个页签「本地数据」（`?tab=data`），`SettingsTab` 与 `isSettingsTab` 同步扩展。
+- `LocalDataPanel` 通过 `fetchStorageInfo()` 显示数据目录路径；「打开本地数据」调用 `openDataDir()`，「清空本地数据」经二次确认弹窗（列出模拟课表、缓存、会话、凭据、AI 配置与密钥、评价库、应用设置）后调用 `clearLocalData()`。
+- 清空成功提示「请重启应用以完成重置」；打开/清空/读取失败均显示可读错误，操作中禁用按钮。
+- 新增 `.data-dir-path`、`.data-actions`、`.data-clear-list` 样式，弹窗复用既有 `.modal` 骨架与 `.callout`/`.note` token。

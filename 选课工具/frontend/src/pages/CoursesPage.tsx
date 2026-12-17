@@ -34,7 +34,9 @@ import {
 import CourseCard from '../components/CourseCard'
 import CourseDetailDrawer from '../components/CourseDetailDrawer'
 import RatingDrawer, { type RatingTarget } from '../components/RatingDrawer'
-import FilterBar, { type FilterValues } from '../components/FilterBar'
+import FilterBar, { type FilterValues, type SlotSelection } from '../components/FilterBar'
+import SlotPicker from '../components/SlotPicker'
+import { getClientId } from '../utils/clientId'
 import { submitSelectCourse, fetchSelectCaptcha, batchSelectCourses, startGrab, getGrabStatus, stopGrab, submitGrabCaptcha, listGrabTasks, addGrabCourses, type GrabStatusData } from '../api/client'
 import type {
   RatingsResolveBatchItem,
@@ -173,12 +175,38 @@ function isMajorEligible(major: string, restriction: string): boolean {
   return true
 }
 
-/** 计算选中概率 */
+/**
+ * 计算选中概率（任务 013 s4）：课余量 ÷ 已选人数。
+ * 容量 ≤0 → 0；直选模式余量 >0 → 1；已选人数 ≤0 视为 100%；
+ * 其余结果 clamp 到 0–1，与服务端 `selectionProbability` 完全一致。
+ */
 function calcProbability(c: CourseInfo): number {
   if (c.capacity <= 0) return 0
   if (c.selection_mode?.includes('直选')) return c.remaining > 0 ? 1 : 0
-  const ratio = c.remaining / c.capacity
+  if (c.enrolled <= 0) return 1
+  const ratio = c.remaining / c.enrolled
   return Math.max(0, Math.min(1, ratio))
+}
+
+/** 展开课程全部占用格子（`weekday-period`），越界节次裁剪到 1–12。 */
+function courseSlotKeys(course: CourseInfo): string[] {
+  const keys: string[] = []
+  for (const slot of course.time_slots) {
+    if (!Number.isFinite(slot.weekday) || slot.weekday < 1 || slot.weekday > 7) continue
+    const start = Math.max(1, slot.start_period)
+    const end = Math.min(12, slot.start_period + Math.max(1, slot.duration) - 1)
+    for (let period = start; period <= end; period += 1) {
+      keys.push(`${slot.weekday}-${period}`)
+    }
+  }
+  return keys
+}
+
+/** 课程是否满足位置筛选：全部节次都落在所选格子内（未选任何格子时始终满足）。 */
+function courseMatchesSlots(course: CourseInfo, slots: SlotSelection[]): boolean {
+  if (slots.length === 0) return true
+  const wanted = new Set(slots.map((slot) => `${slot.weekday}-${slot.period}`))
+  return courseSlotKeys(course).every((key) => wanted.has(key))
 }
 
 /** 将时间戳格式化为可读时间 */
@@ -257,6 +285,11 @@ function filterAllCourses(
     }
   }
 
+  // 位置筛选：课程全部上课节次都必须落在所选 7×12 格子内。
+  if (filter.slots.length > 0) {
+    list = list.filter(c => courseMatchesSlots(c, filter.slots))
+  }
+
   for (const c of list) {
     c.selection_probability = calcProbability(c)
   }
@@ -288,7 +321,11 @@ export default function CoursesPage() {
     hideConflict: true,
     hideFull: true,
     myMajor: '',
+    slots: [],
   })
+
+  // ── 位置筛选弹窗 ──
+  const [slotPickerOpen, setSlotPickerOpen] = useState(false)
 
   // ── 专业列表 ──
   const [majors, setMajors] = useState<string[]>([])
@@ -599,16 +636,23 @@ export default function CoursesPage() {
 
     // 优先级 3：页面缓存
     if (cacheSource === 'page' && !hasFilter && !coursesRes?.data) {
+      const items = filter.slots.length > 0
+        ? fullState.courses.filter(c => courseMatchesSlots(c, filter.slots))
+        : fullState.courses
       return {
-        items: fullState.courses.length > 0 ? fullState.courses : [],
-        total: fullState.total || 0,
+        items: items.length > 0 ? items : [],
+        total: filter.slots.length > 0 ? items.length : (fullState.total || 0),
       }
     }
 
     // 优先级 4：旧 API 流程（有筛选时走后端分页）
+    // 位置筛选只在客户端生效，这里对当前页兜底过滤。
     if (hasFilter) {
+      const items = filter.slots.length > 0
+        ? (coursesRes?.data?.items || []).filter(c => courseMatchesSlots(c, filter.slots))
+        : (coursesRes?.data?.items || [])
       return {
-        items: coursesRes?.data?.items || [],
+        items,
         total: coursesRes?.data?.total || 0,
       }
     }
@@ -616,7 +660,9 @@ export default function CoursesPage() {
     // 优先级 5：逐页拉取中的部分结果（仅限无缓存 + 未完成时）
     if (fullState.courses.length > 0) {
       const schedule = scheduleData
-      let list = [...fullState.courses]
+      let list = filter.slots.length > 0
+        ? fullState.courses.filter(c => courseMatchesSlots(c, filter.slots))
+        : [...fullState.courses]
       if (filter.hideConflict) list = list.filter(c => !hasTimeConflict(c, schedule))
       if (filter.hideFull) list = list.filter(c => c.remaining > 0)
       const total = list.length
@@ -680,36 +726,50 @@ export default function CoursesPage() {
         showingCourses.map(c => ({ course_code: c.course_code, seq_code: c.seq_code })),
       )
       if (res.success && res.data?.updates) {
+        const updates = res.data.updates
         const updateMap = new Map<string, number>()
-        for (const u of res.data.updates) {
+        for (const u of updates) {
           updateMap.set(`${u.course_code}_${u.seq_code}`, u.enrolled)
         }
 
-        // 更新 fullState 中的 enrolled
-        setFullState(prev => {
-          const updated = prev.courses.map(c => {
-            const key = `${c.course_code}_${c.seq_code}`
-            const newEnrolled = updateMap.get(key)
-            if (newEnrolled !== undefined) {
-              return { ...c, enrolled: newEnrolled }
-            }
-            return c
+        const mergeEnrolled = (courses: CourseInfo[]) =>
+          courses.map(c => {
+            const newEnrolled = updateMap.get(`${c.course_code}_${c.seq_code}`)
+            return newEnrolled === undefined ? c : { ...c, enrolled: newEnrolled }
           })
-          return { ...prev, courses: updated }
-        })
 
-        // 如果有全量缓存，更新缓存中的数据
+        // 更新 fullState 中的 enrolled（概率在 displayResult 中立即重算）
+        setFullState(prev => ({ ...prev, courses: mergeEnrolled(prev.courses) }))
+
+        // 同步 React Query 共享缓存，刷新页面后仍保留实时人数
+        queryClient.setQueryData<CourseInfo[] | null | undefined>(
+          ['fullCachedCourses', filter.mode],
+          prev => (prev ? mergeEnrolled(prev) : prev),
+        )
+
+        // 兼容既有缓存接口（当前为后端缓存，setFullCache 为空实现，不做重复写入）
         if (hasCacheData || cacheSource === 'full' || fullPhase === 'done') {
-          const updatedCourses = fullState.courses.map(c => {
-            const key = `${c.course_code}_${c.seq_code}`
-            const newEnrolled = updateMap.get(key)
-            if (newEnrolled !== undefined) {
-              return { ...c, enrolled: newEnrolled }
-            }
-            return c
-          })
-          setFullCache(filter.mode, updatedCourses)
+          setFullCache(filter.mode, mergeEnrolled(fullState.courses))
         }
+
+        // 持久化到后端磁盘缓存，刷新页面后概率仍按实时人数计算
+        void fetch('/api/courses/cache/enrollments', {
+          method: 'PATCH',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Client-Id': getClientId(),
+          },
+          body: JSON.stringify({
+            courses: updates.map(u => ({
+              course_code: u.course_code,
+              seq_code: u.seq_code,
+              enrolled: u.enrolled,
+            })),
+          }),
+        }).catch((persistError) => {
+          console.warn('持久化选课人数缓存失败:', persistError)
+        })
 
         setLastRefreshTime(new Date().toLocaleTimeString())
       }
@@ -718,7 +778,7 @@ export default function CoursesPage() {
     } finally {
       setRefreshingEnroll(false)
     }
-  }, [showingCourses, refreshingEnroll, cacheSource, fullPhase, fullState.courses, filter.mode])
+  }, [showingCourses, refreshingEnroll, cacheSource, fullPhase, fullState.courses, filter.mode, queryClient])
 
   // ── 强制刷新 ──
   const handleFullRefresh = useCallback(async () => {
@@ -1233,6 +1293,8 @@ export default function CoursesPage() {
         categories={filterOptions?.categories}
         categories2={filterOptions?.categories2}
         majors={majors}
+        slots={filter.slots}
+        onOpenSlotPicker={() => setSlotPickerOpen(true)}
       />
 
       {/* ── 列表工具栏 ── */}
@@ -1241,6 +1303,7 @@ export default function CoursesPage() {
           共 <strong>{showingTotal}</strong> 门 · 当前显示 {showingCourses.length} 门
           <span className="tag success">已选 {selectedInPage}</span>
           <span className="tag danger">冲突 {conflictInPage}</span>
+          {filter.slots.length > 0 && <span className="tag blue">位置 {filter.slots.length} 格</span>}
           {cacheTimestamp > 0 && <span className="list-cache-time">缓存于 {formatTime(cacheTimestamp)}</span>}
         </span>
         <div className="toolbar-actions">
@@ -1492,6 +1555,15 @@ export default function CoursesPage() {
           )}
         </div>
       )}
+
+      {/* ── 课程位置筛选弹窗 ── */}
+      <SlotPicker
+        open={slotPickerOpen}
+        slots={filter.slots}
+        schedule={scheduleData}
+        onApply={(slots) => handleFilterChange({ ...filter, slots })}
+        onClose={() => setSlotPickerOpen(false)}
+      />
 
       {/* ── 选课确认弹窗 ── */}
       {selecting && (

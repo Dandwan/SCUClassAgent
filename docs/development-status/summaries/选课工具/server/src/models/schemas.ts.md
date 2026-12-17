@@ -20,6 +20,10 @@
 - `Plan.kind`、`PlanSummary.kind` 默认 `candidate`；`PlanItem.constant` 默认 `false`。旧 JSON 缺字段由 zod 补齐，`prefab` 保留仅为兼容，不再参与新逻辑。
 - `PlanKindUpdateRequest` 只接受临时/候选；恒定课表状态与同步模型：`ConstantPlanStatus`（`exists`、`needs_bootstrap`、`schedule_available`、`missing_from_schedule`、`dismissed`）、`ConstantMissingCourse`、`ConstantPlanSyncResult`、`ConstantPlanBootstrapResult`、`CleanupTemporaryResult`。
 
+任务 013 新增课程位置筛选契约：
+
+- `CourseQuery.slots`（`courseQuerySchema.slots`）：`{ weekday: 1-7, period: 1-12 }` 数组，默认 `[]`；非空时要求课程每个上课节次都命中选中格子（与前端一致），空数组不过滤。
+
 校验要点：`PlanSettings.periods` 为空表示默认作息，非空必须是完整 1-12 节且不重复；计划名称去首尾空格后不得为空；`source` 仅 `catalog/schedule/manual`，版本 `source` 仅 `manual/ai`；`PlanSeries` 的 day/period/metric 使用固定枚举；`PlanAnalysis.iterations` 限制 1-5000；AI `base_url` 必须以 http(s) 开头并去除末尾斜杠；`AskUserAnswer.text` 上限 4000。
 
 ## 关系

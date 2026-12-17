@@ -1356,6 +1356,35 @@
 .provider-form .form-grid { margin-bottom: 16px; }
 .provider-form .form-hint { margin-top: 10px; }
 
+/* ============================ 设置：本地数据（任务 013 s2） ============================ */
+
+.data-dir-path {
+  display: block;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.55;
+  word-break: break-all;
+}
+.data-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+.data-actions .btn { flex: none; }
+.data-clear-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 14px 0 0;
+}
+.data-clear-list li {
+  padding: 9px 2px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.data-clear-list li:first-child { border-top: none; }
+
 @media (max-width: 760px) {
   .period-grid { grid-template-columns: 1fr; }
   .settings-row { grid-template-columns: 1fr; }
@@ -1488,4 +1517,133 @@
   .plans-toolbar .plan-picker { width: 100%; }
   .plans-toolbar .plan-picker select { flex: 1; min-width: 0; max-width: none; }
   .plans-toolbar > .btn { align-self: flex-start; }
+}
+
+/* ============================ 可选课程：位置筛选弹窗（任务 013 s4） ============================ */
+
+.slot-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.slot-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--blue);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.slot-filter-btn.selected { background: var(--blue-tint); border-color: var(--blue-line); color: var(--blue); }
+
+.slot-modal { width: 880px; }
+.slot-hint {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  line-height: 1.6;
+}
+.slot-hint strong { color: var(--ink); font-weight: 600; }
+
+.slot-grid-scroll { overflow-x: auto; padding-bottom: 4px; }
+.slot-grid {
+  display: grid;
+  grid-template-columns: 62px repeat(7, minmax(46px, 1fr));
+  grid-template-rows: 34px repeat(12, minmax(38px, 1fr));
+  gap: 4px;
+  min-width: 620px;
+  user-select: none;
+  touch-action: none;
+}
+.slot-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.slot-corner { font-size: 11.5px; color: var(--ink-3); font-weight: 500; }
+.slot-time {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  color: var(--ink-3);
+  line-height: 1.1;
+}
+.slot-time b { font-size: 11.5px; color: var(--ink-2); font-weight: 600; }
+.slot-time span { font-size: 9.5px; font-variant-numeric: tabular-nums; }
+
+.slot-cell {
+  position: relative;
+  z-index: 1;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: transparent;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  touch-action: none;
+}
+.slot-cell:hover { border-color: var(--blue-line); background: var(--blue-tint); }
+.slot-cell.selected {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #fff;
+  font-weight: 700;
+}
+.slot-cell:focus-visible { outline: 2px solid var(--blue-2); outline-offset: 1px; }
+
+/* 已选课程叠加块：位于格子之上仅作标注，不拦截格子点击与拖动 */
+.slot-selected-block {
+  position: relative;
+  z-index: 2;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1px;
+  margin: 1px;
+  padding: 2px 6px;
+  overflow: hidden;
+  border: 1px solid rgba(176, 96, 0, 0.28);
+  border-radius: 7px;
+  background: var(--amber-tint);
+  color: var(--amber);
+  cursor: pointer;
+  transition: box-shadow 0.12s ease, transform 0.12s ease;
+}
+.slot-selected-block:hover { box-shadow: var(--shadow-1); transform: translateY(-1px); }
+.slot-selected-block:focus-visible { outline: 2px solid var(--blue-2); outline-offset: 1px; }
+.slot-selected-block b {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.slot-selected-block span { font-size: 9px; opacity: 0.85; white-space: nowrap; }
+
+.slot-foot { align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.slot-count { font-size: 12.5px; color: var(--ink-2); }
+.slot-count strong { color: var(--ink); font-variant-numeric: tabular-nums; }
+.slot-foot-actions { display: flex; gap: 8px; }
+
+@media (max-width: 760px) {
+  .slot-modal { width: 92vw; max-height: 92vh; }
+  .slot-grid { grid-template-columns: 54px repeat(7, minmax(40px, 1fr)); }
+  .slot-foot-actions { width: 100%; justify-content: flex-end; }
 }

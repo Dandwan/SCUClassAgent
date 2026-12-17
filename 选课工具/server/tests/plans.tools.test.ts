@@ -186,6 +186,94 @@ describe("searchCourses", () => {
     expect(result.map((course) => course.course_code)).toEqual(["C1", "C3"]);
   });
 
+  it("课程位置完全落在格内才匹配", async () => {
+    const result = await search({
+      slots: [
+        { weekday: 1, period: 1 },
+        { weekday: 1, period: 2 },
+      ],
+    });
+    expect(result.map((course) => course.course_code)).toEqual(["C1"]);
+  });
+
+  it("课程位置跨越格外不匹配", async () => {
+    const result = await search({ slots: [{ weekday: 1, period: 1 }] });
+    expect(result.map((course) => course.course_code)).toEqual([]);
+  });
+
+  it("多段课程需每段都落在格内", async () => {
+    const multi = courseInfoSchema.parse({
+      course_code: "M1",
+      seq_code: "01",
+      name: "多段课程",
+      credit: 2.0,
+      time_slots: [slot(1, 1, 2), slot(3, 5, 2)],
+      capacity: 10,
+      remaining: 5,
+    });
+    const searchMulti = (query: Record<string, unknown>) =>
+      makeTools({
+        fetchAvailableCourses: async () => [multi],
+      }).searchCourses({}, courseQuerySchema.parse(query));
+
+    const both = await searchMulti({
+      slots: [
+        { weekday: 1, period: 1 },
+        { weekday: 1, period: 2 },
+        { weekday: 3, period: 5 },
+        { weekday: 3, period: 6 },
+      ],
+    });
+    expect(both.map((course) => course.course_code)).toEqual(["M1"]);
+
+    const onlyFirst = await searchMulti({
+      slots: [
+        { weekday: 1, period: 1 },
+        { weekday: 1, period: 2 },
+      ],
+    });
+    expect(onlyFirst.map((course) => course.course_code)).toEqual([]);
+  });
+
+  it("空 slots 不过滤", async () => {
+    const result = await search({ slots: [] });
+    expect(result.map((course) => course.course_code)).toEqual([
+      "C1",
+      "C2",
+      "C3",
+    ]);
+  });
+
+  it("课程位置与 weekdays/节次范围叠加", async () => {
+    const byWeekday = await search({
+      weekdays: [1],
+      slots: [
+        { weekday: 1, period: 1 },
+        { weekday: 1, period: 2 },
+      ],
+    });
+    expect(byWeekday.map((course) => course.course_code)).toEqual(["C1"]);
+
+    const byPeriod = await search({
+      period_from: 1,
+      period_to: 4,
+      slots: [
+        { weekday: 1, period: 1 },
+        { weekday: 1, period: 2 },
+      ],
+    });
+    expect(byPeriod.map((course) => course.course_code)).toEqual(["C1"]);
+
+    const conflict = await search({
+      weekdays: [3],
+      slots: [
+        { weekday: 1, period: 1 },
+        { weekday: 1, period: 2 },
+      ],
+    });
+    expect(conflict.map((course) => course.course_code)).toEqual([]);
+  });
+
   it("分页 offset/limit", async () => {
     const result = await search({ limit: 1, offset: 1 });
     expect(result.map((course) => course.course_code)).toEqual(["C2"]);

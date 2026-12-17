@@ -688,6 +688,35 @@ describe("Agent 循环", () => {
     expect(stored!.items).toEqual([]);
   });
 
+  it("search_courses 接受 slots 并按课程位置过滤", async () => {
+    harness.setCourses([
+      courseInfoSchema.parse({
+        course_code: "S1",
+        seq_code: "01",
+        name: "格内课程",
+        credit: 2.0,
+        time_slots: [{ weekday: 1, start_period: 1, duration: 2 }],
+      }),
+      courseInfoSchema.parse({
+        course_code: "S2",
+        seq_code: "01",
+        name: "跨格课程",
+        credit: 2.0,
+        time_slots: [{ weekday: 1, start_period: 2, duration: 2 }],
+      }),
+    ]);
+
+    const result = await executeTool(context("conv-slots"), "search_courses", {
+      slots: [
+        { weekday: 1, period: 1 },
+        { weekday: 1, period: 2 },
+      ],
+    });
+
+    const courses = result.courses as Array<Record<string, unknown>>;
+    expect(courses.map((course) => course.course_code)).toEqual(["S1"]);
+  });
+
   it("未登录时课程检索返回工具错误", async () => {
     const result = await executeTool(
       context("conv-search", { loggedIn: false }),

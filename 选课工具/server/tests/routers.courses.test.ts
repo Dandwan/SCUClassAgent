@@ -9,7 +9,7 @@ import { createBaseApp } from "../src/app.js";
 import { CourseCache } from "../src/cache/cacheManager.js";
 import type { HttpResponse } from "../src/lib/http.js";
 import type { CourseInfo } from "../src/models/schemas.js";
-import { courseRoutes } from "../src/routers/courses.js";
+import { courseRoutes, selectionProbability } from "../src/routers/courses.js";
 import { debugSelectRoutes } from "../src/routers/debugSelect.js";
 import { scheduleRoutes } from "../src/routers/schedule.js";
 import {
@@ -220,7 +220,8 @@ describe("GET /courses", () => {
     const item = body.data.items[0]!;
     expect(item.course_code).toBe("304065010");
     expect(item.enrolled).toBe(40);
-    expect(item.selection_probability).toBeCloseTo(30 / 120);
+    // 选中概率 = 余量 / 已选人数 = 30 / 40（任务 013 s4）。
+    expect(item.selection_probability).toBeCloseTo(30 / 40);
   });
 
   it("skip_enrollments 与概率排序", async () => {
@@ -268,6 +269,52 @@ describe("GET /courses", () => {
       success: false,
       error: "课程数据获取失败，教务系统暂时无法访问",
     });
+  });
+});
+
+describe("选中概率公式（任务 013 s4）", () => {
+  function course(overrides: Partial<{
+    capacity: number;
+    remaining: number;
+    enrolled: number;
+    selection_mode: string;
+  }> = {}) {
+    return {
+      capacity: 100,
+      remaining: 10,
+      enrolled: 20,
+      selection_mode: "志愿式",
+      ...overrides,
+    };
+  }
+
+  it("正常已选人数使用 余量 ÷ 已选人数", () => {
+    expect(
+      selectionProbability(course({ capacity: 200, remaining: 30, enrolled: 60 })),
+    ).toBeCloseTo(0.5);
+  });
+
+  it("已选人数为 0 直接返回 100%", () => {
+    expect(selectionProbability(course({ remaining: 0, enrolled: 0 }))).toBe(1);
+  });
+
+  it("容量为 0 返回 0", () => {
+    expect(
+      selectionProbability(course({ capacity: 0, remaining: 0, enrolled: 10 })),
+    ).toBe(0);
+  });
+
+  it("直选模式余量 > 0 返回 1，无余量返回 0", () => {
+    expect(
+      selectionProbability(course({ selection_mode: "直选式", remaining: 1, enrolled: 100 })),
+    ).toBe(1);
+    expect(
+      selectionProbability(course({ selection_mode: "直选式", remaining: 0, enrolled: 100 })),
+    ).toBe(0);
+  });
+
+  it("余量大于已选人数时 clamp 到 1", () => {
+    expect(selectionProbability(course({ remaining: 50, enrolled: 10 }))).toBe(1);
   });
 });
 
@@ -348,6 +395,18 @@ describe("缓存与筛选", () => {
     });
     expect(patch.statusCode).toBe(200);
     expect((patch.json() as { data: { updated: number } }).data.updated).toBe(0);
+
+    // 携带 enrolled 时更新缓存中的已选人数（任务 013 s4 刷新人数持久化）。
+    const patchWithEnrolled = await app.inject({
+      method: "PATCH",
+      url: "/api/courses/cache/enrollments",
+      headers: { cookie: sessionCookie },
+      payload: { courses: [{ course_code: "C1", seq_code: "01", enrolled: 5 }] },
+    });
+    expect(patchWithEnrolled.statusCode).toBe(200);
+    expect(
+      (patchWithEnrolled.json() as { data: { updated: number } }).data.updated,
+    ).toBe(1);
 
     const deleted = await app.inject({
       method: "DELETE",

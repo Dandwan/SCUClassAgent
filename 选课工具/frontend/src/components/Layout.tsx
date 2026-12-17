@@ -15,7 +15,8 @@ import GrabTaskBar from './GrabTaskBar'
 import AiSidebar from './AiSidebar'
 
 const AI_OPEN_KEY = 'scuclass.ai.open'
-const JW_URL = 'http://localhost:8000/'
+/** 同源教务入口：复用当前会话的签名 sid 与教务 Cookie，避免重新登录。 */
+const JW_PATH = '/student/index'
 
 const NAV_ITEMS = [
   { to: '/', label: '概览', end: true },
@@ -60,8 +61,8 @@ export default function Layout() {
   }
 
   const openJiaowu = () => {
-    // 保留原有行为：新窗口打开本地代理的教务系统页面。
-    window.open(JW_URL, '_blank')
+    // 同源打开教务首页：透明代理会复用当前会话的教务 Cookie，不更换 host。
+    window.open(JW_PATH, '_blank', 'noopener')
   }
 
   const showShell = isLoggedIn && !checking

@@ -12,9 +12,9 @@
 - 基本要求默认值：必选课程、希望/规避词条、兴趣/不感兴趣方向、额外注意事项；
 - AI：`AI_CONFIG_DIR`、`AI_MASTER_KEY_PATH`、`AI_PROVIDERS_FILE`、`AI_SYSTEM_PROMPT`；
 - 评价库：`RATINGS_DIR`、`RATINGS_MAX_ZIP_MB`；
-- 新增运行数据：`COURSE_CACHE_DIR`（默认 `~/.cache/scu-course-tool/courses`）、`APP_SETTINGS_FILE`（默认 `~/.config/scu-course-tool/app.json`）。
+- 统一运行数据（任务 013 s1）：`dataDir`（`SCU_DATA_DIR` 优先；Linux/其他 `$XDG_DATA_HOME/scu-course-tool` 或 `~/.local/share/scu-course-tool`、macOS `~/Library/Application Support/scu-course-tool`、Windows `%APPDATA%\scu-course-tool`）、`COURSE_CACHE_DIR`（默认 `<dataDir>/courses`）、`APP_SETTINGS_FILE`（默认 `<dataDir>/app.json`）、`SESSIONS_DIR`（默认 `<dataDir>/sessions`）、`CREDENTIALS_FILE`（默认 `<dataDir>/credentials.json`）；计划、评价、AI 路径默认也都基于 `dataDir`。
 
-JSON 型环境变量缺失、非法或为空时回退默认值；标量数字非法时回退默认值；`AI_MASTER_KEY_PATH` / `AI_PROVIDERS_FILE` 的默认值随 `AI_CONFIG_DIR` 推导。默认作息、压力权重、基本要求词条、额外注意事项与系统提示词文本与 Python 版完整保留。
+JSON 型环境变量缺失、非法或为空时回退默认值；标量数字非法时回退默认值；`AI_MASTER_KEY_PATH` / `AI_PROVIDERS_FILE` 的默认值随 `AI_CONFIG_DIR`（缺省 `dataDir`）推导。所有既有环境变量名保留且优先。默认作息、压力权重、基本要求词条、额外注意事项与系统提示词文本与 Python 版完整保留。
 
 ## 关系
 
@@ -40,6 +40,7 @@ JSON 型环境变量缺失、非法或为空时回退默认值；标量数字非
 ### 函数
 
 - `loadSettings(env)` — 从环境构造配置，每次返回独立默认数组/对象
+- `defaultDataDir(env?, platform?)` — 按平台解析统一数据目录，env 与 platform 可注入测试
 - `jsonEnv<T>(env, name, fallback)` — JSON 环境变量解析与回退
 - `envInt` / `envFloat` / `envString` — 标量环境变量解析
 
@@ -55,9 +56,9 @@ JSON 型环境变量缺失、非法或为空时回退默认值；标量数字非
 ### 配置项
 
 - `host` / `port` — 默认 `127.0.0.1` / `8000`
-- `courseCacheDir` — `COURSE_CACHE_DIR`
-- `appSettingsFile` — `APP_SETTINGS_FILE`
-- `planStoreDir` / `ratingsDir` / `aiConfigDir` — 项目外运行数据目录
+- `dataDir` — 平台标准统一数据目录（`SCU_DATA_DIR`）
+- `courseCacheDir` / `appSettingsFile` / `sessionsDir` / `credentialsFile` — 默认基于 `dataDir`
+- `planStoreDir` / `ratingsDir` / `aiConfigDir` / `aiMasterKeyPath` / `aiProvidersFile` — 默认基于 `dataDir`，可被既有环境变量覆盖
 
 ## 被依赖
 

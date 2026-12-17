@@ -333,7 +333,7 @@ export const TOOL_SPECS: readonly ToolSpec[] = Object.freeze([
   tool(
     "search_courses",
     "检索可选课程目录（只读）。可按关键词、教师、校区、院系、类别、星期、" +
-      "节次范围、学分、余量过滤。返回紧凑课程摘要，不含评价；需要评分、" +
+      "节次范围、课程位置、学分、余量过滤。返回紧凑课程摘要，不含评价；需要评分、" +
       "点名或给分信息时，另行调用 search_teacher_ratings、get_teacher_rating、" +
       "get_course_ratings 或 search_reviews。需已登录教务系统。",
     obj({
@@ -344,6 +344,11 @@ export const TOOL_SPECS: readonly ToolSpec[] = Object.freeze([
       course_category: STR,
       teacher: STR,
       weekdays: { type: "array", items: INT },
+      slots: {
+        // 每项为 (weekday, period) 格子；课程所有上课时间都必须落在这些格子内（完全落在，不能超出）。
+        type: "array",
+        items: obj({ weekday: INT, period: INT }, ["weekday", "period"]),
+      },
       period_from: INT,
       period_to: INT,
       min_credit: NUM,

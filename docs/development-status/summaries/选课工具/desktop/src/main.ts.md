@@ -4,7 +4,7 @@
 
 Electron 主进程（任务 012 s10），不创建 BrowserWindow：
 
-- 单实例锁：拿不到锁直接退出，第二实例仅忽略；
+- 单实例锁：拿不到锁直接退出；首实例收到 `second-instance` 时再次用系统浏览器打开 WebUI；
 - 复用 `server` 的 `startServer` / `stopServer` 内嵌启动 Fastify 服务；默认端口 8000，`EADDRINUSE` 时顺序尝试 8000–8009，并在托盘提示与日志中给出实际地址 `http://127.0.0.1:<port>`；
 - 路径解析：开发态读 `../server/dist/index.js` 与 `../frontend/dist`；打包态读 `app.getAppPath()/build/server/index.js` 与 `build/frontend`；
 - 系统托盘 `Tray` 使用 `assets/tray.png`（macOS 设为模板图），右键菜单「打开 WebUI」「退出」；
@@ -32,6 +32,11 @@ Electron 主进程（任务 012 s10），不创建 BrowserWindow：
 - `bootServer()` — 端口顺序尝试后返回实例与端口
 - `buildTray(port)` — 创建托盘与菜单
 - `openWebUi()` / `shutdown(code)` / `bootstrap()` / `handleStartupError(error)`
+
+## 任务 013 s2（默认打开 WebUI）
+
+- `bootstrap()` 在服务启动成功并创建托盘后调用 `openWebUi()`；`second-instance` 在首实例内也调用 `openWebUi()`。
+- 打开失败只 `console.error` 记录，不影响托盘常驻与内嵌服务；`openWebUi()` 仍只允许本机 http URL。
 
 ## 被依赖
 

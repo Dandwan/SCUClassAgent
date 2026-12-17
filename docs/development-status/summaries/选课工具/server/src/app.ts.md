@@ -5,7 +5,7 @@
 Fastify 应用装配（任务 012 s10 完成，任务 011 s2 注册启动状态路由）：
 
 - `createBaseApp()`：最小实例（cookie 插件、统一错误处理、`GET /api/health`），保留给既有测试与极简场景。
-- `createApp(options)`：完整装配 cookie 签名、`@fastify/multipart`、原始字节 Content-Type 兜底、CORS、统一错误处理与全部 `/api` 路由（proxy/schedule/courses/plans/intro/ai/ratings/debugSelect/grab/settings）。
+- `createApp(options)`：完整装配 cookie 签名、`@fastify/multipart`、原始字节 Content-Type 兜底、CORS、统一错误处理与全部 `/api` 路由（proxy/schedule/courses/plans/intro/ai/ratings/debugSelect/grab/settings，以及任务 013 s1 新增的 credentials/storage）；新路由均在静态资源与透明代理兜底之前注册，优先级不变。
 - `GET /api/health` 返回 `{ status: "ok" }`。
 - 启动状态：`GET /api/intro/status` 由 `introRoutes` 提供，按 client 在进程内存记录是否首次，返回 `{show:boolean}`；不写磁盘、不含敏感信息。
 - 静态前端：`@fastify/static` 以 `serve:false` 仅提供 `reply.sendFile`，显式注册 `/assets/*`（长缓存、路径穿越校验）、`/favicon.svg`、`/icons.svg`（短缓存）与 SPA 白名单 `/`、`/login`、`/courses`、`/schedule`、`/plans`、`/ratings`、`/settings` 返回 `index.html`（`no-cache`）。
@@ -25,6 +25,8 @@ Fastify 应用装配（任务 012 s10 完成，任务 011 s2 注册启动状态�
 - `选课工具/server/src/routers/*.ts` — 全部业务路由与 `ensureSessionId`
 - `选课工具/server/src/routers/intro.ts` — 启动状态路由
 - `选课工具/server/src/routers/settings.ts` — 网络设置路由
+- `选课工具/server/src/routers/credentials.ts` — 本地凭据路由（仅回环）
+- `选课工具/server/src/routers/storage.ts` — 本地数据管理路由（打开/清空，仅回环）
 
 ### 被依赖
 

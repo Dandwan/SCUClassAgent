@@ -75,6 +75,7 @@
 .nav { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .nav::-webkit-scrollbar { display: none; }
 .nav-item {
+  display: inline-flex; align-items: center; justify-content: center;
   flex: none; height: 36px; padding: 0 14px;
   border-radius: 999px;
   font-size: 13.5px; color: var(--ink-2);

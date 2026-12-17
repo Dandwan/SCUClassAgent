@@ -69,6 +69,16 @@ instruction = """
 [[stages]]
 id = "s3"
 title = "恒定课表空 JSON 修复、顶栏胶囊与概览课表"
+parallel_group = "group-a"
+scope = [
+  "选课工具/frontend/src/api/client.ts",
+  "选课工具/frontend/src/styles/layout.css",
+  "选课工具/frontend/src/pages/DashboardPage.tsx",
+  "docs/development-status/knowledge/规范.md",
+  "docs/development-status/summaries/选课工具/frontend/src/api/client.ts.md",
+  "docs/development-status/summaries/选课工具/frontend/src/styles/layout.css.md",
+  "docs/development-status/summaries/选课工具/frontend/src/pages/DashboardPage.tsx.md",
+]
 instruction = """
 先读提案 §1、§2、§3（恒定课表、顶栏、概览）、§4、§6、§8，以及 `frontend/src/api/client.ts` 的 `request`、`frontend/src/hooks/usePlans.ts`、`frontend/src/pages/PlansPage.tsx` 的恒定课表逻辑、`frontend/src/styles/layout.css`、`frontend/src/pages/DashboardPage.tsx`、`frontend/src/components/ScheduleGrid.tsx`。
 
@@ -78,7 +88,7 @@ instruction = """
 2. `frontend/src/styles/layout.css`：`.nav-item` 增加 `display: inline-flex; align-items: center; justify-content: center;`，保证 36px 胶囊高度与文字垂直居中；检查移动端断点 `.nav-item` 样式仍一致。
 3. `frontend/src/pages/DashboardPage.tsx`：概览的 `ScheduleGrid` 去掉 `compact`，展示 12 节完整网格；确认卡片内滚动与既有布局不被破坏。不修改 `ScheduleGrid` 的 `compact` 能力与其他调用方。
 4. 验证：`cd frontend && npm run build && npm run lint`；手工或 mock 验证恒定课表建立不再报空 body 错误、顶栏居中、概览不折叠。
-5. 更新相关摘要与 `knowledge/规范.md`/`knowledge/模块设计.md` 中请求封装、恒定课表与概览展示约定。
+5. 更新相关摘要与 `knowledge/规范.md` 中请求封装、恒定课表与概览展示约定；本阶段只允许改 scope 列出的文件，不得写入其它 knowledge 文件（由 s6 统一补齐）。
 
 边界：不改服务端恒定课表逻辑；不做其他 UI 重设计；不引入新依赖。
 """
@@ -98,6 +108,22 @@ instruction = """
 [[stages]]
 id = "s4"
 title = "可选课程位置筛选与选中概率修正"
+parallel_group = "group-a"
+scope = [
+  "选课工具/frontend/src/pages/CoursesPage.tsx",
+  "选课工具/frontend/src/components/FilterBar.tsx",
+  "选课工具/frontend/src/components/SlotPicker.tsx",
+  "选课工具/frontend/src/styles/pages.css",
+  "选课工具/server/src/routers/courses.ts",
+  "选课工具/server/tests/routers.courses.test.ts",
+  "docs/development-status/knowledge/背景.md",
+  "docs/development-status/summaries/选课工具/frontend/src/pages/CoursesPage.tsx.md",
+  "docs/development-status/summaries/选课工具/frontend/src/components/FilterBar.tsx.md",
+  "docs/development-status/summaries/选课工具/frontend/src/components/SlotPicker.tsx.md",
+  "docs/development-status/summaries/选课工具/frontend/src/styles/pages.css.md",
+  "docs/development-status/summaries/选课工具/server/src/routers/courses.ts.md",
+  "docs/development-status/summaries/选课工具/server/tests/routers.courses.test.ts.md",
+]
 instruction = """
 先读提案 §1、§2、§3（位置筛选、选中概率、刷新人数）、§4、§5、§6、§8，以及 `frontend/src/pages/CoursesPage.tsx`、`frontend/src/components/FilterBar.tsx`、`frontend/src/components/ScheduleGrid.tsx`、`frontend/src/styles/pages.css`、`frontend/src/api/client.ts`、`server/src/routers/courses.ts`（`selectionProbability`）、`server/src/scraper/courses.ts`（`fetchCourseEnrollment`）、旧脚本 `/home/dandwan/Localsend/选课/计算选课概率/t.py` 与 `自动课余量填写/t.py`、`server/tests/routers.courses.test.ts`。
 
@@ -111,7 +137,7 @@ instruction = """
 6. 「刷新人数」成功后：用 `viewXkCount` 返回的实时 `enrolled` 更新 `fullState`、当前列表、`queryClient.setQueryData(['fullCachedCourses', mode], ...)`，并调用既有 `PATCH /api/courses/cache/enrollments` 持久化；概率立即重算，刷新页面后保留；单门失败不影响其他课程。
 7. 测试：在 `server/tests/routers.courses.test.ts` 增加概率用例（正常 enrolled、enrolled=0 返回 100%、容量 0、直选、余量大于已选 clamp 到 1）。前端以 build/lint 与手工冒烟为准。
 8. 验证：`cd server && npm test && npm run typecheck`；`cd frontend && npm run build && npm run lint`；手工验证弹窗点击/拖动、已选课程标注、筛选结果全部落在格子内、概率随刷新变化。
-9. 更新相关摘要与 `knowledge/模块设计.md`/`knowledge/规范.md`/`knowledge/背景.md` 的位置筛选与概率口径。
+9. 更新相关摘要与 `knowledge/背景.md` 的位置筛选与概率口径；本阶段只允许改 scope 列出的文件，不得写入其它 knowledge 文件（由 s6 统一补齐）。
 
 边界：不改 Agent 工具（由 s5 处理）；不改恒定课表与真实选课流程；位置筛选只在客户端过滤，不新增教务请求。完成后运行上述检查。
 """
@@ -131,6 +157,20 @@ instruction = """
 [[stages]]
 id = "s5"
 title = "Agent search_courses 课程位置筛选"
+parallel_group = "group-a"
+scope = [
+  "选课工具/server/src/models/schemas.ts",
+  "选课工具/server/src/plans/tools.ts",
+  "选课工具/server/src/ai/agent.ts",
+  "选课工具/server/tests/plans.tools.test.ts",
+  "选课工具/server/tests/ai.agent.test.ts",
+  "docs/development-status/knowledge/模块设计.md",
+  "docs/development-status/summaries/选课工具/server/src/models/schemas.ts.md",
+  "docs/development-status/summaries/选课工具/server/src/plans/tools.ts.md",
+  "docs/development-status/summaries/选课工具/server/src/ai/agent.ts.md",
+  "docs/development-status/summaries/选课工具/server/tests/plans.tools.test.ts.md",
+  "docs/development-status/summaries/选课工具/server/tests/ai.agent.test.ts.md",
+]
 instruction = """
 先读提案 §1、§2、§3（Agent）、§4、§6、§8，以及 `server/src/models/schemas.ts` 的 `courseQuerySchema`、`server/src/plans/tools.ts` 的 `matchesQuery`/`searchCourses`、`server/src/ai/agent.ts` 的 `search_courses` 工具定义与白名单、`server/tests/plans.tools.test.ts`、`server/tests/ai.agent.test.ts`。
 
@@ -141,7 +181,7 @@ instruction = """
 3. `search_courses` 工具参数增加 `slots`，描述明确「课程所有上课时间都必须落在这些格子内（完全落在，不能超出）」；工具名、白名单自检与既有参数保持不变。
 4. 测试：`plans.tools.test.ts` 增加完全落在格内、跨越格外、多段课程、空 slots 不过滤、与 weekdays/period 叠加的用例；`ai.agent.test.ts` 验证 `search_courses` 接受 slots 并正确过滤，白名单仍无 select/grab。
 5. 验证：`cd server && npm test && npm run typecheck`。
-6. 更新相关摘要与 `knowledge/模块设计.md`/`knowledge/规范.md` 的 AI 工具说明。
+6. 更新相关摘要与 `knowledge/模块设计.md` 的 AI 工具说明；本阶段只允许改 scope 列出的文件，不得写入其它 knowledge 文件（由 s6 统一补齐）。
 
 边界：不新增工具；不改变前端；不访问真实教务（测试 mock）。完成后运行上述检查。
 """

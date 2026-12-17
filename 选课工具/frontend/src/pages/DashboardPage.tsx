@@ -210,7 +210,7 @@ export default function DashboardPage() {
           ) : scheduleCourses.length === 0 ? (
             <div className="empty-state">暂无课表数据</div>
           ) : (
-            <ScheduleGrid courses={scheduleCourses} compact onCourseClick={openDetail} />
+            <ScheduleGrid courses={scheduleCourses} onCourseClick={openDetail} />
           )}
         </section>
 
