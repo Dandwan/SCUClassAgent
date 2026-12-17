@@ -1,0 +1,119 @@
+# 实现路线的阶段与门禁。由规划 agent 填写，编排器校验后注册。
+
+task = "016-自动推断学期与选中概率加一"
+
+[[stages]]
+id = "s1"
+title = "自动推断学期、缓存持久化与后端概率加一"
+parallel_group = "group-a"
+scope = [
+  "选课工具/server/src/cache/cacheManager.ts",
+  "选课工具/server/src/scraper/courses.ts",
+  "选课工具/server/src/routers/courses.ts",
+  "选课工具/server/src/plans/analysis.ts",
+  "选课工具/server/tests/cache.courseCache.test.ts",
+  "选课工具/server/tests/scraper.courses.test.ts",
+  "选课工具/server/tests/routers.courses.test.ts",
+  "选课工具/server/tests/plans.analysis.test.ts",
+  "选课工具/server/tests/plans.series.test.ts",
+  "docs/development-status/summaries/选课工具/server/src/cache/cacheManager.ts.md",
+  "docs/development-status/summaries/选课工具/server/src/scraper/courses.ts.md",
+  "docs/development-status/summaries/选课工具/server/src/routers/courses.ts.md",
+  "docs/development-status/summaries/选课工具/server/src/plans/analysis.ts.md",
+  "docs/development-status/summaries/选课工具/server/tests/cache.courseCache.test.ts.md",
+  "docs/development-status/summaries/选课工具/server/tests/scraper.courses.test.ts.md",
+  "docs/development-status/summaries/选课工具/server/tests/routers.courses.test.ts.md",
+  "docs/development-status/summaries/选课工具/server/tests/plans.analysis.test.ts.md",
+  "docs/development-status/summaries/选课工具/server/tests/plans.series.test.ts.md",
+]
+instruction = """
+先读提案 §1、§2、§3（P0 后端）、§4、§5、§6、§8，以及 `server/src/cache/cacheManager.ts`、`server/src/scraper/courses.ts` 的 `parseResponseItems`/`getCachedPlanCode`/`fetchAvailableCourses`、`server/src/routers/courses.ts` 的 `refresh-enrollments` 与 `selectionProbability`、`server/src/plans/analysis.ts` 的 `selectionProbability`、`server/src/plans/courseResolver.ts`、相关测试。
+
+已确认事实：该课属于 `2026-2027-2-1`；`viewXkCount/<plan>/888007010A34/11` 在 `2026-2027-1-1` 返回 0，在 `2026-2027-2-1` 返回 63。官方页面「50/63」= 余量 50 / 已选 63。默认 `PLAN_CODE=2026-2027-1-1` 已过时，禁止把默认值改成写死的第二学期。
+
+目标：
+1. `cacheManager.ts`：`CourseCacheEntry` 增加可选 `planCode`；`set(mode, courses, planCode?)` 写入；新增 `getPlanCode(mode)`（校验 version 与 TTL，缺失返回 null，不删旧缓存）。
+2. `scraper/courses.ts`：导出 `setCachedPlanCode`；`fetchAvailableCourses` 命中缓存时用 `cache.getPlanCode(mode)` 恢复内存值；抓取成功后保存 `planCode`。新增 `ensureCachedPlanCode(client, cache, options)`：内存 → 各模式缓存 → 调一次 `fetchAvailableCourses(free)` 推断；模块级 Promise 单飞；失败回退 `settings.planCode` 且不抛错。
+3. `routers/courses.ts`：刷新人数循环前 `await ensureCachedPlanCode(...)`；`selectionProbability` 与 `analysis.ts` 统一为：`capacity<=0 → 0`；直选 `remaining>0 ? 1 : 0`；`enrolled>0 ? enrolled : max(0, capacity-remaining)`；返回 `clamp(remaining/(enrolled+1), 0, 1)`。禁止 NaN/Inf。
+4. 测试：缓存 planCode 往返与旧文件兼容；命中缓存恢复 planCode；缺失时只抓一次并单飞；刷新人数断言传给 `fetchCourseEnrollment` 的 planCode 为推断值；概率 `1/49+1`、`50/51`、enrolled=0 等用例；更新因口径变化的既有期望。
+5. 更新本阶段修改文件的摘要。不要改 `knowledge/`（由 s3 统一更新）。
+
+边界：只改 scope 内文件；不改教务 URL/参数/解析字段；不改评价、AI、抢课；不构建安装包。完成后运行 `cd 选课工具/server && npm test && npm run typecheck`。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s2"
+title = "前端选中概率加一"
+parallel_group = "group-a"
+scope = [
+  "选课工具/frontend/src/pages/CoursesPage.tsx",
+  "docs/development-status/summaries/选课工具/frontend/src/pages/CoursesPage.tsx.md",
+]
+instruction = """
+先读提案 §3（P0 前端）、§4、§6、§8，以及 `frontend/src/pages/CoursesPage.tsx` 的 `calcProbability` 与「刷新人数」流程。
+
+目标：把 `calcProbability` 改为与后端一致：`capacity<=0 → 0`；直选 `remaining>0 ? 1 : 0`；`enrolled>0 ? enrolled : max(0, capacity-remaining)`；返回 `clamp(remaining/(enrolled+1), 0, 1)`。不改 UI 结构、筛选项与刷新流程；不改其它文件。
+
+更新 `CoursesPage.tsx` 摘要；不要改 `knowledge/`（由 s3 统一更新）。完成后运行 `cd 选课工具/frontend && npm run build && npm run lint`。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+[[stages]]
+id = "s3"
+title = "全量验证、知识库收口与提交"
+scope = [
+  "docs/development-status/knowledge/规范.md",
+  "docs/development-status/knowledge/架构.md",
+  "docs/development-status/knowledge/模块设计.md",
+]
+instruction = """
+先读提案 §1、§2、§3（P1 文档）、§4、§5、§6、§8、§9，以及 s1/s2 的 `git diff`。
+
+目标：
+1. 全量验证：`cd 选课工具/server && npm test && npm run typecheck`；`cd 选课工具/frontend && npm run build && npm run lint`。任何失败先修复或报告。
+2. 真实冒烟（只读）：用本机登录会话确认 `viewXkCount(2026-2027-2-1)=63`、错误学期=0；不做真实选课。可选：以独立端口启动当前源码，观察启动日志与课程接口；不要干扰 8000/8001/8004 服务。
+3. 更新 `knowledge/规范.md`：学期自动推断规则（课程列表 `zxjxjhh` 为唯一权威来源，缓存持久化 `planCode`，缺失时单飞抓一次列表，`settings.planCode` 仅兜底）与概率公式 `remaining/(enrolled+1)`；必要时更新架构/模块设计。
+4. 不构建安装包（用户要求先不构建），在报告中记录为遗留。
+5. 提交前 `git status` 核对，排除构建产物；实际提交由 `sub_repo` 门禁执行。
+
+边界：本阶段不改业务逻辑；若验证发现问题回到对应 stage 修复。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+  [[stages.gates]]
+  id = "sub_repo"
+  preset = "sub_repo"
