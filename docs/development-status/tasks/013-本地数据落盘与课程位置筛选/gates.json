@@ -96,7 +96,7 @@
       "title": "收尾"
     },
     "S1": {
-      "at": 1797478766.9709892,
+      "at": 1797479226.254274,
       "results": [
         {
           "answer": "是",
@@ -111,7 +111,7 @@
       "title": "审查材料加载"
     },
     "S2": {
-      "at": 1797478800.6710038,
+      "at": 1797479253.4961858,
       "results": [
         {
           "answer": "是",
@@ -123,7 +123,7 @@
           "type": "choice"
         },
         {
-          "answer": "否",
+          "answer": "是",
           "auto": false,
           "explain": "",
           "id": "gates_ok",
@@ -417,6 +417,48 @@
         }
       ],
       "title": "全量验证、文档收尾与提交"
+    },
+    "s7": {
+      "at": 1797479176.006102,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "g3",
+          "passed": true,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        },
+        {
+          "answer": ".",
+          "auto": false,
+          "explain": ".: SHA 40c4e116f431e80e0e5619cbe60469082f9568b2，文件数 5",
+          "id": "g4",
+          "passed": true,
+          "question": "在哪个子仓库提交？",
+          "type": "text"
+        }
+      ],
+      "title": "补充复核：并行 scope 留档与文档一致性"
     }
   }
 }
