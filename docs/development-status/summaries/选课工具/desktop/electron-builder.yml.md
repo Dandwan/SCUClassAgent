@@ -9,6 +9,7 @@ electron-builder 打包配置（任务 012 s10）：
 - Windows：NSIS（x64，可选安装目录、桌面快捷方式），图标 `assets/icon.ico`。
 - macOS：dmg + zip（x64/arm64），图标 `assets/icon.icns`，分类 `public.app-category.education`。
 - Linux：AppImage + deb（x64），图标 `assets/icons`，分类 Education，维护者与中文简介。
+- 任务 014：显式声明 `electronVersion: 45.7.0`，与 `package.json` 中范围版本 `^45.7.0` 对应（electron-builder 要求精确版本）；构建产物输出到 `desktop/release/`，属构建产物，不进入版本库。Windows 产物需在 Windows 原生构建。
 
 ## 关系
 

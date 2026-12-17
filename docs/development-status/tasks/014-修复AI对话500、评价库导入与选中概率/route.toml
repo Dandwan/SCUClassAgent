@@ -156,3 +156,43 @@ instruction = """
   [[stages.gates]]
   id = "sub_repo"
   preset = "sub_repo"
+
+[[stages]]
+id = "s5"
+title = "补齐构建配置与计划序列测试摘要（审查补充）"
+scope = [
+  "docs/development-status/summaries/选课工具/desktop/electron-builder.yml.md",
+  "docs/development-status/summaries/选课工具/desktop/package.json.md",
+  "docs/development-status/summaries/选课工具/server/tests/plans.series.test.ts.md",
+  "选课工具/desktop/electron-builder.yml",
+  "选课工具/desktop/package.json",
+  "选课工具/server/tests/plans.series.test.ts",
+]
+instruction = """
+审查补充：实现阶段有 3 个文件缺少摘要，导致审查材料列为「应更新而未更新」。本阶段只补摘要，不改任何源码行为。
+
+1. 通过 `omd summary dump --sub 选课工具` 与读取对应文件，为以下文件创建/更新摘要：
+   - `选课工具/desktop/electron-builder.yml`：说明 `electronVersion: 45.7.0` 固定 electron-builder 版本、Linux/Windows/macOS 目标与产物名；构建产物在 `desktop/release`，不入库。
+   - `选课工具/desktop/package.json`：说明 `homepage` 用于打包元数据，`package` 脚本先 `prepare:package` 再 `electron-builder`；workspace 根 `npm run dist` 触发 server/frontend/desktop 构建与打包。
+   - `选课工具/server/tests/plans.series.test.ts`：说明该测试依赖 `plans/analysis.ts` 的选中概率；任务 014 统一口径后，为保持 `capacity=2, remaining=1 → p=0.5` 的原意，fixture 显式补 `enrolled=2`，不是产品代码行为变化。
+2. 摘要经 `omd edit begin/commit` 写入，并执行 `omd summary check --sub 选课工具` 自检。
+3. 不修改源码、不修改 knowledge/、不重新构建。
+
+边界：只允许改 scope 列出的文件；不改原有阶段。完成后汇报补写的摘要路径与自检结果。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+  [[stages.gates]]
+  id = "sub_repo"
+  preset = "sub_repo"
