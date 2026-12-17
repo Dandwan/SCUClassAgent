@@ -52,9 +52,19 @@ import { computeMetrics } from "./metrics.js";
 import { findConflicts, optimize } from "./optimizer.js";
 import {
   fetchAvailableCourses as defaultFetchAvailableCourses,
+  refreshEnrollments as defaultRefreshEnrollments,
+  type EnrollmentTarget,
   type FetchAvailableCoursesOptions,
+  type RefreshEnrollmentsOptions,
+  type RefreshEnrollmentsResult,
   type ScraperClient,
 } from "../scraper/courses.js";
+import {
+  courseCache as defaultCourseCache,
+  type CourseCache,
+  type EnrollmentPatch,
+} from "../cache/cacheManager.js";
+import { settings } from "../config.js";
 import {
   type PlanSource,
   type PlanStore,
@@ -129,11 +139,22 @@ export type FetchAvailableCoursesFn = (
   options?: FetchAvailableCoursesOptions,
 ) => Promise<CourseInfo[]>;
 
+/** 并发刷新已选人数的实现；默认走 `scraper/courses.ts` 的 `refreshEnrollments`。 */
+export type RefreshEnrollmentsFn = (
+  client: unknown,
+  courses: EnrollmentTarget[],
+  options?: RefreshEnrollmentsOptions,
+) => Promise<RefreshEnrollmentsResult>;
+
 export interface PlanToolsDeps {
   store: PlanStore;
   resolvePlanItem?: ResolvePlanItemFn;
   scheduleItems?: ScheduleItemsFn;
   fetchAvailableCourses?: FetchAvailableCoursesFn;
+  /** 课程缓存；默认进程级 `courseCache`。 */
+  courseCache?: CourseCache;
+  /** 人数刷新实现；默认 scraper 的并发刷新。 */
+  refreshEnrollments?: RefreshEnrollmentsFn;
   /** 恒定课表生命周期管理器；默认用 store + scheduleItems 创建。 */
   constantManager?: ConstantManager;
   logger?: { warn(message: string): void };
@@ -283,6 +304,8 @@ export class PlanTools {
   private readonly resolver: ResolvePlanItemFn;
   private readonly loadSchedule: ScheduleItemsFn;
   private readonly listCourses: FetchAvailableCoursesFn;
+  private readonly cache: CourseCache;
+  private readonly refreshEnrollmentData: RefreshEnrollmentsFn;
   private readonly constants: ConstantManager;
 
   constructor(deps: PlanToolsDeps) {
@@ -302,6 +325,15 @@ export class PlanTools {
       deps.fetchAvailableCourses ??
       ((client, options) =>
         defaultFetchAvailableCourses(client as ScraperClient, options));
+    this.cache = deps.courseCache ?? defaultCourseCache;
+    this.refreshEnrollmentData =
+      deps.refreshEnrollments ??
+      ((client, courses, options) =>
+        defaultRefreshEnrollments(
+          client as ScraperClient,
+          courses,
+          options,
+        ));
     this.constants =
       deps.constantManager ??
       new ConstantManager({ store: deps.store, scheduleItems: this.loadSchedule });
@@ -374,6 +406,134 @@ export class PlanTools {
     });
     const window = filtered.slice(query.offset, query.offset + query.limit);
     return window.map((course) => compactCourse(course));
+  }
+
+  // ── 人数刷新与课程同步（任务 018）─────────────────────────
+
+  /**
+   * 读取某模式的已选人数新鲜度。
+   *
+   * `stale=true` 表示人数记录缺失、未知或早于 `settings.enrollmentStaleSeconds`
+   * （默认 12 小时）；调用方应先刷新再下结论。
+   */
+  async enrollmentFreshness(mode = "free"): Promise<{
+    enrollments_updated_at: number | null;
+    stale: boolean;
+  }> {
+    const updatedAt = await this.cache.getEnrollmentsUpdatedAt(mode);
+    const stale = await this.cache.isEnrollmentStale(
+      mode,
+      settings.enrollmentStaleSeconds,
+    );
+    return { enrollments_updated_at: updatedAt, stale };
+  }
+
+  /** 对给定课程并发刷新人数并写回缓存，返回裁剪摘要。 */
+  private async refreshTargets(
+    client: unknown,
+    mode: string,
+    targets: CourseInfo[],
+  ): Promise<Record<string, unknown>> {
+    if (targets.length === 0) {
+      const freshness = await this.enrollmentFreshness(mode);
+      return {
+        mode,
+        updated: 0,
+        failed: 0,
+        total: 0,
+        updated_at: freshness.enrollments_updated_at,
+        stale: freshness.stale,
+      };
+    }
+    const result = await this.refreshEnrollmentData(
+      client,
+      targets,
+      { concurrency: settings.enrollmentRefreshConcurrency },
+    );
+    if (result.updated > 0) {
+      const patches: EnrollmentPatch[] = targets.map((course) => ({
+        course_code: course.course_code,
+        seq_code: course.seq_code,
+        enrolled: course.enrolled,
+      }));
+      await this.cache.updateEnrollments(patches);
+    }
+    const freshness = await this.enrollmentFreshness(mode);
+    return {
+      mode,
+      updated: result.updated,
+      failed: result.failed,
+      total: targets.length,
+      updated_at: freshness.enrollments_updated_at,
+      stale: freshness.stale,
+    };
+  }
+
+  /**
+   * 刷新已选人数（只读教务 `viewXkCount`，写回本地课程缓存）。
+   *
+   * `courseCodes` 为空时刷新该模式全部缓存课程；传入时只刷新匹配的课程
+   * （支持 `课程号` 或 `课程号/课序号`）。返回裁剪摘要，不返回课程明细。
+   */
+  async refreshEnrollments(
+    client: unknown,
+    mode = "free",
+    courseCodes: readonly string[] | null = null,
+  ): Promise<Record<string, unknown>> {
+    const cached = await this.cache.get(mode);
+    if (cached === null) {
+      const freshness = await this.enrollmentFreshness(mode);
+      return {
+        mode,
+        updated: 0,
+        failed: 0,
+        total: 0,
+        updated_at: freshness.enrollments_updated_at,
+        stale: freshness.stale,
+        message: "本地缓存中没有该模式的课程，请先调用 sync_courses 同步课程列表",
+      };
+    }
+    let targets = cached;
+    if (courseCodes !== null && courseCodes.length > 0) {
+      const wanted = new Set(
+        courseCodes.map((code) => code.trim()).filter(Boolean),
+      );
+      targets = cached.filter(
+        (course) =>
+          wanted.has(course.course_code) ||
+          wanted.has(`${course.course_code}/${course.seq_code}`),
+      );
+    }
+    return this.refreshTargets(client, mode, targets);
+  }
+
+  /**
+   * 同步某模式的课程列表（只读课程列表接口），按需刷新全部已选人数。
+   *
+   * 结果只含计数与新鲜度摘要，不回传课程列表（避免把整张目录塞入上下文）。
+   */
+  async syncCourses(
+    client: unknown,
+    mode = "free",
+    refresh = true,
+  ): Promise<Record<string, unknown>> {
+    const courses = await this.listCourses(client, {
+      mode,
+      refreshEnrollments: false,
+    });
+    if (refresh) {
+      const summary = await this.refreshTargets(client, mode, courses);
+      return { ...summary, total: courses.length };
+    }
+    const freshness = await this.enrollmentFreshness(mode);
+    return {
+      mode,
+      updated: 0,
+      failed: 0,
+      total: courses.length,
+      updated_at: freshness.enrollments_updated_at,
+      stale: freshness.stale,
+    };
   }
 
   /** 只读评估把 `item` 加入计划的影响，不写存储。 */

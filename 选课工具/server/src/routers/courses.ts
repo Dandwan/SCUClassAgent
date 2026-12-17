@@ -1,8 +1,9 @@
 /**
  * 课程 API 路由（对齐原 Python `routers/courses.py`）。
  *
- * - `GET /courses` — 课程列表（筛选、概率排序、分页、实时余量）。
- * - `POST /courses/refresh-enrollments` — 顺序查询实时已选人数。
+ * - `GET /courses` — 课程列表（筛选、概率排序、分页、实时余量）；全量/强制
+ *   抓取（网络请求）后默认并发刷新全部人数并写缓存（任务 018）。
+ * - `POST /courses/refresh-enrollments` — 并发查询实时已选人数，返回统计。
  * - `GET /courses/filters` — 院系/类别/校区筛选选项。
  * - `GET /courses/majors` — 从限制文本提取专业名称。
  * - `GET/DELETE /courses/cache` — 磁盘缓存状态/清理。
@@ -42,8 +43,9 @@ import {
   ensureCachedPlanCode,
   extractMajorsFromCourses,
   fetchAvailableCourses,
-  fetchCourseEnrollment,
+  refreshEnrollments,
   type CourseScraperFilters,
+  type EnrollmentTarget,
   type ScraperClient,
 } from "../scraper/courses.js";
 import { fetchUserSchedule } from "../scraper/schedule.js";
@@ -669,35 +671,49 @@ export const courseRoutes: FastifyPluginAsync<CourseRoutesOptions> = async (
 
     // 刷新人数前确保使用当前学期；缺失时单飞抓一次课程列表推断。
     const planCode = await ensureCachedPlanCode(client, cache, { baseUrl });
-    const updates: EnrollmentUpdate[] = [];
+    const targets: EnrollmentTarget[] = body.courses.map((course) => ({
+      course_code: course.course_code,
+      seq_code: course.seq_code,
+    }));
 
-    for (const course of body.courses) {
-      // 只能用响应流判断客户端是否断开：POST 请求体读完后 `request.raw`
-      // 的状态不再代表连接，误判会让循环在第一门课前直接退出。
-      if (reply.raw.destroyed) {
-        break;
-      }
-      const enrolled = await fetchCourseEnrollment(
-        client,
-        planCode,
-        course.course_code,
-        course.seq_code,
-        { baseUrl },
-      );
-      if (enrolled !== null) {
+    // 只能用响应流判断客户端是否断开：POST 请求体读完后 `request.raw`
+    // 的状态不再代表连接，误判会让循环在第一门课前直接退出。
+    const result = await refreshEnrollments(client, targets, {
+      concurrency: settings.enrollmentRefreshConcurrency,
+      planCode,
+      baseUrl,
+      shouldStop: () => reply.raw.destroyed,
+    });
+
+    const updates: EnrollmentUpdate[] = [];
+    for (const target of targets) {
+      if (typeof target.enrolled === "number") {
         updates.push({
-          course_code: course.course_code,
-          seq_code: course.seq_code,
-          enrolled,
+          course_code: target.course_code,
+          seq_code: target.seq_code,
+          enrolled: target.enrolled,
         });
       }
     }
 
     request.log.info(
-      { requested: body.courses.length, updated: updates.length, planCode },
+      {
+        requested: body.courses.length,
+        updated: result.updated,
+        failed: result.failed,
+        planCode,
+      },
       "refresh enrollments done",
     );
-    return { success: true, data: { updates } };
+    return {
+      success: true,
+      data: {
+        updates,
+        updated: result.updated,
+        failed: result.failed,
+        updated_at: Date.now(),
+      },
+    };
   });
 
   app.get("/courses/filters", async (request, reply) => {
@@ -736,6 +752,8 @@ export const courseRoutes: FastifyPluginAsync<CourseRoutesOptions> = async (
           forceRefresh: false,
           cache,
           baseUrl,
+          // 仅为提取专业，避免触发全量刷新人数。
+          refreshEnrollments: false,
         });
         allCourses.push(...courses);
       }
@@ -835,6 +853,8 @@ export const courseRoutes: FastifyPluginAsync<CourseRoutesOptions> = async (
         const courses = await fetchAvailableCourses(client, {
           cache,
           baseUrl,
+          // 单门详情只读缓存/抓取列表，不触发全量刷新人数。
+          refreshEnrollments: false,
         });
         const course = courses.find(
           (item) => item.course_code === request.params.course_code,

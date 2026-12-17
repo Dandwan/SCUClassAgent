@@ -41,6 +41,10 @@ export interface Settings {
   scraperInterval: number;
   sessionIdleMinutes: number;
   cacheTtl: number;
+  /** 全量/批量刷新已选人数时的并发上限（1–16，默认 8）。 */
+  enrollmentRefreshConcurrency: number;
+  /** 人数记录超过该秒数视为过期并需要重新刷新（默认 12 小时）。 */
+  enrollmentStaleSeconds: number;
   sessionSecret: string;
   debug: boolean;
   // ── 模拟课表（计划）──────────────────────────────────────
@@ -168,6 +172,11 @@ function envFloat(env: EnvRecord, name: string, fallback: number): number {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+/** 把整数限制在 `[min, max]` 区间内。 */
+function clampInt(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
 /** 读取 JSON 格式环境变量；缺失或非法时回退默认值（与 Python `_json_env` 一致）。 */
 function jsonEnv<T>(env: EnvRecord, name: string, fallback: T): T {
   const raw = env[name];
@@ -241,6 +250,12 @@ export function loadSettings(env: EnvRecord = process.env): Settings {
     scraperInterval: envFloat(env, "SCRAPER_INTERVAL", 0.5),
     sessionIdleMinutes: envInt(env, "SESSION_IDLE_MINUTES", 30),
     cacheTtl: envInt(env, "CACHE_TTL", 300),
+    enrollmentRefreshConcurrency: clampInt(
+      envInt(env, "ENROLLMENT_REFRESH_CONCURRENCY", 8),
+      1,
+      16,
+    ),
+    enrollmentStaleSeconds: envInt(env, "ENROLLMENT_STALE_SECONDS", 43200),
     sessionSecret: envString(env, "SESSION_SECRET", randomBytes(32).toString("hex")),
     debug: (env.DEBUG ?? "").toLowerCase() === "true",
 

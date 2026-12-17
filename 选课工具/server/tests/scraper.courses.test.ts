@@ -22,8 +22,10 @@ import {
   parsePlanCourse,
   parseRestriction,
   parseTeachingTime,
+  refreshEnrollments,
   resetCourseScraperState,
   setCachedPlanCode,
+  type EnrollmentTarget,
   type ScraperClient,
 } from "../src/scraper/courses.js";
 import { settings } from "../src/config.js";
@@ -325,6 +327,7 @@ describe("fetchAvailableCourses", () => {
       mode: "free",
       cache,
       baseUrl: "http://zhjw.scu.edu.cn",
+      refreshEnrollments: false,
     });
 
     expect(counter.calls).toBe(1);
@@ -337,6 +340,7 @@ describe("fetchAvailableCourses", () => {
       mode: "free",
       cache,
       baseUrl: "http://zhjw.scu.edu.cn",
+      refreshEnrollments: false,
     });
     expect(counter.calls).toBe(1);
     expect(again).toHaveLength(2);
@@ -347,6 +351,7 @@ describe("fetchAvailableCourses", () => {
       forceRefresh: true,
       cache,
       baseUrl: "http://zhjw.scu.edu.cn",
+      refreshEnrollments: false,
     });
     expect(counter.calls).toBe(2);
   });
@@ -363,6 +368,7 @@ describe("fetchAvailableCourses", () => {
       mode: "free",
       cache,
       baseUrl: "http://zhjw.scu.edu.cn",
+      refreshEnrollments: false,
     });
     expect(getCachedPlanCode()).toBe("2026-2027-2-1");
     expect(await cache.getPlanCode("free")).toBe("2026-2027-2-1");
@@ -373,6 +379,7 @@ describe("fetchAvailableCourses", () => {
       mode: "free",
       cache,
       baseUrl: "http://zhjw.scu.edu.cn",
+      refreshEnrollments: false,
     });
     expect(restored).toHaveLength(2);
     expect(counter.calls).toBe(1);
@@ -583,6 +590,141 @@ describe("选课结果解析", () => {
     );
     expect(result.success).toBe(false);
     expect(result.message).toContain("系统繁忙");
+  });
+});
+
+describe("任务 018 并发人数刷新与全量触发", () => {
+  it("refreshEnrollments 遵守并发上限并跳过失败项", async () => {
+    let active = 0;
+    let maxActive = 0;
+    const progress: number[] = [];
+    const client = makeClient(async (url) => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      active -= 1;
+      if (url.includes("/C3/")) {
+        return textResponse("not-a-number");
+      }
+      return textResponse("7");
+    });
+
+    const targets: EnrollmentTarget[] = Array.from(
+      { length: 6 },
+      (_unused, index) => ({
+        course_code: `C${index + 1}`,
+        seq_code: "01",
+      }),
+    );
+
+    const result = await refreshEnrollments(client, targets, {
+      concurrency: 2,
+      planCode: "plan-1",
+      baseUrl: "http://zhjw.scu.edu.cn",
+      onProgress: (done) => progress.push(done),
+    });
+
+    expect(maxActive).toBeLessThanOrEqual(2);
+    expect(result).toEqual({ updated: 5, failed: 1 });
+    expect(progress).toHaveLength(6);
+    expect(targets[0]!.enrolled).toBe(7);
+    expect(targets[2]!.enrolled).toBeUndefined();
+  });
+
+  it("全量网络抓取后并发刷新人数并写入新鲜度", async () => {
+    const fixture = await loadFixture("courses-free.json");
+    const enrollmentUrls: string[] = [];
+    const client = makeClient(async (url) => {
+      if (url.includes("/viewXkCount/")) {
+        enrollmentUrls.push(url);
+        return textResponse("9");
+      }
+      return jsonResponse(fixture);
+    });
+
+    const courses = await fetchAvailableCourses(client, {
+      mode: "free",
+      cache,
+      baseUrl: "http://zhjw.scu.edu.cn",
+    });
+
+    expect(courses).toHaveLength(2);
+    expect(courses.every((item) => item.enrolled === 9)).toBe(true);
+    expect(enrollmentUrls).toHaveLength(2);
+
+    const cached = await cache.get("free");
+    expect(cached![0]!.enrolled).toBe(9);
+    expect(await cache.getEnrollmentsUpdatedAt("free")).not.toBeNull();
+    expect(await cache.isEnrollmentStale("free", 43200)).toBe(false);
+  });
+
+  it("缓存命中且人数新鲜时不刷新", async () => {
+    const parsed = parseCourseListResponse(
+      "free",
+      await loadFixture("courses-free.json"),
+    ).map((item) => ({ ...item, enrolled: 5 }));
+    await cache.set("free", parsed, "2026-2027-1-1", Date.now());
+
+    let enrollmentCalls = 0;
+    const client = makeClient(async (url) => {
+      if (url.includes("/viewXkCount/")) {
+        enrollmentCalls += 1;
+        return textResponse("9");
+      }
+      return jsonResponse(await loadFixture("courses-free.json"));
+    });
+
+    const courses = await fetchAvailableCourses(client, {
+      mode: "free",
+      cache,
+      baseUrl: "http://zhjw.scu.edu.cn",
+    });
+
+    expect(enrollmentCalls).toBe(0);
+    expect(courses.every((item) => item.enrolled === 5)).toBe(true);
+  });
+
+  it("refreshEnrollments=false 时网络抓取不刷新人数", async () => {
+    const fixture = await loadFixture("courses-free.json");
+    let enrollmentCalls = 0;
+    const client = makeClient(async (url) => {
+      if (url.includes("/viewXkCount/")) {
+        enrollmentCalls += 1;
+        return textResponse("9");
+      }
+      return jsonResponse(fixture);
+    });
+
+    const courses = await fetchAvailableCourses(client, {
+      mode: "free",
+      cache,
+      baseUrl: "http://zhjw.scu.edu.cn",
+      refreshEnrollments: false,
+    });
+
+    expect(courses).toHaveLength(2);
+    expect(enrollmentCalls).toBe(0);
+    expect(await cache.getEnrollmentsUpdatedAt("free")).toBeNull();
+  });
+
+  it("人数刷新全部失败时不阻断课程列表且不标记新鲜", async () => {
+    const fixture = await loadFixture("courses-free.json");
+    const client = makeClient(async (url) => {
+      if (url.includes("/viewXkCount/")) {
+        throw new Error("viewXkCount down");
+      }
+      return jsonResponse(fixture);
+    });
+
+    const courses = await fetchAvailableCourses(client, {
+      mode: "free",
+      cache,
+      baseUrl: "http://zhjw.scu.edu.cn",
+    });
+
+    expect(courses).toHaveLength(2);
+    expect(courses.every((item) => item.enrolled === 0)).toBe(true);
+    expect(await cache.getEnrollmentsUpdatedAt("free")).toBeNull();
   });
 });
 

@@ -146,6 +146,14 @@ API 客户端模块。封装所有后端 API 调用：登录/代理、课表、�
 - multipart 上传仍由 `jsonContentType: false` 抑制该头（浏览器写入 boundary）；带 body 的 JSON 请求的 header 与解析行为不变。
 - 既有的凭据/数据目录封装（显式 `{}`）未改动。
 
+## 任务 018 s2（长超时与批量人数刷新）
+
+- 新增导出常量 `LONG_TIMEOUT_MS = 300000`（全量抓取/人数刷新长请求超时）与 `REFRESH_ENROLLMENTS_BATCH_SIZE = 500`。
+- `fetchCourses(filter?, { timeoutMs? })` 支持显式超时，全量逐页获取传 300 秒；其他调用不传时仍为默认 15 秒。
+- `refreshEnrollments(courses, { signal?, timeoutMs? })` 改为选项参数，默认 300 秒超时；`RefreshResult` 增加可选 `updated`/`failed`/`updated_at`，与后端刷新统计一致。
+- 新增 `refreshEnrollmentsInBatches(courses, options?)`：按 500 门/批顺序调用，`onProgress` 汇报 `processed/total/batch/batches`，`onBatch` 逐批交付成功结果；单批网络/服务端失败计入 `failedBatches` 与 `failed`，不阻断后续批次；返回 `{updates, updated, failed, batches, failedBatches, updated_at}`。
+- 新增 `RefreshEnrollmentsProgress`、`RefreshEnrollmentsBatchSummary`、`RefreshEnrollmentsBatchOptions` 类型。
+
 ## 被依赖
 
 <!-- 无已知消费者 -->

@@ -10,6 +10,7 @@ AI 上游配置存储与连接测试（任务 012 s7），对齐原 Python `ai/p
 - 读写用临时文件 + `rename` 原子替换、0600/0700；同一 client 锁 + 文件级锁串行化读改写；损坏文件改名 `.corrupt-<ts>` 后回退空状态，日志不含配置内容。
 - zod 契约：`aiProviderCreateSchema` / `aiProviderUpdateSchema` / `aiProviderTestRequestSchema` 对齐字段长度、去空白与 `base_url` 必须以 `http://`/`https://` 开头；更新空对象解析为空（供 s9 路由返回 400），非法 `base_url` 由 schema 拒绝（供 s9 映射 422）。
 - 连接测试：`probeTools`（可注入 `fetch`、默认 15s 超时）发送强制 `noop` 工具调用的 `chat/completions` 请求，按状态码映射可读中文消息（401 认证失败、429 限流等），不返回上游原始响应体；`resolveTestTarget` 支持已保存上游与临时配置，缺目标/缺 Key 抛 `ProviderRequestError`（400），上游不存在抛 `ProviderNotFoundError`，解密失败透出 `SecretDecryptError`。
+- 任务 018 s4：新增 `isExplicitToolsUnsupported(status, body)`，仅当 400/422 且响应体同时含 `not supported`/`does not support` 与 `tool`/`function` 才判为「明确不支持原生 tools」；`probeTools` 保持 200 即 `ok:true` 的成功语义，200 无工具调用提示「未返回工具调用（未明确表示不支持原生 tools）」，400/422 明确不支持时提示「上游明确不支持原生 tools」，普通 400 仍用通用状态文案。非 200 响应体只读取用于分类，不回传。
 
 ## 关系
 
@@ -37,7 +38,7 @@ AI 上游配置存储与连接测试（任务 012 s7），对齐原 Python `ai/p
 - 契约：`aiProviderCreateSchema`、`aiProviderUpdateSchema`、`aiProviderTestRequestSchema`、`AiProviderCreate`、`AiProviderUpdate`、`AiProviderTestRequest`、`AiProviderPublic`、`AiProviderTestResult`、`ActiveProvider`
 - 错误：`ProviderNotFoundError`、`ProviderStorageError`、`ProviderRequestError`
 - 存储：`listProviders`、`createProvider`、`updateProvider`、`deleteProvider`、`activateProvider`、`getActiveProvider`、`getProviderConfig`
-- 连接测试：`probeTools`、`resolveTestTarget`、`testProviderConnection`、`probePayload`、`PROBE_TIMEOUT_MS`
+- 连接测试：`probeTools`、`resolveTestTarget`、`testProviderConnection`、`probePayload`、`PROBE_TIMEOUT_MS`、`isExplicitToolsUnsupported`
 - 选项：`ProviderStoreOptions`、`ProviderTestOptions`
 
 ### 安全

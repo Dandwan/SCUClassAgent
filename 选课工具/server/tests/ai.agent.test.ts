@@ -11,6 +11,7 @@ import {
   classifyHttpError,
   executeTool,
   getConversation,
+  normalizeToolTurnMessages,
   prepareAnswer,
   prepareChat,
   resumeChat,
@@ -35,7 +36,8 @@ import {
   type Plan,
 } from "../src/models/schemas.js";
 import { PlanStore } from "../src/plans/store.js";
-import { PlanTools } from "../src/plans/tools.js";
+import { PlanTools, type RefreshEnrollmentsFn } from "../src/plans/tools.js";
+import { CourseCache } from "../src/cache/cacheManager.js";
 import type { RatingsData } from "../src/ratings/loader.js";
 
 const HEADERS_CLIENT = "client-ai-agent-0001";
@@ -245,6 +247,8 @@ interface Harness {
   dir: string;
   planStore: PlanStore;
   planTools: PlanTools;
+  courseCache: CourseCache;
+  refreshCalls: () => number;
   deps: AgentRuntimeDeps;
   stream: ScriptedStream;
   setStream(stream: StreamChatFn): void;
@@ -278,11 +282,22 @@ async function makeHarness(): Promise<Harness> {
   await activateProvider(CID, provider.id, providerOptions);
 
   let courses: CourseInfo[] = [];
+  const courseCache = new CourseCache({ dir: join(dir, "courses") });
+  let refreshCalls = 0;
+  const refreshEnrollments: RefreshEnrollmentsFn = async (_client, targets) => {
+    refreshCalls += 1;
+    for (const target of targets) {
+      target.enrolled = 9;
+    }
+    return { updated: targets.length, failed: 0 };
+  };
   const planTools = new PlanTools({
     store: planStore,
     fetchAvailableCourses: async () => courses,
     scheduleItems: async () => [],
     resolvePlanItem: async () => null,
+    courseCache,
+    refreshEnrollments,
   });
 
   let ratingsData: RatingsData | null = null;
@@ -303,6 +318,8 @@ async function makeHarness(): Promise<Harness> {
     dir,
     planStore,
     planTools,
+    courseCache,
+    refreshCalls: () => refreshCalls,
     deps,
     stream: scriptedStream([textRound("好的")]),
     setStream(next) {
@@ -727,6 +744,122 @@ describe("Agent 循环", () => {
   });
 });
 
+// ── 人数刷新与同步工具 ───────────────────────────────────────
+
+describe("人数刷新与同步工具", () => {
+  function course(code: string, enrolled = 0): CourseInfo {
+    return courseInfoSchema.parse({
+      course_code: code,
+      seq_code: "01",
+      name: code,
+      credit: 2.0,
+      time_slots: [{ weekday: 1, start_period: 1, duration: 2 }],
+      capacity: 50,
+      enrolled,
+      remaining: 50 - enrolled,
+    });
+  }
+
+  it("search_courses 附带人数新鲜度与 12 小时提示", async () => {
+    const courses = [course("A1", 1)];
+    harness.setCourses(courses);
+
+    const stale = await executeTool(
+      context("conv-fresh-stale"),
+      "search_courses",
+      {},
+    );
+    expect(stale.stale).toBe(true);
+    expect(stale.enrollments_updated_at).toBeNull();
+    expect(String(stale.stale_hint)).toContain("12 小时");
+
+    await harness.courseCache.set("free", courses, undefined, Date.now());
+    const fresh = await executeTool(
+      context("conv-fresh-ok"),
+      "search_courses",
+      {},
+    );
+    expect(fresh.stale).toBe(false);
+    expect(typeof fresh.enrollments_updated_at).toBe("number");
+    expect(fresh.stale_hint).toBeUndefined();
+  });
+
+  it("refresh_enrollments 只刷新指定课程并返回裁剪摘要", async () => {
+    const courses = [course("A1", 1), course("A2", 2)];
+    harness.setCourses(courses);
+    await harness.courseCache.set("free", courses);
+    const callsBefore = harness.refreshCalls();
+
+    const result = await executeTool(
+      context("conv-refresh"),
+      "refresh_enrollments",
+      { course_codes: ["A1"] },
+    );
+
+    expect(result).toMatchObject({
+      mode: "free",
+      updated: 1,
+      failed: 0,
+      total: 1,
+      stale: false,
+    });
+    expect(result).not.toHaveProperty("courses");
+    expect(harness.refreshCalls()).toBe(callsBefore + 1);
+    const stored = await harness.courseCache.get("free");
+    expect(stored!.find((item) => item.course_code === "A1")!.enrolled).toBe(9);
+    expect(stored!.find((item) => item.course_code === "A2")!.enrolled).toBe(2);
+  });
+
+  it("course_codes 超过 500 返回错误且不触发刷新", async () => {
+    const codes = Array.from({ length: 501 }, (_, index) => `C${index}`);
+    const callsBefore = harness.refreshCalls();
+    const result = await executeTool(
+      context("conv-refresh-max"),
+      "refresh_enrollments",
+      { course_codes: codes },
+    );
+    expect(String(result.error)).toContain("500");
+    expect(harness.refreshCalls()).toBe(callsBefore);
+  });
+
+  it("sync_courses 同步并刷新，不返回课程明细", async () => {
+    const courses = [course("A1", 1), course("A2", 2)];
+    harness.setCourses(courses);
+    await harness.courseCache.set("free", courses);
+
+    const result = await executeTool(
+      context("conv-sync"),
+      "sync_courses",
+      { mode: "free" },
+    );
+    expect(result).toMatchObject({
+      mode: "free",
+      total: 2,
+      updated: 2,
+      failed: 0,
+      stale: false,
+    });
+    expect(result).not.toHaveProperty("courses");
+
+    const noRefresh = await executeTool(
+      context("conv-sync-off"),
+      "sync_courses",
+      { refresh_enrollments: false },
+    );
+    expect(noRefresh).toMatchObject({ updated: 0, failed: 0, total: 2 });
+    expect(noRefresh).not.toHaveProperty("courses");
+  });
+
+  it("非法 mode 返回可读错误", async () => {
+    const result = await executeTool(
+      context("conv-mode"),
+      "sync_courses",
+      { mode: "bad" },
+    );
+    expect(String(result.error)).toContain("mode");
+  });
+});
+
 // ── AI 恒定只读边界 ─────────────────────────────────────────
 
 describe("AI 恒定只读写路径全部拒绝", () => {
@@ -991,6 +1124,113 @@ describe("评价库工具", () => {
   });
 });
 
+// ── 上游错误分类与工具轮次规范化 ─────────────────────────────
+
+describe("上游错误分类与工具轮次规范化", () => {
+  it("普通 400 参数错误不再误判为不支持原生 tools", () => {
+    const message = classifyHttpError(
+      400,
+      '{"error":{"message":"Invalid tools parameter"}}',
+    );
+    expect(message).not.toContain("不支持原生 tools");
+    expect(message).toContain("上游请求被拒绝");
+    expect(message).toContain("Invalid tools parameter");
+  });
+
+  it("明确不支持 tools 时仍返回不支持提示", () => {
+    expect(
+      classifyHttpError(400, '{"error":{"message":"tools is not supported"}}'),
+    ).toContain("不支持原生 tools");
+    expect(
+      classifyHttpError(
+        422,
+        '{"error":{"message":"function calling does not support here"}}',
+      ),
+    ).toContain("不支持原生 tools");
+  });
+
+  it("422 普通错误按上游请求被拒绝处理", () => {
+    const message = classifyHttpError(
+      422,
+      '{"error":{"message":"Invalid tools parameter"}}',
+    );
+    expect(message).toContain("上游请求被拒绝");
+    expect(message).not.toContain("不支持原生 tools");
+  });
+
+  it("401/403/404/429 语义保持不变", () => {
+    expect(classifyHttpError(401, "")).toContain("认证失败");
+    expect(classifyHttpError(403, "")).toContain("拒绝访问");
+    expect(classifyHttpError(404, "")).toContain("接口不存在");
+    expect(classifyHttpError(429, "")).toContain("限流");
+  });
+
+  it("错误摘要脱敏并截断", () => {
+    const summary = classifyHttpError(
+      400,
+      '{"error":{"message":"Authorization: Bearer secret-key-value is invalid"}}',
+    );
+    expect(summary).toContain("上游请求被拒绝");
+    expect(summary).not.toContain("secret-key-value");
+  });
+
+  it("规范化空 arguments 并丢弃缺失 tool_call_id 的 tool 消息", () => {
+    const normalized = normalizeToolTurnMessages([
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [
+          {
+            id: "call_1",
+            type: "function",
+            function: { name: "plan_list", arguments: "" },
+          },
+          {
+            id: "call_2",
+            type: "function",
+            function: { name: "plan_get", arguments: '{"plan_id":"p1"}' },
+          },
+        ],
+      },
+      { role: "tool", content: '{"ok":true}' },
+      { role: "tool", tool_call_id: "call_1", content: "{}" },
+    ]);
+
+    expect(normalized).toHaveLength(2);
+    const assistant = normalized[0] as {
+      role: string;
+      content?: unknown;
+      tool_calls: Array<{ function: { arguments: string } }>;
+    };
+    expect(assistant.role).toBe("assistant");
+    expect(assistant.content).toBeUndefined();
+    expect(assistant.tool_calls.map((call) => call.function.arguments)).toEqual([
+      "{}",
+      '{"plan_id":"p1"}',
+    ]);
+    expect(normalized[1]).toEqual({
+      role: "tool",
+      tool_call_id: "call_1",
+      content: "{}",
+    });
+  });
+
+  it("规范化把非字符串 tool content 转为字符串", () => {
+    const normalized = normalizeToolTurnMessages([
+      {
+        role: "tool",
+        tool_call_id: "call_1",
+        content: null,
+      },
+    ]);
+    expect(normalized[0]).toEqual({
+      role: "tool",
+      tool_call_id: "call_1",
+      content: "",
+    });
+  });
+});
+
 // ── 工具注册表 ───────────────────────────────────────────────
 
 describe("工具注册表", () => {
@@ -1002,6 +1242,8 @@ describe("工具注册表", () => {
     }
     for (const required of [
       "search_courses",
+      "refresh_enrollments",
+      "sync_courses",
       "get_course_detail",
       "search_teacher_ratings",
       "get_teacher_rating",
@@ -1034,6 +1276,15 @@ describe("工具注册表", () => {
       "search_reviews",
     ]) {
       expect(spec.function.description).toContain(name);
+    }
+  });
+
+  it("刷新工具描述包含 12 小时过期提示", () => {
+    for (const name of ["refresh_enrollments", "sync_courses"]) {
+      const spec = TOOL_SPECS.find((item) => item.function.name === name)!;
+      expect(spec.function.description).toContain("12 小时");
+      expect(spec.function.description).toContain("stale=true");
+      expect(spec.function.description).toContain("不要用过期数据下结论");
     }
   });
 

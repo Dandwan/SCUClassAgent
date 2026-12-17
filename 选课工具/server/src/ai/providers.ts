@@ -628,6 +628,25 @@ const STATUS_MESSAGES: Readonly<Record<number, string>> = Object.freeze({
   429: "上游限流，请稍后重试",
 });
 
+/**
+ * 判断上游是否**明确**表示不支持原生 tools：仅 400/422 且响应体同时包含
+ * `not supported`/`does not support` 与 `tool`/`function`。普通参数错误
+ * （如 `Invalid tools parameter`）不算明确不支持。
+ */
+export function isExplicitToolsUnsupported(
+  status: number,
+  body: string,
+): boolean {
+  if (status !== 400 && status !== 422) {
+    return false;
+  }
+  const text = (body || "").toLowerCase();
+  const unsupported =
+    text.includes("not supported") || text.includes("does not support");
+  const mentionsTools = text.includes("tool") || text.includes("function");
+  return unsupported && mentionsTools;
+}
+
 /** 强制模型调用一个无副作用的 noop 工具，用于探测原生 tools 支持。 */
 export function probePayload(model: string): Record<string, unknown> {
   return {
@@ -726,17 +745,30 @@ export async function probeTools(
     clearTimeout(timer);
   }
 
-  const latency = elapsedMs(started);
   if (response.status !== 200) {
+    let body = "";
+    try {
+      body = (await response.text()).slice(0, 2000);
+    } catch {
+      body = "";
+    }
+    const latency = elapsedMs(started);
+    const explicitlyUnsupported = isExplicitToolsUnsupported(
+      response.status,
+      body,
+    );
     return {
       ok: false,
       supports_tools: false,
       status_code: response.status,
-      message:
-        STATUS_MESSAGES[response.status] ?? `上游返回 HTTP ${response.status}`,
+      message: explicitlyUnsupported
+        ? "上游明确不支持原生 tools"
+        : (STATUS_MESSAGES[response.status] ??
+          `上游返回 HTTP ${response.status}`),
       latency_ms: latency,
     };
   }
+  const latency = elapsedMs(started);
 
   let payload: unknown;
   try {
@@ -758,7 +790,7 @@ export async function probeTools(
     status_code: response.status,
     message: supportsTools
       ? "连接成功，支持原生 tools"
-      : "上游可访问，但未返回工具调用（可能不支持原生 tools）",
+      : "上游可访问，但未返回工具调用（未明确表示不支持原生 tools）",
     latency_ms: latency,
   };
 }

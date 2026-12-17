@@ -94,6 +94,146 @@
       "at": 1797495254.8710878,
       "results": [],
       "title": "收尾"
+    },
+    "s1": {
+      "at": 1797497211.989373,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "否",
+          "auto": true,
+          "explain": "文档或摘要未同步。请注意：本阶段任务的产出不包含文档更新，属于未完成。",
+          "id": "g3",
+          "passed": false,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge",
+          "waive_reason": "s1 按提案 §3 与 route.toml 明确不改 knowledge/（由 s5 统一收口），scope 亦不含 knowledge；本阶段源码与 scope 内 8 个摘要均已更新并通过 omd summary check，知识库更新留待 s5。",
+          "waived": true
+        }
+      ],
+      "title": "后端并发人数刷新、缓存新鲜度与全量获取触发"
+    },
+    "s2": {
+      "at": 1797498069.7389824,
+      "results": [
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "否",
+          "auto": true,
+          "explain": "文档或摘要未同步。请注意：本阶段任务的产出不包含文档更新，属于未完成。",
+          "id": "g3",
+          "passed": false,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge",
+          "waive_reason": "s2 阶段指令与 route.toml scope 明确不含 knowledge/，稳定知识由 s5 统一更新；docs_up_to_date 的变更集按 stage scope 过滤，knowledge 文件不在 scope 内，因此该门禁在本阶段结构性无法通过。三个源码摘要已更新并经 omd summary check 通过，knowledge 留待 s5 收口。",
+          "waived": true
+        }
+      ],
+      "title": "前端全量刷新全部课程与长超时"
+    },
+    "s3": {
+      "at": 1797499048.629753,
+      "results": [
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": 9,
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "否",
+          "auto": true,
+          "explain": "文档或摘要未同步。请注意：本阶段任务的产出不包含文档更新，属于未完成。",
+          "id": "g3",
+          "passed": false,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge",
+          "waive_reason": "s3 的 route scope 不含 knowledge/，阶段指令也明确 knowledge 由 s5 统一更新；docs_up_to_date 按 scope 过滤变更集，无法看到 scope 外的 knowledge 更新，因此本阶段该门禁结构上恒判否。s3 已同步更新 scope 内全部摘要（plans/tools、ai/agent、ai/prompt 及两个测试），知识库留待 s5 收口。",
+          "waived": true
+        }
+      ],
+      "title": "Agent 全量同步与人数刷新工具"
+    },
+    "s4": {
+      "at": 1797499670.1272585,
+      "results": [
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g1",
+          "passed": true,
+          "question": "本阶段的实现情况如何？",
+          "type": "score"
+        },
+        {
+          "answer": "9",
+          "auto": false,
+          "explain": "",
+          "id": "g2",
+          "passed": true,
+          "question": "是否严格按提案与任务范围开发，没有过度设计？",
+          "type": "score"
+        },
+        {
+          "answer": "否",
+          "auto": true,
+          "explain": "文档或摘要未同步。请注意：本阶段任务的产出不包含文档更新，属于未完成。",
+          "id": "g3",
+          "passed": false,
+          "question": "代码摘要与稳定知识文档是否已更新至最新？",
+          "type": "judge",
+          "waive_reason": "阶段指令明确要求本 stage 不改 knowledge/，稳定知识由后续 s5 统一更新；本 stage 已按 scope 更新 4 个相关摘要。",
+          "waived": true
+        }
+      ],
+      "title": "修复 DeepSeek 工具支持误判与请求规范化"
     }
   }
 }

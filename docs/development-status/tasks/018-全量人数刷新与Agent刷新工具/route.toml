@@ -52,11 +52,14 @@ instruction = """
 [[stages]]
 id = "s2"
 title = "前端全量刷新全部课程与长超时"
+parallel_group = "group-a"
 scope = [
   "选课工具/frontend/src/api/client.ts",
   "选课工具/frontend/src/pages/CoursesPage.tsx",
+  "选课工具/frontend/src/components/CourseCard.tsx",
   "docs/development-status/summaries/选课工具/frontend/src/api/client.ts.md",
   "docs/development-status/summaries/选课工具/frontend/src/pages/CoursesPage.tsx.md",
+  "docs/development-status/summaries/选课工具/frontend/src/components/CourseCard.tsx.md",
 ]
 instruction = """
 先读提案 §1、§2、§3（P0 前端）、§4、§6、§8，以及 `frontend/src/api/client.ts` 的 `request` 超时、`refreshEnrollments`，`frontend/src/pages/CoursesPage.tsx` 的 `handleRefreshEnrollments`、全量获取与缓存状态。
@@ -64,8 +67,9 @@ instruction = """
 目标：
 1. 「刷新人数」刷新**全部缓存课程**（当前 mode 的 `fullState.courses` / React Query `fullCachedCourses`），按每批 500 顺序调用刷新接口；每批完成后合并 `fullState`、React Query 缓存并 PATCH 持久化；按钮显示 `刷新中 x/y`，进行中禁用重复点击。
 2. 刷新请求显式设置长超时（300000ms）；全量获取/强制刷新同样使用长超时，并在抓取期间显示“同步人数中”。
-3. 失败批不阻断后续批次；最终提示成功/失败数量。不改变课程卡与详情显示逻辑。
-4. 更新两个摘要；不改 `knowledge/`（由 s5 统一）。
+3. 失败批不阻断后续批次；最终提示成功/失败数量。
+4. `CourseCard.tsx`：卡片中间进度条改为按**选中概率**（`selection_probability`，0–1）显示宽度，不再使用 `remaining / capacity`；名额数字仍显示「余量 / 已选人数」，`low` 颜色逻辑保持基于余量。
+5. 更新三个摘要；不改 `knowledge/`（由 s5 统一）。
 
 边界：只改 scope 内文件；不新增依赖；不改后端契约（接口已支持列表与 stats）。完成后运行 `cd 选课工具/frontend && npm run build && npm run lint`。
 """
@@ -85,6 +89,7 @@ instruction = """
 [[stages]]
 id = "s3"
 title = "Agent 全量同步与人数刷新工具"
+parallel_group = "group-a"
 scope = [
   "选课工具/server/src/ai/tools.ts",
   "选课工具/server/src/ai/agent.ts",

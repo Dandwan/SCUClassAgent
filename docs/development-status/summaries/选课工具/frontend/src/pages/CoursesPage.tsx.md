@@ -32,6 +32,13 @@
 - 新增模拟课表目标计划下拉（`usePlans`）与课程卡「＋模拟课表」加入。
 - 加入遇 422「不可选」时确认后以 `force=true` 重试；结果用内联提示展示。
 
+## 任务 018 s2（全量人数刷新与长超时）
+
+- 「刷新人数」改为刷新当前模式**全部缓存课程**：优先 React Query `['fullCachedCourses', mode]`，无可用时回退 `fullState.courses`；每批 500 门顺序调用 `refreshEnrollmentsInBatches`。
+- 每批成功后立即合并 `fullState` 与 React Query 缓存，并 `PATCH /api/courses/cache/enrollments` 持久化；按钮进行中显示「刷新中 x/y」并禁用重复点击，结束后显示成功/失败门数（失败批单独计数）。
+- 单批失败不阻断后续批次；失败门数计入最终提示。
+- 全量逐页获取（`fetchCourses`）显式使用 `LONG_TIMEOUT_MS`（300000ms）；抓取期间头部标签显示「同步人数中 x/y」。
+
 ## 被依赖
 
 <!-- 无已知消费者 -->

@@ -7,6 +7,7 @@ AI 上游存储与连接测试（任务 012 s7），移植 `backend/tests/test_a
 - 存储：创建返回脱敏模型、文件只存密文、文件/目录权限 0600/0700、无 Key 创建、字段与 Key 更新/清除、单 active、删除 active 后无 active、缺失上游报 `ProviderNotFoundError`、client 隔离、8 路并发原子写、损坏文件隔离 `.corrupt-*`、主密钥更换后 `SecretDecryptError`、`ActiveProvider` 的 JSON/inspect 不泄漏 Key、列表字段集合与旧版一致。
 - 契约：空更新对象解析为空（供路由 400）、非法 `base_url` 被 schema 拒绝（供路由 422）。
 - 连接测试：注入 `fetch` 覆盖支持 tools、无可视工具调用、401 认证失败、显式临时配置、缺 Key / 缺目标、上游不存在，以及超时映射「连接超时」；断言请求带 `Bearer <占位 Key>` 且结果不含 Key。
+- 任务 018 s4：补充 400 明确不支持（`tools is not supported`）提示「明确不支持」、400 普通参数错误（`Invalid tools parameter`）不误判为不支持；200 无工具调用提示区分「未返回工具调用」与「明确不支持」。
 - 所有数据在系统临时目录，不访问真实上游与真实 API Key。
 
 ## 关系

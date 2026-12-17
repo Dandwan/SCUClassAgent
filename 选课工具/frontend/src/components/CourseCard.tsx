@@ -166,9 +166,9 @@ export default function CourseCard({
   onOpenTeacherRating,
 }: CourseCardProps) {
   const tone = toneFor(course)
-  const remainingRate = course.capacity > 0
-    ? Math.round((course.remaining / course.capacity) * 100)
-    : 0
+  // 进度条按选中概率（0–1）显示，不再使用 remaining / capacity；
+  // 名额数字与 low 颜色仍基于余量。
+  const probabilityValue = Math.max(0, Math.min(1, course.selection_probability ?? 0))
   const isFull = course.remaining <= 0
   const selectionDisabled = !onSelect || isFull || isSelected || isConflict
   const toggleDisabled = isFull || isSelected || isConflict
@@ -200,7 +200,7 @@ export default function CourseCard({
     )]
     : []
 
-  const probability = Math.round((course.selection_probability ?? 0) * 100)
+  const probability = Math.round(probabilityValue * 100)
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (!onOpenDetail) return
@@ -334,7 +334,7 @@ export default function CourseCard({
             </span>
             <span className="prob">选中概率 {probability}%</span>
           </div>
-          <div className="progress"><i style={{ width: `${remainingRate}%` }} /></div>
+          <div className="progress"><i style={{ width: `${probabilityValue * 100}%` }} /></div>
         </div>
 
         {schedule && (

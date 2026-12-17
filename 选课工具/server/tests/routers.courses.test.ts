@@ -224,7 +224,8 @@ describe("GET /courses", () => {
     expect(item.selection_probability).toBeCloseTo(30 / 41);
   });
 
-  it("skip_enrollments 与概率排序", async () => {
+  it("skip_enrollments 与概率排序（缓存命中不刷新人数）", async () => {
+    await cache.set("free", await loadCourses());
     const response = await get(
       "/api/courses?skip_enrollments=true&sort_by=probability_desc",
     );
@@ -236,6 +237,17 @@ describe("GET /courses", () => {
       "操作系统",
     ]);
     expect(body.data.items[0]!.enrolled).toBe(0);
+  });
+
+  it("全量网络抓取后并发刷新人数并写入新鲜度", async () => {
+    const response = await get("/api/courses?page=1&page_size=50");
+    expect(response.statusCode).toBe(200);
+
+    const cached = await cache.get("free");
+    expect(cached).not.toBeNull();
+    expect(cached!.every((item) => item.enrolled === 40)).toBe(true);
+    expect(await cache.getEnrollmentsUpdatedAt("free")).not.toBeNull();
+    expect(await cache.isEnrollmentStale("free", 43200)).toBe(false);
   });
 
   it("hide_conflict 过滤与已有课表冲突的课程", async () => {
@@ -361,7 +373,7 @@ describe("选中概率公式（任务 013 s4 / 014 s3 / 016）", () => {
 });
 
 describe("刷新余量", () => {
-  it("POST /courses/refresh-enrollments 逐门查询", async () => {
+  it("POST /courses/refresh-enrollments 并发查询并返回统计", async () => {
     const response = await app.inject({
       method: "POST",
       url: "/api/courses/refresh-enrollments",
@@ -375,12 +387,55 @@ describe("刷新余量", () => {
     });
     expect(response.statusCode).toBe(200);
     const body = response.json() as {
-      data: { updates: Array<{ course_code: string; enrolled: number }> };
+      data: {
+        updates: Array<{ course_code: string; enrolled: number }>;
+        updated: number;
+        failed: number;
+        updated_at: number;
+      };
     };
     expect(body.data.updates).toEqual([
       { course_code: "C1", seq_code: "01", enrolled: 40 },
       { course_code: "C2", seq_code: "02", enrolled: 40 },
     ]);
+    expect(body.data.updated).toBe(2);
+    expect(body.data.failed).toBe(0);
+    expect(typeof body.data.updated_at).toBe("number");
+    expect(body.data.updated_at).toBeGreaterThan(0);
+  });
+
+  it("刷新时单门失败计入 failed 且不影响其它课程", async () => {
+    client = makeClient(
+      defaultHandler({
+        "/C2/": async () => textResponse("not-a-number"),
+      }),
+    );
+    await rebuildApp(client);
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/courses/refresh-enrollments",
+      headers: { cookie: sessionCookie },
+      payload: {
+        courses: [
+          { course_code: "C1", seq_code: "01" },
+          { course_code: "C2", seq_code: "02" },
+        ],
+      },
+    });
+    expect(response.statusCode).toBe(200);
+    const body = response.json() as {
+      data: {
+        updates: Array<{ course_code: string; enrolled: number }>;
+        updated: number;
+        failed: number;
+      };
+    };
+    expect(body.data.updates).toEqual([
+      { course_code: "C1", seq_code: "01", enrolled: 40 },
+    ]);
+    expect(body.data.updated).toBe(1);
+    expect(body.data.failed).toBe(1);
   });
 
   it("刷新人数前自动推断学期并使用推断值查询", async () => {
@@ -484,6 +539,9 @@ describe("缓存与筛选", () => {
     expect(
       (patchWithEnrolled.json() as { data: { updated: number } }).data.updated,
     ).toBe(1);
+    // PATCH 写回人数后同步刷新新鲜度时间（任务 018）。
+    expect(await cache.getEnrollmentsUpdatedAt("free")).not.toBeNull();
+    expect(await cache.isEnrollmentStale("free", 43200)).toBe(false);
 
     const deleted = await app.inject({
       method: "DELETE",

@@ -10,6 +10,9 @@
  * - 进程内按（客户端, 模式）缓存 `CACHE_TTL` 秒（默认 5 分钟）；
  * - 磁盘缓存由 `CourseCache` 负责（默认 3 天），目录在用户 cache 下。
  *
+ * 任务 018：网络抓取课程列表后，若人数记录缺失/超过 `ENROLLMENT_STALE_SECONDS`
+ * 则以可配置并发（默认 8）刷新全部 `enrolled` 并写回缓存；刷新失败跳过且不阻断列表。
+ *
  * 解析单门失败只跳过该门，不中断整体；请求失败向上抛出，由路由转 502。
  */
 
@@ -70,6 +73,11 @@ export interface FetchAvailableCoursesOptions {
   cache?: CourseCache;
   baseUrl?: string;
   now?: () => number;
+  /**
+   * 网络抓取课程列表后是否刷新全部课程的已选人数（默认 `true`）。
+   * 缓存命中时不触发刷新；`ensureCachedPlanCode` 等仅需学期/专业的路径可关闭。
+   */
+  refreshEnrollments?: boolean;
 }
 
 export interface EnrollmentFetchOptions {
@@ -925,8 +933,11 @@ export async function fetchAvailableCourses(
   const cache = options.cache ?? courseCache;
   const baseUrl = options.baseUrl ?? settings.jwBaseUrl;
   const now = options.now ?? Date.now;
+  const shouldRefreshEnrollments = options.refreshEnrollments !== false;
 
   let rawCourses: CourseInfo[] | null = null;
+  let fetchedPlanCode = "";
+  let fromNetwork = false;
   if (!forceRefresh) {
     // 1) 磁盘缓存（跨进程，3 天）
     rawCourses = await cache.get(mode);
@@ -951,6 +962,7 @@ export async function fetchAvailableCourses(
   }
 
   if (rawCourses === null) {
+    fromNetwork = true;
     const config = COURSE_API_CONFIG[mode];
     const url = `${baseUrl}${config.url}`;
 
@@ -997,6 +1009,7 @@ export async function fetchAvailableCourses(
     if (planCode) {
       cachedPlanCode = planCode;
     }
+    fetchedPlanCode = planCode;
 
     const parser = mode === "plan" ? parsePlanCourse : parseFreeCourse;
     const parsed: CourseInfo[] = [];
@@ -1013,6 +1026,34 @@ export async function fetchAvailableCourses(
       courses: rawCourses,
     });
     await cache.set(mode, rawCourses, planCode);
+  }
+
+  // 网络抓取（全量/强制刷新）后若人数新鲜度未知或过期，并发刷新全部人数并写缓存。
+  // 缓存命中时不刷新；刷新失败仅降级为旧值/0，不阻断课程列表返回。
+  if (fromNetwork && shouldRefreshEnrollments) {
+    try {
+      const stale = await cache.isEnrollmentStale(
+        mode,
+        settings.enrollmentStaleSeconds,
+      );
+      if (stale) {
+        const result = await refreshEnrollments(client, rawCourses, {
+          concurrency: settings.enrollmentRefreshConcurrency,
+          planCode: fetchedPlanCode || getCachedPlanCode(),
+          baseUrl,
+        });
+        if (result.updated > 0) {
+          const updatedAt = now();
+          memoryCacheFor(client).set(mode, {
+            timestamp: updatedAt / 1000,
+            courses: rawCourses,
+          });
+          await cache.set(mode, rawCourses, fetchedPlanCode, updatedAt);
+        }
+      }
+    } catch {
+      // 人数刷新失败不得让课程列表请求失败（任务 018）。
+    }
   }
 
   return applyLocalFilters(rawCourses, filters);
@@ -1053,12 +1094,14 @@ export async function ensureCachedPlanCode(
 
     try {
       // 强制刷新：旧缓存可能缺少 planCode，命中缓存不会走网络，也就无法推断。
+      // 这里只为推断学期，跳过人数刷新，避免触发全量刷新人数。
       await fetchAvailableCourses(client, {
         mode: "free",
         forceRefresh: true,
         cache,
         baseUrl: options.baseUrl,
         now: options.now,
+        refreshEnrollments: false,
       });
     } catch {
       // 抓取失败不阻断课程浏览与刷新人数，回退 settings.planCode。
@@ -1113,9 +1156,95 @@ export async function fetchCourseEnrollment(
   }
 }
 
+/** `refreshEnrollments` 的输入项：只需课程标识，`enrolled` 由刷新结果回填。 */
+export interface EnrollmentTarget {
+  course_code: string;
+  seq_code: string;
+  enrolled?: number;
+}
+
+export interface RefreshEnrollmentsOptions {
+  /** 并发上限；默认取 `settings.enrollmentRefreshConcurrency`，限制 1–16。 */
+  concurrency?: number;
+  /** 查询使用的学期；缺省回退 `getCachedPlanCode()`。 */
+  planCode?: string | null;
+  baseUrl?: string;
+  /** 每完成一门回调（`done`/`total`），用于进度展示。 */
+  onProgress?: (done: number, total: number) => void;
+  /** 返回 `true` 时停止派发新任务（如客户端断开）。 */
+  shouldStop?: () => boolean;
+}
+
+export interface RefreshEnrollmentsResult {
+  updated: number;
+  failed: number;
+}
+
+/**
+ * 并发刷新多门课程的实时已选人数，就地写回 `course.enrolled`。
+ *
+ * 并发上限默认取配置（8，范围 1–16），禁止无限并发；单门失败只计入
+ * `failed` 并跳过，不影响其它课程。返回成功与失败计数。
+ */
+export async function refreshEnrollments(
+  client: ScraperClient,
+  courses: EnrollmentTarget[],
+  options: RefreshEnrollmentsOptions = {},
+): Promise<RefreshEnrollmentsResult> {
+  const total = courses.length;
+  if (total === 0) {
+    return { updated: 0, failed: 0 };
+  }
+  const requested = Math.trunc(
+    options.concurrency ?? settings.enrollmentRefreshConcurrency,
+  );
+  const concurrency = Math.min(16, Math.max(1, requested || 1));
+  const effectivePlanCode = options.planCode || getCachedPlanCode();
+
+  let nextIndex = 0;
+  let done = 0;
+  let updated = 0;
+  let failed = 0;
+
+  const worker = async (): Promise<void> => {
+    while (true) {
+      if (options.shouldStop?.()) {
+        return;
+      }
+      const index = nextIndex;
+      nextIndex += 1;
+      if (index >= total) {
+        return;
+      }
+      const course = courses[index]!;
+      const enrolled = await fetchCourseEnrollment(
+        client,
+        effectivePlanCode,
+        course.course_code,
+        course.seq_code,
+        { baseUrl: options.baseUrl },
+      );
+      if (enrolled !== null) {
+        course.enrolled = enrolled;
+        updated += 1;
+      } else {
+        failed += 1;
+      }
+      done += 1;
+      options.onProgress?.(done, total);
+    }
+  };
+
+  const workers = Math.min(concurrency, total);
+  await Promise.all(Array.from({ length: workers }, () => worker()));
+  return { updated, failed };
+}
+
 /**
  * 顺序获取多门课程的实时已选人数，直接更新传入课程的 `enrolled`。
  * 单门失败不影响其他课程；`remaining` 保持不变。
+ *
+ * 保留此导出以兼容既有调用，内部复用 `refreshEnrollments`（并发 1 = 顺序）。
  */
 export async function batchFetchEnrollments(
   client: ScraperClient,
@@ -1126,19 +1255,10 @@ export async function batchFetchEnrollments(
   if (courses.length === 0) {
     return courses;
   }
-  const effectivePlanCode = planCode || getCachedPlanCode();
-
-  for (const course of courses) {
-    const enrolled = await fetchCourseEnrollment(
-      client,
-      effectivePlanCode,
-      course.course_code,
-      course.seq_code,
-      options,
-    );
-    if (enrolled !== null) {
-      course.enrolled = enrolled;
-    }
-  }
+  await refreshEnrollments(client, courses, {
+    concurrency: 1,
+    planCode,
+    baseUrl: options.baseUrl,
+  });
   return courses;
 }

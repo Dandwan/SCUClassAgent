@@ -8,6 +8,7 @@
 
 - 教务：`JW_BASE_URL`、域名白名单（固定数组）、`PLAN_CODE`；
 - 服务：`HOST`（默认 `127.0.0.1`，原 Python 为 `0.0.0.0`）、`PORT`（8000）、CORS 列表、`PROXY_TIMEOUT`、`MAX_REDIRECTS`、`SCRAPER_INTERVAL`、`SESSION_IDLE_MINUTES`、`CACHE_TTL`、`SESSION_SECRET`（缺省随机 32 字节 hex）、`DEBUG`；
+- 人数刷新（任务 018）：`ENROLLMENT_REFRESH_CONCURRENCY`（默认 8，强制限制 1–16）、`ENROLLMENT_STALE_SECONDS`（默认 43200 = 12 小时）；
 - 模拟课表：`PLAN_STORE_DIR`、`PLAN_ANALYSIS_ITERATIONS`、12 节默认作息、睡眠+洗漱/午觉阈值、压力权重、总周数、换校区用时、`PLAN_VERSION_LIMIT`；
 - 基本要求默认值：必选课程、希望/规避词条、兴趣/不感兴趣方向、额外注意事项；
 - AI：`AI_CONFIG_DIR`、`AI_MASTER_KEY_PATH`、`AI_PROVIDERS_FILE`、`AI_SYSTEM_PROMPT`；
@@ -43,6 +44,7 @@ JSON 型环境变量缺失、非法或为空时回退默认值；标量数字非
 - `defaultDataDir(env?, platform?)` — 按平台解析统一数据目录，env 与 platform 可注入测试
 - `jsonEnv<T>(env, name, fallback)` — JSON 环境变量解析与回退
 - `envInt` / `envFloat` / `envString` — 标量环境变量解析
+- `clampInt(value, min, max)` — 把整数限制在区间内（人数刷新并发 1–16）
 
 ### 常量
 
@@ -56,6 +58,7 @@ JSON 型环境变量缺失、非法或为空时回退默认值；标量数字非
 ### 配置项
 
 - `host` / `port` — 默认 `127.0.0.1` / `8000`
+- `enrollmentRefreshConcurrency` / `enrollmentStaleSeconds` — 人数刷新并发（8，1–16）与过期阈值（12 小时）
 - `dataDir` — 平台标准统一数据目录（`SCU_DATA_DIR`）
 - `courseCacheDir` / `appSettingsFile` / `sessionsDir` / `credentialsFile` — 默认基于 `dataDir`
 - `planStoreDir` / `ratingsDir` / `aiConfigDir` / `aiMasterKeyPath` / `aiProvidersFile` — 默认基于 `dataDir`，可被既有环境变量覆盖

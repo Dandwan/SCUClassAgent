@@ -41,7 +41,7 @@
 - `选课工具/frontend/src/pages/CoursesPage.tsx`：
   - 「刷新人数」改为取当前模式**全部缓存课程**（`fullState.courses` / `fullCachedCourses`），分批（500/批）调用，逐批合并 `fullState`、React Query 缓存并 PATCH 持久化；按钮显示 `刷新中 x/y`。
   - 全量获取（强制刷新/首次全量）请求超时提高并在抓取期间显示「同步人数中」。
-- 更新课程卡/详情的概率显示逻辑无需改动（已用实时人数）。
+- `选课工具/frontend/src/components/CourseCard.tsx`：卡片中间进度条宽度改为按选中概率 `selection_probability`（0–1）显示，不再用 `remaining / capacity`；名额数字仍为「余量 / 已选人数」，`low` 颜色仍按余量判断。
 
 **P0 Agent（s3）**
 

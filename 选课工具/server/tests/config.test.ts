@@ -34,6 +34,8 @@ describe("loadSettings 默认值", () => {
     expect(settings.scraperInterval).toBe(0.5);
     expect(settings.sessionIdleMinutes).toBe(30);
     expect(settings.cacheTtl).toBe(300);
+    expect(settings.enrollmentRefreshConcurrency).toBe(8);
+    expect(settings.enrollmentStaleSeconds).toBe(43200);
     expect(settings.debug).toBe(false);
     expect(settings.sessionSecret).toMatch(/^[0-9a-f]{64}$/);
   });
@@ -111,6 +113,8 @@ describe("loadSettings 环境变量", () => {
       SCRAPER_INTERVAL: "1.25",
       SESSION_IDLE_MINUTES: "10",
       CACHE_TTL: "60",
+      ENROLLMENT_REFRESH_CONCURRENCY: "4",
+      ENROLLMENT_STALE_SECONDS: "600",
       SESSION_SECRET: "explicit-secret",
       DEBUG: "TRUE",
       PLAN_STORE_DIR: "/tmp/plans",
@@ -140,6 +144,8 @@ describe("loadSettings 环境变量", () => {
     expect(settings.scraperInterval).toBe(1.25);
     expect(settings.sessionIdleMinutes).toBe(10);
     expect(settings.cacheTtl).toBe(60);
+    expect(settings.enrollmentRefreshConcurrency).toBe(4);
+    expect(settings.enrollmentStaleSeconds).toBe(600);
     expect(settings.sessionSecret).toBe("explicit-secret");
     expect(settings.debug).toBe(true);
     expect(settings.planStoreDir).toBe("/tmp/plans");
@@ -232,6 +238,21 @@ describe("loadSettings 环境变量", () => {
     expect(settings.scraperInterval).toBe(0.5);
     expect(settings.cacheTtl).toBe(300);
     expect(settings.planAnalysisIterations).toBe(1000);
+  });
+
+  it("人数刷新并发限制在 1–16", () => {
+    expect(
+      loadSettings({ ENROLLMENT_REFRESH_CONCURRENCY: "99" })
+        .enrollmentRefreshConcurrency,
+    ).toBe(16);
+    expect(
+      loadSettings({ ENROLLMENT_REFRESH_CONCURRENCY: "0" })
+        .enrollmentRefreshConcurrency,
+    ).toBe(1);
+    expect(
+      loadSettings({ ENROLLMENT_REFRESH_CONCURRENCY: "abc" })
+        .enrollmentRefreshConcurrency,
+    ).toBe(8);
   });
 
   it("AI 子路径随 AI_CONFIG_DIR 推导，可分别覆盖", () => {

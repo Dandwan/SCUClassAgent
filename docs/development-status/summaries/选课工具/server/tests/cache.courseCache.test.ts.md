@@ -9,6 +9,7 @@
 - 按模式/全部清理返回文件数。
 - 余量补丁仅更新匹配条目与真正变化的 `enrolled`，缺 `enrolled` 跳过，跨模式累计变化次数。
 - `info`/`allInfo` 的毫秒时间戳、剩余 TTL、课程数、过期标记、文件大小与缺失状态。
+- 任务 018：`set` 写入 `enrollmentsUpdatedAt`、`getEnrollmentsUpdatedAt` 返回毫秒值、`isEnrollmentStale` 按 12 小时阈值判定；旧缓存缺字段视为过期但课程仍可读；`updateEnrollments` 成功后写入刷新时间（值未变也刷新）。
 
 ## 关系
 
@@ -20,7 +21,7 @@
 
 ### 用例分组
 
-- 结构 / TTL / 清理 / 余量补丁 / 状态信息
+- 结构 / TTL / 清理 / 余量补丁 / 状态信息 / 人数新鲜度（任务 018）
 
 ## 被依赖
 

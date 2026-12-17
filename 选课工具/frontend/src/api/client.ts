@@ -10,6 +10,16 @@ import { getClientId } from '../utils/clientId'
 const BASE = '/api'
 const TIMEOUT_MS = 15000
 
+/**
+ * 全量课程抓取与人数刷新的长请求超时（任务 018 s2）。
+ * 后端首次全量抓取会同步刷新约 6400 门课程的人数，通常需要 20–60 秒，
+ * 不能沿用默认 15 秒超时，否则会表现为「刷新瞬间失败/无变化」。
+ */
+export const LONG_TIMEOUT_MS = 300000
+
+/** 刷新人数分批大小：单批最多 500 门，顺序调用，避免单请求过大。 */
+export const REFRESH_ENROLLMENTS_BATCH_SIZE = 500
+
 export class ApiError extends Error {
   status: number
   constructor(message: string, status: number) {
@@ -245,7 +255,10 @@ export function fetchSchedule(): Promise<ApiResponse<ScheduleCourse[]>> {
   return request<ApiResponse<ScheduleCourse[]>>('/schedule')
 }
 
-export function fetchCourses(filter?: CoursesQuery): Promise<ApiResponse<PaginatedData<CourseInfo>>> {
+export function fetchCourses(
+  filter?: CoursesQuery,
+  behavior?: { timeoutMs?: number },
+): Promise<ApiResponse<PaginatedData<CourseInfo>>> {
   const params = new URLSearchParams()
   if (filter?.mode) params.set('mode', filter.mode)
   if (filter?.keyword) params.set('keyword', filter.keyword)
@@ -263,7 +276,11 @@ export function fetchCourses(filter?: CoursesQuery): Promise<ApiResponse<Paginat
   if (filter?.my_major) params.set('my_major', filter.my_major)
 
   const qs = params.toString()
-  return request<ApiResponse<PaginatedData<CourseInfo>>>(`/courses${qs ? `?${qs}` : ''}`)
+  return request<ApiResponse<PaginatedData<CourseInfo>>>(
+    `/courses${qs ? `?${qs}` : ''}`,
+    undefined,
+    behavior,
+  )
 }
 
 export function fetchFilterOptions(): Promise<ApiResponse<FilterOptions>> {
@@ -350,17 +367,124 @@ export interface EnrollmentUpdate {
 
 export interface RefreshResult {
   updates: EnrollmentUpdate[]
+  /** 服务端成功刷新的门数（任务 018 s1 起返回）。 */
+  updated?: number
+  /** 服务端刷新失败的门数；失败课程不出现在 `updates` 中。 */
+  failed?: number
+  /** 人数记录更新时间（毫秒时间戳）。 */
+  updated_at?: number
 }
 
+export interface RefreshEnrollmentsOptions {
+  signal?: AbortSignal
+  /** 长请求超时；默认 `LONG_TIMEOUT_MS`（300000ms）。 */
+  timeoutMs?: number
+}
+
+/**
+ * 刷新一批课程的人数。
+ *
+ * 该请求可能触发后端首次学期推断与教务逐门查询，因此默认使用 300 秒超时；
+ * 调用方如需短超时可显式传 `timeoutMs`。
+ */
 export function refreshEnrollments(
   courses: Array<{ course_code: string; seq_code: string }>,
-  signal?: AbortSignal,
+  options?: RefreshEnrollmentsOptions,
 ): Promise<ApiResponse<RefreshResult>> {
-  return request<ApiResponse<RefreshResult>>('/courses/refresh-enrollments', {
-    method: 'POST',
-    body: JSON.stringify({ courses }),
-    signal,
-  })
+  return request<ApiResponse<RefreshResult>>(
+    '/courses/refresh-enrollments',
+    {
+      method: 'POST',
+      body: JSON.stringify({ courses }),
+      signal: options?.signal,
+    },
+    { timeoutMs: options?.timeoutMs ?? LONG_TIMEOUT_MS },
+  )
+}
+
+export interface RefreshEnrollmentsProgress {
+  /** 已处理课程数（含失败批）。 */
+  processed: number
+  total: number
+  /** 当前完成的批次序号（从 1 开始）。 */
+  batch: number
+  batches: number
+}
+
+export interface RefreshEnrollmentsBatchSummary {
+  /** 全部成功批次合并后的更新。 */
+  updates: EnrollmentUpdate[]
+  /** 成功刷新门数；单批失败按整批门数计入 `failed`。 */
+  updated: number
+  failed: number
+  batches: number
+  /** 请求失败（网络/服务端）的批次数。 */
+  failedBatches: number
+  updated_at?: number
+}
+
+export interface RefreshEnrollmentsBatchOptions extends RefreshEnrollmentsOptions {
+  /** 每批课程数，默认 500。 */
+  batchSize?: number
+  /** 每批结束后回调，用于展示「刷新中 x/y」。 */
+  onProgress?: (progress: RefreshEnrollmentsProgress) => void
+  /** 成功批次回调；调用方可在此逐批合并内存并持久化。 */
+  onBatch?: (result: RefreshResult, batchIndex: number) => void | Promise<void>
+}
+
+/**
+ * 分批顺序刷新全部课程人数（任务 018 s2）。
+ *
+ * 每批最多 `batchSize`（默认 500）门，单批失败只计入 `failedBatches` 与
+ * `failed`，不阻断后续批次；成功批次通过 `onBatch` 逐批交给调用方合并。
+ */
+export async function refreshEnrollmentsInBatches(
+  courses: Array<{ course_code: string; seq_code: string }>,
+  options?: RefreshEnrollmentsBatchOptions,
+): Promise<RefreshEnrollmentsBatchSummary> {
+  const batchSize = Math.max(1, options?.batchSize ?? REFRESH_ENROLLMENTS_BATCH_SIZE)
+  const total = courses.length
+  const batches = Math.ceil(total / batchSize)
+  const summary: RefreshEnrollmentsBatchSummary = {
+    updates: [],
+    updated: 0,
+    failed: 0,
+    batches,
+    failedBatches: 0,
+  }
+
+  for (
+    let start = 0, batchIndex = 0;
+    start < total;
+    start += batchSize, batchIndex += 1
+  ) {
+    if (options?.signal?.aborted) break
+    const chunk = courses.slice(start, start + batchSize)
+    try {
+      const res = await refreshEnrollments(chunk, options)
+      if (!res.success || !res.data) {
+        throw new ApiError(res.error || '刷新人数失败', 0)
+      }
+      const data = res.data
+      summary.updates.push(...data.updates)
+      summary.updated += data.updated ?? data.updates.length
+      summary.failed += data.failed ?? Math.max(0, chunk.length - data.updates.length)
+      if (data.updated_at !== undefined) summary.updated_at = data.updated_at
+      await options?.onBatch?.(data, batchIndex)
+    } catch {
+      // 单批失败（网络/服务端）不阻断后续批次；该批课程计入失败数，无可合并数据。
+      summary.failedBatches += 1
+      summary.failed += chunk.length
+    }
+    options?.onProgress?.({
+      processed: Math.min(start + chunk.length, total),
+      total,
+      batch: batchIndex + 1,
+      batches,
+    })
+  }
+
+  return summary
 }
 
 // ── 抢课 API ──────────────────────────────────────────────

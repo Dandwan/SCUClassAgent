@@ -419,6 +419,42 @@ describe("连接测试", () => {
     );
     expect(result.ok).toBe(true);
     expect(result.supports_tools).toBe(false);
+    expect(result.message).toContain("未返回工具调用");
+    expect(result.message).not.toContain("明确不支持");
+  });
+
+  it("400 且明确不支持 tools 时给出明确提示", async () => {
+    const harness = fakeFetch(async () =>
+      jsonResponse({ error: { message: "tools is not supported" } }, 400),
+    );
+    const result = await probeTools(
+      "https://api.example.com/v1",
+      "model-a",
+      FAKE_KEY,
+      harness.fetchImpl,
+    );
+    expect(result.ok).toBe(false);
+    expect(result.supports_tools).toBe(false);
+    expect(result.status_code).toBe(400);
+    expect(result.message).toContain("明确不支持");
+    expect(JSON.stringify(result)).not.toContain(FAKE_KEY);
+  });
+
+  it("400 普通参数错误不误判为不支持 tools", async () => {
+    const harness = fakeFetch(async () =>
+      jsonResponse({ error: { message: "Invalid tools parameter" } }, 400),
+    );
+    const result = await probeTools(
+      "https://api.example.com/v1",
+      "model-a",
+      FAKE_KEY,
+      harness.fetchImpl,
+    );
+    expect(result.ok).toBe(false);
+    expect(result.supports_tools).toBe(false);
+    expect(result.message).not.toContain("明确不支持");
+    expect(result.message).not.toContain("不支持原生 tools");
+    expect(JSON.stringify(result)).not.toContain(FAKE_KEY);
   });
 
   it("认证失败安全返回，不含 Key", async () => {

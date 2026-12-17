@@ -35,6 +35,7 @@ import { buildSystemPrompt } from "./prompt.js";
 import {
   ActiveProvider,
   getActiveProvider,
+  isExplicitToolsUnsupported,
   type ProviderStoreOptions,
 } from "./providers.js";
 import { CryptoError } from "./crypto.js";
@@ -335,7 +336,9 @@ export const TOOL_SPECS: readonly ToolSpec[] = Object.freeze([
     "检索可选课程目录（只读）。可按关键词、教师、校区、院系、类别、星期、" +
       "节次范围、课程位置、学分、余量过滤。返回紧凑课程摘要，不含评价；需要评分、" +
       "点名或给分信息时，另行调用 search_teacher_ratings、get_teacher_rating、" +
-      "get_course_ratings 或 search_reviews。需已登录教务系统。",
+      "get_course_ratings 或 search_reviews。需已登录教务系统。" +
+      "结果附带 enrollments_updated_at 与 stale；stale=true 表示人数记录超过 " +
+      "12 小时或未知，应先调用 refresh_enrollments 刷新。",
     obj({
       keyword: STR,
       mode: STR,
@@ -357,6 +360,26 @@ export const TOOL_SPECS: readonly ToolSpec[] = Object.freeze([
       limit: INT,
       offset: INT,
     }),
+  ),
+  tool(
+    "refresh_enrollments",
+    "刷新课程已选人数（只读教务人数接口并写回本地缓存，不执行任何真实选课/抢课）。" +
+      "可选 course_codes（最多 500 个课程号，也接受 课程号/课序号）；" +
+      "不传则刷新当前模式全部缓存课程，需要先通过 sync_courses 或 search_courses 建立缓存。" +
+      "课程人数记录超过 12 小时（stale=true）或未知时，应先调用本工具刷新；" +
+      "不要用过期数据下结论。",
+    obj({
+      course_codes: { type: "array", items: STR, maxItems: 500 },
+      mode: STR,
+    }),
+  ),
+  tool(
+    "sync_courses",
+    "同步教务可选课程列表（只读课程列表接口）并按需刷新全部已选人数，结果写入本地缓存；" +
+      "只返回计数与新鲜度摘要，不回传全部课程。mode 可选 free/plan/depart/school（默认 free），" +
+      "refresh_enrollments 默认 true。课程人数记录超过 12 小时（stale=true）或未知时，" +
+      "应先调用刷新工具；不要用过期数据下结论。不执行任何真实选课/抢课。",
+    obj({ mode: STR, refresh_enrollments: BOOL }),
   ),
   tool(
     "get_course_detail",
@@ -785,11 +808,76 @@ async function toolSearchCourses(
   }
   const query: CourseQuery = courseQuerySchema.parse(filtered);
   const courses = await ctx.runtime.planTools.searchCourses(client, query);
-  return {
+  const freshness = await ctx.runtime.planTools.enrollmentFreshness(query.mode);
+  const result: Record<string, unknown> = {
     count: courses.length,
     courses: courses.slice(0, MAX_SEARCH_RESULTS),
     truncated: courses.length > MAX_SEARCH_RESULTS,
+    enrollments_updated_at: freshness.enrollments_updated_at,
+    stale: freshness.stale,
   };
+  if (freshness.stale) {
+    result.stale_hint =
+      "课程人数记录超过 12 小时或未知，请先调用 refresh_enrollments 刷新，" +
+      "不要用过期数据下结论。";
+  }
+  return result;
+}
+
+/** 解析课程模式；非法值返回 null，由工具返回可读错误。 */
+function parseCourseMode(value: unknown): string | null {
+  const mode = String(value ?? "free").trim() || "free";
+  return ["free", "plan", "depart", "school"].includes(mode) ? mode : null;
+}
+
+async function toolRefreshEnrollments(
+  ctx: ToolContext,
+  args: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const client = await ctx.jwClient();
+  if (client === null) {
+    return loginHint();
+  }
+  const mode = parseCourseMode(args.mode);
+  if (mode === null) {
+    return { error: "mode 必须是 free、plan、depart 或 school" };
+  }
+  const rawCodes = Array.isArray(args.course_codes) ? args.course_codes : [];
+  const codes = [
+    ...new Set(
+      rawCodes
+        .filter((item): item is string => typeof item === "string")
+        .map((item) => item.trim())
+        .filter(Boolean),
+    ),
+  ];
+  if (codes.length > 500) {
+    return { error: "course_codes 最多 500 门" };
+  }
+  return ctx.runtime.planTools.refreshEnrollments(
+    client,
+    mode,
+    codes.length > 0 ? codes : null,
+  );
+}
+
+async function toolSyncCourses(
+  ctx: ToolContext,
+  args: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const client = await ctx.jwClient();
+  if (client === null) {
+    return loginHint();
+  }
+  const mode = parseCourseMode(args.mode);
+  if (mode === null) {
+    return { error: "mode 必须是 free、plan、depart 或 school" };
+  }
+  const refresh =
+    args.refresh_enrollments === undefined
+      ? true
+      : Boolean(args.refresh_enrollments);
+  return ctx.runtime.planTools.syncCourses(client, mode, refresh);
 }
 
 async function toolGetCourseDetail(
@@ -1718,6 +1806,8 @@ type ToolHandler = (
 
 const HANDLERS = new Map<string, ToolHandler>([
   ["search_courses", toolSearchCourses],
+  ["refresh_enrollments", toolRefreshEnrollments],
+  ["sync_courses", toolSyncCourses],
   ["get_course_detail", toolGetCourseDetail],
   ["search_teacher_ratings", toolSearchTeacherRatings],
   ["get_teacher_rating", toolGetTeacherRating],
@@ -1881,6 +1971,71 @@ async function resolveSystemPrompt(
   }
 }
 
+/**
+ * 请求前规范化会话消息中的工具轮次，避免因格式细节触发上游 400：
+ *
+ * - assistant 的 `tool_calls[].function.arguments` 为空时补 `"{}"`；
+ * - 缺失 `tool_call_id` 的 tool 消息不发送（无法与 assistant 配对）；
+ * - assistant 有 `tool_calls` 时不发送空 `content`，其余 content 统一为字符串。
+ */
+export function normalizeToolTurnMessages(
+  messages: readonly ChatMessage[],
+): Array<Record<string, unknown>> {
+  const normalized: Array<Record<string, unknown>> = [];
+  for (const message of messages) {
+    if (message.role === "assistant") {
+      const entry: Record<string, unknown> = { role: "assistant" };
+      const calls =
+        Array.isArray(message.tool_calls) && message.tool_calls.length > 0
+          ? message.tool_calls
+          : null;
+      if (typeof message.content === "string") {
+        entry.content = message.content;
+      } else if (calls === null) {
+        entry.content = "";
+      }
+      if (calls !== null) {
+        entry.tool_calls = calls.map((call) => ({
+          id: call.id,
+          type: "function",
+          function: {
+            name: call.function.name,
+            arguments:
+              typeof call.function.arguments === "string" &&
+              call.function.arguments.trim() !== ""
+                ? call.function.arguments
+                : "{}",
+          },
+        }));
+      }
+      normalized.push(entry);
+      continue;
+    }
+
+    if (message.role === "tool") {
+      if (!message.tool_call_id) {
+        continue;
+      }
+      const content = message.content;
+      normalized.push({
+        role: "tool",
+        tool_call_id: message.tool_call_id,
+        content:
+          typeof content === "string" ? content : content == null ? "" : String(content),
+      });
+      continue;
+    }
+
+    const content = message.content;
+    normalized.push({
+      role: message.role,
+      content:
+        typeof content === "string" ? content : content == null ? "" : String(content),
+    });
+  }
+  return normalized;
+}
+
 function buildPayload(
   provider: ActiveProvider,
   conversation: Conversation,
@@ -1891,7 +2046,7 @@ function buildPayload(
       content: conversation.system_prompt || settings.aiSystemPrompt,
     },
   ];
-  messages.push(...(conversation.messages as unknown as Array<Record<string, unknown>>));
+  messages.push(...normalizeToolTurnMessages(conversation.messages));
   return {
     model: provider.model,
     messages,
@@ -1945,9 +2100,68 @@ function finalizeToolCalls(acc: Map<number, ToolCall>): ToolCall[] {
 
 // ── 上游流式调用 ─────────────────────────────────────────────
 
+/** 去除错误体中可能出现的 Authorization / API Key / 密钥等敏感片段。 */
+function redactUpstreamText(text: string): string {
+  return text
+    .replace(/Bearer\s+[^\s"',}]+/gi, "Bearer [已隐藏]")
+    .replace(
+      /\b(api[_-]?key|authorization|secret|password|token)\b\s*[:=]\s*("[^"]*"|'[^']*'|[^\s,}]+)/gi,
+      "$1=[已隐藏]",
+    )
+    .replace(/\bsk-[A-Za-z0-9_-]{4}[A-Za-z0-9_-]+/g, "sk-[已隐藏]");
+}
+
+/** 把空白折叠为单个空格并截断到 `maxLength` 字符。 */
+function truncateUpstreamText(text: string, maxLength: number): string {
+  const collapsed = text.replace(/\s+/g, " ").trim();
+  if (collapsed.length <= maxLength) {
+    return collapsed;
+  }
+  return `${collapsed.slice(0, Math.max(1, maxLength - 1))}…`;
+}
+
+function extractErrorMessage(value: unknown): string {
+  if (typeof value === "string") {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = extractErrorMessage(item);
+      if (found) {
+        return found;
+      }
+    }
+    return "";
+  }
+  if (isPlainJsonObject(value)) {
+    for (const key of ["message", "error", "detail", "msg"]) {
+      const found = extractErrorMessage(value[key]);
+      if (found) {
+        return found;
+      }
+    }
+  }
+  return "";
+}
+
+/**
+ * 从上游错误体提取脱敏、截断的中文摘要（供日志与可读错误使用）。
+ * 解析失败时回退到原始文本；绝不包含 Authorization / Key / 密文。
+ */
+export function summarizeUpstreamBody(body: string, maxLength = 200): string {
+  const redacted = redactUpstreamText(body || "");
+  let raw = "";
+  try {
+    raw = extractErrorMessage(JSON.parse(redacted));
+  } catch {
+    raw = "";
+  }
+  const text = raw || redacted;
+  return truncateUpstreamText(text, maxLength);
+}
+
 /** 把上游 HTTP 状态码与错误体映射为可读中文（不含 Key）。 */
 export function classifyHttpError(status: number, body: string): string {
-  const text = (body || "").toLowerCase();
   if (status === 401) {
     return "上游认证失败，请检查 API Key";
   }
@@ -1960,16 +2174,15 @@ export function classifyHttpError(status: number, body: string): string {
   if (status === 429) {
     return "上游限流，请稍后重试";
   }
-  if (
-    (status === 400 || status === 404 || status === 422) &&
-    (text.includes("tool") ||
-      text.includes("function") ||
-      text.includes("tools"))
-  ) {
-    return "上游不支持原生 tools（本工具不做 JSON 降级），请更换支持 tool calling 的模型";
-  }
   if (status === 400 || status === 422) {
-    return "上游拒绝了请求，请检查模型是否支持原生 tools 与流式调用";
+    // 仅当上游明确表示不支持 tools 时才提示更换模型；普通参数错误不再误判。
+    if (isExplicitToolsUnsupported(status, body)) {
+      return "上游不支持原生 tools（本工具不做 JSON 降级），请更换支持 tool calling 的模型";
+    }
+    const summary = summarizeUpstreamBody(body);
+    return summary
+      ? `上游请求被拒绝：${summary}`
+      : "上游请求被拒绝，请检查模型是否支持原生 tools 与流式调用";
   }
   return `上游返回 HTTP ${status}，请稍后重试`;
 }
@@ -2066,6 +2279,15 @@ export async function* defaultStreamChat(
 
     if (response.status !== 200) {
       const body = await readErrorBody(response);
+      if (response.status >= 400 && response.status < 500) {
+        // 仅记录到服务端日志：脱敏并截断，不进入 SSE 或响应。
+        console.warn(
+          `AI upstream rejected request: status=${response.status} body=${summarizeUpstreamBody(
+            body,
+            500,
+          )}`,
+        );
+      }
       throw new AgentUpstreamError(
         classifyHttpError(response.status, body),
       );

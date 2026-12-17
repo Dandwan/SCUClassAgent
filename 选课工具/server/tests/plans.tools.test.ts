@@ -31,18 +31,22 @@ import {
   LoginRequiredError,
   PlanTools,
   type FetchAvailableCoursesFn,
+  type RefreshEnrollmentsFn,
   type ResolvePlanItemFn,
   type ScheduleItemsFn,
 } from "../src/plans/tools.js";
+import { CourseCache } from "../src/cache/cacheManager.js";
 
 const FIXED_TS = "2026-01-01T00:00:00+00:00";
 
 let dir: string;
 let store: PlanStore;
+let cache: CourseCache;
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "scu-plan-tools-"));
   store = new PlanStore({ baseDir: dir, logger: { warn() {} } });
+  cache = new CourseCache({ dir: join(dir, "courses") });
 });
 
 afterEach(async () => {
@@ -122,6 +126,8 @@ function makeTools(
     resolvePlanItem?: ResolvePlanItemFn;
     scheduleItems?: ScheduleItemsFn;
     fetchAvailableCourses?: FetchAvailableCoursesFn;
+    courseCache?: CourseCache;
+    refreshEnrollments?: RefreshEnrollmentsFn;
   } = {},
 ): PlanTools {
   return new PlanTools({
@@ -129,6 +135,8 @@ function makeTools(
     resolvePlanItem: options.resolvePlanItem,
     scheduleItems: options.scheduleItems,
     fetchAvailableCourses: options.fetchAvailableCourses,
+    courseCache: options.courseCache ?? cache,
+    refreshEnrollments: options.refreshEnrollments,
   });
 }
 
@@ -297,6 +305,146 @@ describe("searchCourses", () => {
     }
     const slots = summary.time_slots as TimeSlot[];
     expect(slots[0].weekday).toBe(1);
+  });
+});
+
+describe("人数刷新与课程同步", () => {
+  const refreshCourses: CourseInfo[] = [
+    courseInfoSchema.parse({
+      course_code: "R1",
+      seq_code: "01",
+      name: "刷新课程一",
+      time_slots: [slot(1, 1, 2)],
+      capacity: 10,
+      enrolled: 1,
+      remaining: 5,
+    }),
+    courseInfoSchema.parse({
+      course_code: "R2",
+      seq_code: "01",
+      name: "刷新课程二",
+      time_slots: [slot(2, 5, 2)],
+      capacity: 10,
+      enrolled: 2,
+      remaining: 5,
+    }),
+  ];
+
+  function fakeRefresh(
+    seen: string[],
+    value = 42,
+  ): RefreshEnrollmentsFn {
+    return async (_client, targets) => {
+      for (const target of targets) {
+        target.enrolled = value;
+        seen.push(`${target.course_code}/${target.seq_code}`);
+      }
+      return { updated: targets.length, failed: 0 };
+    };
+  }
+
+  it("刷新全部缓存课程并写入新鲜度", async () => {
+    await cache.set("free", refreshCourses);
+    const seen: string[] = [];
+    const tools = makeTools({
+      courseCache: cache,
+      refreshEnrollments: fakeRefresh(seen),
+    });
+
+    const summary = await tools.refreshEnrollments({}, "free");
+
+    expect(summary).toMatchObject({
+      mode: "free",
+      updated: 2,
+      failed: 0,
+      total: 2,
+      stale: false,
+    });
+    expect(typeof summary.updated_at).toBe("number");
+    expect(seen).toEqual(["R1/01", "R2/01"]);
+    const stored = await cache.get("free");
+    expect(stored!.map((course) => course.enrolled)).toEqual([42, 42]);
+  });
+
+  it("courseCodes 只刷新匹配的课程", async () => {
+    await cache.set("free", refreshCourses);
+    const seen: string[] = [];
+    const tools = makeTools({
+      courseCache: cache,
+      refreshEnrollments: fakeRefresh(seen, 7),
+    });
+
+    const summary = await tools.refreshEnrollments({}, "free", ["R1"]);
+
+    expect(summary).toMatchObject({ updated: 1, failed: 0, total: 1 });
+    expect(seen).toEqual(["R1/01"]);
+    const stored = await cache.get("free");
+    expect(stored!.find((course) => course.course_code === "R2")!.enrolled).toBe(
+      2,
+    );
+  });
+
+  it("无缓存时返回 0 并提示先同步", async () => {
+    const tools = makeTools({ refreshEnrollments: fakeRefresh([]) });
+    const summary = await tools.refreshEnrollments({}, "free");
+    expect(summary).toMatchObject({ updated: 0, failed: 0, total: 0 });
+    expect(String(summary.message)).toContain("sync_courses");
+  });
+
+  it("12 小时内的记录视为新鲜，缺失视为过期", async () => {
+    const tools = makeTools();
+    expect((await tools.enrollmentFreshness("free")).stale).toBe(true);
+
+    await cache.set("free", [], undefined, Date.now());
+    const fresh = await tools.enrollmentFreshness("free");
+    expect(fresh.stale).toBe(false);
+    expect(typeof fresh.enrollments_updated_at).toBe("number");
+
+    await cache.set(
+      "free",
+      [],
+      undefined,
+      Date.now() - 13 * 60 * 60 * 1000,
+    );
+    expect((await tools.enrollmentFreshness("free")).stale).toBe(true);
+  });
+
+  it("syncCourses 拉取课程并刷新，只返回计数摘要", async () => {
+    await cache.set("free", refreshCourses);
+    const courses = refreshCourses.map((course) => ({ ...course }));
+    const seen: string[] = [];
+    const tools = makeTools({
+      courseCache: cache,
+      fetchAvailableCourses: async () => courses,
+      refreshEnrollments: fakeRefresh(seen, 9),
+    });
+
+    const summary = await tools.syncCourses({}, "free", true);
+
+    expect(summary).toMatchObject({
+      mode: "free",
+      updated: 2,
+      failed: 0,
+      total: 2,
+      stale: false,
+    });
+    expect(summary).not.toHaveProperty("courses");
+    expect(seen).toEqual(["R1/01", "R2/01"]);
+  });
+
+  it("syncCourses 可关闭人数刷新", async () => {
+    await cache.set("free", refreshCourses);
+    const tools = makeTools({
+      courseCache: cache,
+      fetchAvailableCourses: async () =>
+        refreshCourses.map((course) => ({ ...course })),
+      refreshEnrollments: fakeRefresh([]),
+    });
+
+    const summary = await tools.syncCourses({}, "free", false);
+
+    expect(summary).toMatchObject({ updated: 0, failed: 0, total: 2 });
+    expect(summary).not.toHaveProperty("courses");
   });
 });
 

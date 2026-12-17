@@ -3,7 +3,8 @@
  *
  * 每个选课模式（free/plan/depart/school）一个 JSON 文件，落盘格式与旧版一致：
  * `{ version, cachedAt, expiresAt, count, courses }`，默认 TTL 3 天。任务 016 起
- * 额外持久化抓取响应的学期 `planCode`（`zxjxjhh`）；旧文件缺失该字段仍可读。
+ * 额外持久化抓取响应的学期 `planCode`（`zxjxjhh`）；任务 018 起持久化人数刷新
+ * 时间 `enrollmentsUpdatedAt`（毫秒）；旧文件缺失这些字段仍可读。
  * 缓存目录改为用户 cache（`COURSE_CACHE_DIR`，默认
  * `~/.cache/scu-course-tool/courses`），不写项目目录或安装目录。
  *
@@ -41,6 +42,11 @@ export interface CourseCacheEntry {
   courses: CourseInfo[];
   /** 抓取该模式时教务返回的学期（`zxjxjhh`）；旧缓存文件可能缺失。 */
   planCode?: string;
+  /**
+   * 已选人数（`enrolled`）最近一次刷新时间，毫秒级 Unix 时间戳。
+   * 旧缓存文件可能缺失，缺失时视为「未知/过期」。
+   */
+  enrollmentsUpdatedAt?: number;
 }
 
 export interface CourseCacheInfo {
@@ -133,11 +139,17 @@ export class CourseCache {
     }
   }
 
-  /** 覆盖写入指定模式的缓存。写入失败仅忽略。 */
+  /**
+   * 覆盖写入指定模式的缓存。写入失败仅忽略。
+   *
+   * `enrollmentsUpdatedAt` 为人数刷新时间（毫秒）；省略表示「未知/过期」，
+   * 由后续 `updateEnrollments` 或全量抓取后的刷新补齐。
+   */
   async set(
     mode: string,
     courses: readonly CourseInfo[],
     planCode?: string,
+    enrollmentsUpdatedAt?: number,
   ): Promise<void> {
     await this.ensureCacheDir();
     const now = this.nowSeconds();
@@ -150,6 +162,12 @@ export class CourseCache {
     };
     if (planCode) {
       entry.planCode = planCode;
+    }
+    if (
+      enrollmentsUpdatedAt !== undefined &&
+      Number.isFinite(enrollmentsUpdatedAt)
+    ) {
+      entry.enrollmentsUpdatedAt = enrollmentsUpdatedAt;
     }
     try {
       await writeJsonFileAtomic(this.pathFor(mode), entry);
@@ -190,6 +208,62 @@ export class CourseCache {
     const planCode =
       typeof record.planCode === "string" ? record.planCode.trim() : "";
     return planCode || null;
+  }
+
+  /**
+   * 读取已选人数刷新时间（毫秒级 Unix 时间戳）。
+   *
+   * 缓存过期、版本不符、文件损坏或缺少 `enrollmentsUpdatedAt`（旧缓存）时
+   * 返回 `null`；与 `getPlanCode` 一样不删除旧文件。
+   */
+  async getEnrollmentsUpdatedAt(mode: string): Promise<number | null> {
+    await this.ensureCacheDir();
+    const path = this.pathFor(mode);
+
+    let data: unknown;
+    try {
+      data = await readJsonFile<unknown>(path);
+    } catch {
+      return null;
+    }
+    if (data === null || typeof data !== "object" || Array.isArray(data)) {
+      return null;
+    }
+
+    const record = data as Partial<CourseCacheEntry>;
+    const cachedAt = Number(record.cachedAt ?? 0);
+    if (this.nowSeconds() - cachedAt > this.ttlSeconds) {
+      return null;
+    }
+    if (record.version !== COURSE_CACHE_VERSION) {
+      return null;
+    }
+    const updatedAt = record.enrollmentsUpdatedAt;
+    return typeof updatedAt === "number" && Number.isFinite(updatedAt)
+      ? updatedAt
+      : null;
+  }
+
+  /**
+   * 判断某模式的人数记录是否过期。
+   *
+   * 缺失 `enrollmentsUpdatedAt`（旧缓存/未知）或记录早于 `maxAgeSeconds` 时
+   * 返回 `true`；读取异常按过期处理，避免刷新逻辑被吞掉。
+   */
+  async isEnrollmentStale(
+    mode: string,
+    maxAgeSeconds: number,
+  ): Promise<boolean> {
+    let updatedAt: number | null;
+    try {
+      updatedAt = await this.getEnrollmentsUpdatedAt(mode);
+    } catch {
+      return true;
+    }
+    if (updatedAt === null) {
+      return true;
+    }
+    return this.now() - updatedAt > maxAgeSeconds * 1000;
   }
 
   /** 删除缓存；`mode` 为空时删除所有 JSON 文件。返回删除文件数。 */
@@ -264,6 +338,7 @@ export class CourseCache {
         ? (data.courses as Array<Record<string, unknown>>)
         : [];
       let changed = false;
+      let matched = false;
 
       for (const update of updates) {
         if (update.enrolled === null || update.enrolled === undefined) {
@@ -274,6 +349,7 @@ export class CourseCache {
             course.course_code === update.course_code &&
             course.seq_code === update.seq_code
           ) {
+            matched = true;
             const old = Number(course.enrolled ?? 0);
             course.enrolled = update.enrolled;
             if (old !== update.enrolled) {
@@ -285,7 +361,12 @@ export class CourseCache {
         }
       }
 
-      if (changed) {
+      if (matched) {
+        // 只要写入了实时人数，即使值未变化也标记为已刷新（任务 018）。
+        data.enrollmentsUpdatedAt = this.now();
+      }
+
+      if (changed || matched) {
         try {
           await writeJsonFileAtomic(path, data);
         } catch {

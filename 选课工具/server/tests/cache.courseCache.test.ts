@@ -260,3 +260,52 @@ describe("CourseCache", () => {
     expect(all.map((item) => item.mode)).toEqual(["free", "plan"]);
   });
 });
+
+describe("人数新鲜度（任务 018）", () => {
+  it("set 写入刷新时间，isEnrollmentStale 按阈值判定", async () => {
+    let now = 1_000_000;
+    const cache = new CourseCache({ dir: tempDir, now: () => now });
+    const courses = [course({ course_code: "C1", seq_code: "01", name: "A" })];
+
+    await cache.set("free", courses, "2026-2027-1-1", now);
+    expect(await cache.getEnrollmentsUpdatedAt("free")).toBe(now);
+    expect(await cache.isEnrollmentStale("free", 43200)).toBe(false);
+
+    now += 43200 * 1000 + 1;
+    expect(await cache.isEnrollmentStale("free", 43200)).toBe(true);
+    // 12 小时过期不改缓存 TTL，课程仍可读。
+    expect(await cache.get("free")).toHaveLength(1);
+  });
+
+  it("旧缓存缺 enrollmentsUpdatedAt 视为过期但课程仍可读", async () => {
+    const cache = new CourseCache({ dir: tempDir });
+    await cache.set("free", [
+      course({ course_code: "C1", seq_code: "01", name: "A" }),
+    ]);
+
+    expect(await cache.get("free")).toHaveLength(1);
+    expect(await cache.getEnrollmentsUpdatedAt("free")).toBeNull();
+    expect(await cache.isEnrollmentStale("free", 43200)).toBe(true);
+  });
+
+  it("updateEnrollments 成功后写入刷新时间（值未变也刷新）", async () => {
+    let now = 2_000_000;
+    const cache = new CourseCache({ dir: tempDir, now: () => now });
+    await cache.set("free", [
+      course({ course_code: "C1", seq_code: "01", name: "A", enrolled: 1 }),
+    ]);
+    expect(await cache.getEnrollmentsUpdatedAt("free")).toBeNull();
+
+    await cache.updateEnrollments([
+      { course_code: "C1", seq_code: "01", enrolled: 5 },
+    ]);
+    expect(await cache.getEnrollmentsUpdatedAt("free")).toBe(now);
+    expect(await cache.isEnrollmentStale("free", 43200)).toBe(false);
+
+    now += 1000;
+    await cache.updateEnrollments([
+      { course_code: "C1", seq_code: "01", enrolled: 5 },
+    ]);
+    expect(await cache.getEnrollmentsUpdatedAt("free")).toBe(now);
+  });
+});

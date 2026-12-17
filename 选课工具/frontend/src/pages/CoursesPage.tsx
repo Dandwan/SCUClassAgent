@@ -22,7 +22,16 @@
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCourses, useSchedule, useFilterOptions, useFullCachedCourses } from '../hooks/useCourses'
-import { fetchCourses, refreshEnrollments, fetchMajors, ApiError, type CourseInfo, type SingleSelectResult } from '../api/client'
+import {
+  fetchCourses,
+  refreshEnrollmentsInBatches,
+  fetchMajors,
+  ApiError,
+  LONG_TIMEOUT_MS,
+  type CourseInfo,
+  type EnrollmentUpdate,
+  type SingleSelectResult,
+} from '../api/client'
 import { setFullCache, clearFullCache, clearPageCache, CACHE_TTL } from '../utils/courseCache'
 import { usePlans, useAddPlanItem } from '../hooks/usePlans'
 import {
@@ -364,6 +373,8 @@ export default function CoursesPage() {
 
   // ── 刷新人数状态 ──
   const [refreshingEnroll, setRefreshingEnroll] = useState(false)
+  const [refreshProgress, setRefreshProgress] = useState<{ processed: number; total: number } | null>(null)
+  const [refreshMessage, setRefreshMessage] = useState<string | null>(null)
   const [lastRefreshTime, setLastRefreshTime] = useState<string>('')
 
   // ── 强制刷新标记（用户点击刷新按钮时触发，清除缓存后要求重新获取） ──
@@ -468,6 +479,13 @@ export default function CoursesPage() {
   const queryClient = useQueryClient()
   const { data: cachedCourses } = useFullCachedCourses(filter.mode)
 
+  // 「刷新人数」的目标：当前模式下全部缓存课程。
+  // React Query 命中全量缓存时优先用它；全量获取完成但尚未回写 React Query 时用 fullState。
+  const allCachedCourses = useMemo(
+    () => (cachedCourses && cachedCourses.length > 0 ? cachedCourses : fullState.courses),
+    [cachedCourses, fullState.courses],
+  )
+
   // ── 缓存加载 ──
   // 切换 mode / 强制刷新 / 缓存数据变化时，统一处理状态重置与恢复
   //
@@ -540,7 +558,11 @@ export default function CoursesPage() {
     queryKey: ['fullPage', filter.mode, fullPage, fullTick],
     queryFn: () => {
       if (!fullPage || fullPhase !== 'running') return null as any
-      return fetchCourses({ mode: filter.mode, page: fullPage, page_size: 50, skip_enrollments: true, my_major: filter.myMajor || undefined })
+      // 后端首次全量抓取会同步刷新约 6400 门人数，必须显式放宽超时。
+      return fetchCourses(
+        { mode: filter.mode, page: fullPage, page_size: 50, skip_enrollments: true, my_major: filter.myMajor || undefined },
+        { timeoutMs: LONG_TIMEOUT_MS },
+      )
     },
     enabled: fullPhase === 'running' && fullPage !== null,
     staleTime: 5 * 60 * 1000,
@@ -717,69 +739,100 @@ export default function CoursesPage() {
   const allSelected = selectableCourses.length > 0 &&
     selectableCourses.every(c => selectedKeys.has(`${c.course_code}_${c.seq_code}`))
 
-  // ── 刷新选课人数 ──
+  // ── 刷新选课人数（任务 018 s2：刷新当前模式全部缓存课程） ──
+
+  /** 将一批实时人数合并进 fullState 与 React Query 共享缓存。 */
+  const applyEnrollmentUpdates = useCallback((updates: EnrollmentUpdate[]) => {
+    if (updates.length === 0) return
+    const updateMap = new Map<string, number>()
+    for (const u of updates) {
+      updateMap.set(`${u.course_code}_${u.seq_code}`, u.enrolled)
+    }
+    const mergeEnrolled = (courses: CourseInfo[]) =>
+      courses.map(c => {
+        const newEnrolled = updateMap.get(`${c.course_code}_${c.seq_code}`)
+        return newEnrolled === undefined ? c : { ...c, enrolled: newEnrolled }
+      })
+
+    // 概率在 displayResult 中立即重算；同步 React Query 后刷新页面仍保留实时人数。
+    setFullState(prev => ({ ...prev, courses: mergeEnrolled(prev.courses) }))
+    queryClient.setQueryData<CourseInfo[] | null | undefined>(
+      ['fullCachedCourses', filter.mode],
+      prev => (prev ? mergeEnrolled(prev) : prev),
+    )
+  }, [filter.mode, queryClient])
+
+  /** 把一批人数更新写回后端磁盘缓存，保证刷新页面后概率仍按实时人数计算。 */
+  const persistEnrollmentUpdates = useCallback(async (updates: EnrollmentUpdate[]) => {
+    if (updates.length === 0) return
+    try {
+      const res = await fetch('/api/courses/cache/enrollments', {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Client-Id': getClientId(),
+        },
+        body: JSON.stringify({
+          courses: updates.map(u => ({
+            course_code: u.course_code,
+            seq_code: u.seq_code,
+            enrolled: u.enrolled,
+          })),
+        }),
+      })
+      if (!res.ok) {
+        console.warn('持久化选课人数缓存失败:', res.status, res.statusText)
+      }
+    } catch (persistError) {
+      console.warn('持久化选课人数缓存失败:', persistError)
+    }
+  }, [])
+
   const handleRefreshEnrollments = useCallback(async () => {
-    if (showingCourses.length === 0 || refreshingEnroll) return
+    if (refreshingEnroll) return
+    const targets = allCachedCourses
+    if (targets.length === 0) return
 
     setRefreshingEnroll(true)
+    setRefreshMessage(null)
+    setRefreshProgress({ processed: 0, total: targets.length })
     try {
-      const res = await refreshEnrollments(
-        showingCourses.map(c => ({ course_code: c.course_code, seq_code: c.seq_code })),
-      )
-      if (res.success && res.data?.updates) {
-        const updates = res.data.updates
-        const updateMap = new Map<string, number>()
-        for (const u of updates) {
-          updateMap.set(`${u.course_code}_${u.seq_code}`, u.enrolled)
-        }
-
-        const mergeEnrolled = (courses: CourseInfo[]) =>
-          courses.map(c => {
-            const newEnrolled = updateMap.get(`${c.course_code}_${c.seq_code}`)
-            return newEnrolled === undefined ? c : { ...c, enrolled: newEnrolled }
-          })
-
-        // 更新 fullState 中的 enrolled（概率在 displayResult 中立即重算）
-        setFullState(prev => ({ ...prev, courses: mergeEnrolled(prev.courses) }))
-
-        // 同步 React Query 共享缓存，刷新页面后仍保留实时人数
-        queryClient.setQueryData<CourseInfo[] | null | undefined>(
-          ['fullCachedCourses', filter.mode],
-          prev => (prev ? mergeEnrolled(prev) : prev),
-        )
-
-        // 兼容既有缓存接口（当前为后端缓存，setFullCache 为空实现，不做重复写入）
-        if (hasCacheData || cacheSource === 'full' || fullPhase === 'done') {
-          setFullCache(filter.mode, mergeEnrolled(fullState.courses))
-        }
-
-        // 持久化到后端磁盘缓存，刷新页面后概率仍按实时人数计算
-        void fetch('/api/courses/cache/enrollments', {
-          method: 'PATCH',
-          credentials: 'include',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Client-Id': getClientId(),
+      const summary = await refreshEnrollmentsInBatches(
+        targets.map(c => ({ course_code: c.course_code, seq_code: c.seq_code })),
+        {
+          timeoutMs: LONG_TIMEOUT_MS,
+          onProgress: progress => {
+            setRefreshProgress({ processed: progress.processed, total: progress.total })
           },
-          body: JSON.stringify({
-            courses: updates.map(u => ({
-              course_code: u.course_code,
-              seq_code: u.seq_code,
-              enrolled: u.enrolled,
-            })),
-          }),
-        }).catch((persistError) => {
-          console.warn('持久化选课人数缓存失败:', persistError)
-        })
+          // 每批完成立即合并并持久化；单批失败不影响后续批次。
+          onBatch: async batch => {
+            applyEnrollmentUpdates(batch.updates)
+            await persistEnrollmentUpdates(batch.updates)
+          },
+        },
+      )
 
-        setLastRefreshTime(new Date().toLocaleTimeString())
+      setLastRefreshTime(new Date().toLocaleTimeString())
+      if (summary.failed === 0) {
+        setRefreshMessage(`✅ 人数刷新完成：成功 ${summary.updated} 门`)
+      } else if (summary.updated === 0) {
+        setRefreshMessage(
+          `❌ 人数刷新失败：${summary.failed} 门未更新${summary.failedBatches > 0 ? `（${summary.failedBatches} 批请求失败）` : ''}`,
+        )
+      } else {
+        setRefreshMessage(
+          `⚠️ 人数刷新完成：成功 ${summary.updated} 门，失败 ${summary.failed} 门${summary.failedBatches > 0 ? `（${summary.failedBatches} 批请求失败）` : ''}`,
+        )
       }
     } catch (e) {
       console.error('刷新选课人数失败:', e)
+      setRefreshMessage(`❌ 人数刷新失败：${e instanceof Error ? e.message : '未知错误'}`)
     } finally {
       setRefreshingEnroll(false)
+      setRefreshProgress(null)
     }
-  }, [showingCourses, refreshingEnroll, cacheSource, fullPhase, fullState.courses, filter.mode, queryClient])
+  }, [allCachedCourses, refreshingEnroll, applyEnrollmentUpdates, persistEnrollmentUpdates])
 
   // ── 强制刷新 ──
   const handleFullRefresh = useCallback(async () => {
@@ -1262,7 +1315,7 @@ export default function CoursesPage() {
         <div className="head-actions">
           {!hasCacheData && !hasFullCache && fullPhase === 'running' && (
             <span className="tag blue">
-              同步中 {fullState.courses.length}{fullState.total > 0 ? `/${fullState.total}` : ''}
+              同步人数中 {fullState.courses.length}{fullState.total > 0 ? `/${fullState.total}` : ''}
             </span>
           )}
           {(hasCacheData || hasFullCache) && (
@@ -1366,13 +1419,18 @@ export default function CoursesPage() {
             type="button"
             className="btn outline sm"
             onClick={handleRefreshEnrollments}
-            disabled={refreshingEnroll || showingCourses.length === 0}
-            title="仅更新选课人数，不更新课程内容"
+            disabled={refreshingEnroll || allCachedCourses.length === 0}
+            title="刷新当前模式全部缓存课程的人数，不更新课程内容"
           >
-            {refreshingEnroll ? '刷新中…' : lastRefreshTime ? `刷新人数（上次 ${lastRefreshTime}）` : '刷新人数'}
+            {refreshingEnroll
+              ? `刷新中 ${refreshProgress?.processed ?? 0}/${refreshProgress?.total ?? allCachedCourses.length}`
+              : lastRefreshTime ? `刷新人数（上次 ${lastRefreshTime}）` : '刷新人数'}
           </button>
         </div>
       </div>
+      {refreshMessage && (
+        <p className={`toolbar-hint${refreshMessage.startsWith('❌') ? ' danger-text' : ''}`}>{refreshMessage}</p>
+      )}
       {!autoFetch && <p className="toolbar-hint">已暂停全量获取，仅显示当前页面数据。</p>}
 
       {/* ── 加入模拟课表的目标计划 ── */}
