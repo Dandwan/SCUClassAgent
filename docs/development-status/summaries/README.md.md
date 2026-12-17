@@ -2,15 +2,16 @@
 
 ## 功能
 
-项目的使用说明文档。介绍全 TypeScript 架构（Node 22 + Fastify 服务端、React 19 + Vite 前端、Electron 托盘壳）、根目录结构（`server/`、`frontend/`、`desktop/`、`docs/`、`others/`）、快速开始（仓库根直接 `npm install`、`npm run dev:server` / `dev:frontend` / `dev:desktop`）、检查与构建（`test` / `typecheck` / `build` / `lint`）、`npm run dist` 三平台打包与限制、完整环境变量表、运行数据目录、局域网访问开关与升级后需重新登录的说明。
+项目的门面与使用说明。顶部为宣传语「还没选好课？选课工具来助你」与「3 分钟搞定预选」，随后用 9 张界面截图展示登录、概览、选课页面、筛选、评分、评论、模拟课表、每周数据与 AI 选课；明确 AI 只填入模拟课表、不改动真实选课。中段为「开源与下载」（GitHub `Dandwan/SCUClassAgent`、可执行文件私聊）与 FAQ（Bug 反馈、中签概率与选课信息准确性、提交成功不等于已选上、AI API 需自行提供）。下半部分保留技术栈、根目录结构、快速开始/检查/打包、功能清单、环境变量表、运行数据、局域网访问与已知限制。
 
 ## 提供
 
-- 开发、构建、打包与打包平台限制说明。
-- 环境变量、数据目录与运行数据兼容说明。
+- 宣传文案、功能截图与免责说明。
+- 开发、构建、打包、配置与运行数据说明。
 
 ## 调用 / 引用
 
+- `docs/assets/screenshots/*.png` — 功能截图。
 - `server/src/config.ts` — 环境变量与默认值来源。
 - `desktop/electron-builder.yml` — 打包目标平台配置。
 
@@ -24,6 +25,10 @@
 
 - `npm run dev:server` / `dev:frontend` / `dev:desktop`
 - `npm test` / `npm run typecheck` / `npm run build` / `npm run dist`
+
+### 链接
+
+- `https://github.com/Dandwan/SCUClassAgent`
 
 ### 数据目录
 

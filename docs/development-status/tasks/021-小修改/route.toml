@@ -1,0 +1,31 @@
+# 实现路线的阶段与门禁。由规划 agent 填写，编排器校验后注册。
+
+task = "021-小修改"
+
+[[stages]]
+id = "s1"
+title = "README 宣传化改写与远端同步"
+scope = [
+  "README.md",
+  "docs/development-status/summaries/README.md.md",
+  "docs/development-status/tasks/021-小修改/report.md",
+]
+instruction = """
+按提案改写 `README.md` 为宣传文案风格（9 张截图、功能亮点、开源下载、FAQ），保留技术说明；同步摘要与 report；配置 origin 并推送。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+  [[stages.gates]]
+  id = "sub_repo"
+  preset = "sub_repo"
