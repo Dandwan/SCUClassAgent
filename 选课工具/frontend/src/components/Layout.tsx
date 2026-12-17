@@ -15,8 +15,12 @@ import GrabTaskBar from './GrabTaskBar'
 import AiSidebar from './AiSidebar'
 
 const AI_OPEN_KEY = 'scuclass.ai.open'
-/** 同源教务入口：复用当前会话的签名 sid 与教务 Cookie，避免重新登录。 */
-const JW_PATH = '/student/index'
+/**
+ * 同源教务入口：复用当前会话的签名 sid 与教务 Cookie，避免重新登录。
+ * 登录态下教务系统的 `/student/index` 返回 404；可选课程主页
+ * `/student/courseSelect/selectCourse/index` 才是真实的选课入口。
+ */
+const JW_PATH = '/student/courseSelect/selectCourse/index'
 
 const NAV_ITEMS = [
   { to: '/', label: '概览', end: true },

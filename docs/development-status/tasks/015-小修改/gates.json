@@ -1,0 +1,61 @@
+{
+  "stages": {
+    "Q1": {
+      "at": 1797490490.901022,
+      "results": [
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "fix_done",
+          "passed": true,
+          "question": "修改是否已完成？",
+          "type": "judge"
+        },
+        {
+          "answer": "是",
+          "auto": false,
+          "explain": "",
+          "id": "scope",
+          "passed": true,
+          "question": "改动是否仍限于小范围（无契约变更、无架构变更）？",
+          "type": "judge"
+        }
+      ],
+      "title": "实现"
+    },
+    "Q2": {
+      "at": 1797490502.2112792,
+      "results": [
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "summary",
+          "passed": true,
+          "question": "本次变更文件的代码摘要是否已同步更新？",
+          "type": "judge"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "docs",
+          "passed": true,
+          "question": "受影响的稳定知识文档是否已更新至最新？",
+          "type": "judge"
+        },
+        {
+          "answer": "是",
+          "auto": true,
+          "explain": "",
+          "id": "report",
+          "passed": true,
+          "question": "实现报告是否已撰写？",
+          "type": "judge"
+        }
+      ],
+      "title": "文档与摘要更新"
+    }
+  }
+}

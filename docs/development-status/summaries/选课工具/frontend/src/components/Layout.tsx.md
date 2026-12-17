@@ -5,7 +5,7 @@
 页面布局壳组件（任务 010 s1 重做）。
 
 - 新顶栏：品牌（SCU 选课）、主导航（概览/可选课程/我的课表/模拟课表/评价库/设置）、抢课状态栏、打开教务处、AI 助手开关与退出登录；当前路由用 `NavLink` 高亮。
-- 打开教务处使用同源路径：`window.open('/student/index', '_blank', 'noopener')`，复用签名 `sid` 与教务 Cookie，不更换 host（任务 013 s2）。
+- 打开教务处使用同源路径：`window.open('/student/courseSelect/selectCourse/index', '_blank', 'noopener')`，复用签名 `sid` 与教务 Cookie，不更换 host（任务 013 s2；任务 015 修正入口路径，登录态下 `/student/index` 返回 404）。
 - AI 侧栏开关写入 `localStorage`（键 `scuclass.ai.open`），默认打开、刷新保持；≤900px 同时渲染遮罩，点击关闭。
 - 布局：`.app-shell` 横向 flex，`.app` 为内容列，`AiSidebar` 作为右侧列参与布局（桌面挤压、移动覆盖由 `styles/layout.css` 控制）。
 - 保留退出登录、`GrabTaskBar`（含 ErrorBoundary 兜底）与登录守卫。
@@ -38,4 +38,4 @@
 
 ## 任务 013 s2（打开教务处同源）
 
-- 移除硬编码 `http://localhost:8000/`，改为同源 `/student/index` 新窗口打开（`noopener`），避免不同 host 导致 `sid` Cookie 不共享而重新登录。
+- 移除硬编码 `http://localhost:8000/`，改为同源 `/student/courseSelect/selectCourse/index` 新窗口打开（`noopener`），避免不同 host 导致 `sid` Cookie 不共享而重新登录；该路径在登录态下返回教务选课主页（200）。

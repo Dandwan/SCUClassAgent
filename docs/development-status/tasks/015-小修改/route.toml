@@ -1,0 +1,26 @@
+# 实现路线的阶段与门禁。由规划 agent 填写，编排器校验后注册。
+
+task = "015-小修改"
+
+[[stages]]
+id = "s1"
+title = "修正打开教务处的同源入口路径"
+instruction = """
+按提案 §3、§8 执行：把 `选课工具/frontend/src/components/Layout.tsx` 的 `JW_PATH` 从 `/student/index` 改为 `/student/courseSelect/selectCourse/index`（登录态 200），保持同源与 `noopener`；同步 `knowledge/规范.md`、Layout 摘要与 `tasks/015-小修改/report.md`。不改服务端代理，不新增依赖。完成后运行前端 build 与 lint。
+"""
+
+  [[stages.gates]]
+  id = "g1"
+  preset = "stage_quality"
+
+  [[stages.gates]]
+  id = "g2"
+  preset = "no_over_engineering"
+
+  [[stages.gates]]
+  id = "g3"
+  preset = "docs_up_to_date"
+
+  [[stages.gates]]
+  id = "sub_repo"
+  preset = "sub_repo"
